@@ -24,6 +24,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <NavLink href="/dashboard" label="Painel" />
           <NavLink href="/agenda" label="Agenda" />
           <NavLink href="/pacientes" label="Pacientes" />
+          <NavLink href="/funil" label="Funil" />
         </nav>
 
         <div className="border-t border-slate-200 px-5 py-4">

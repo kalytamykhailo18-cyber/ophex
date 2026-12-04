@@ -23,6 +23,15 @@ export const apptStatusEnum = pgEnum("appt_status", [
   "no_show",
 ]);
 
+// Etapa do paciente no funil (CRM).
+export const patientStageEnum = pgEnum("patient_stage", [
+  "lead",
+  "contacted",
+  "scheduled",
+  "attended",
+  "follow_up",
+]);
+
 // Empresa = o inquilino (tenant) de topo. Um dono pode ter várias clínicas.
 export const companies = pgTable("companies", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -81,6 +90,8 @@ export const patients = pgTable(
     phone: text("phone"),
     birthDate: date("birth_date"),
     notes: text("notes"),
+    stage: patientStageEnum("stage").notNull().default("lead"),
+    source: text("source"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -114,6 +125,33 @@ export const appointments = pgTable(
     index("appts_company_idx").on(t.companyId),
     index("appts_clinic_idx").on(t.clinicId),
     index("appts_starts_idx").on(t.startsAt),
+  ],
+);
+
+// Atendimento clínico (prontuário). Uma linha por consulta registrada.
+export const encounters = pgTable(
+  "encounters",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id")
+      .notNull()
+      .references(() => clinics.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id, { onDelete: "cascade" }),
+    doctorId: uuid("doctor_id").references(() => users.id, { onDelete: "set null" }),
+    happenedAt: timestamp("happened_at", { withTimezone: true }).defaultNow().notNull(),
+    complaint: text("complaint"),
+    notes: text("notes"),
+    diagnosis: text("diagnosis"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("enc_company_idx").on(t.companyId),
+    index("enc_patient_idx").on(t.patientId),
   ],
 );
 

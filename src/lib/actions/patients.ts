@@ -4,8 +4,8 @@ import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { patients, clinics } from "@/db/schema";
-import { requireUser, assertClinicInScope } from "@/lib/guard";
+import { patients, clinics, patientStageEnum } from "@/db/schema";
+import { requireUser, assertClinicInScope, tenantFilter } from "@/lib/guard";
 
 const schema = z.object({
   name: z.string().min(2, "Nome muito curto."),
@@ -54,4 +54,26 @@ export async function createPatient(
 
   revalidatePath("/pacientes");
   return { ok: true };
+}
+
+const stageSchema = z.enum(patientStageEnum.enumValues);
+
+export async function setPatientStage(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  const id = String(formData.get("id") ?? "");
+  const stage = stageSchema.safeParse(formData.get("stage"));
+  if (!id || !stage.success) return;
+
+  await db
+    .update(patients)
+    .set({ stage: stage.data })
+    .where(
+      and(
+        eq(patients.id, id),
+        tenantFilter(user, patients.companyId, patients.clinicId),
+      ),
+    );
+
+  revalidatePath("/funil");
+  revalidatePath(`/pacientes/${id}`);
 }

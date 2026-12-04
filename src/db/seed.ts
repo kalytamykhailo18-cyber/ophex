@@ -1,10 +1,11 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
 import { db } from "./index";
-import { companies, clinics, users, patients, appointments } from "./schema";
+import { companies, clinics, users, patients, appointments, encounters } from "./schema";
 
 async function main() {
   console.log("Limpando dados antigos...");
+  await db.delete(encounters);
   await db.delete(appointments);
   await db.delete(patients);
   await db.delete(users);
@@ -49,7 +50,7 @@ async function main() {
       {
         companyId: demo.id,
         clinicId: centro.id,
-        name: "Dr. Ricardo",
+        name: "Ricardo Alves",
         email: "medico@demo.test",
         passwordHash: pass,
         role: "doctor",
@@ -83,7 +84,7 @@ async function main() {
     role: "owner",
   });
 
-  // Pacientes.
+  // Pacientes, distribuídos pelas etapas do funil (CRM).
   const [p1, p2] = await db
     .insert(patients)
     .values([
@@ -93,24 +94,55 @@ async function main() {
         name: "Maria Silva",
         phone: "5562999990001",
         notes: "Retorno de rotina.",
+        stage: "attended",
+        source: "Indicação",
       },
       {
         companyId: demo.id,
         clinicId: centro.id,
         name: "João Pereira",
         phone: "5562999990002",
+        stage: "scheduled",
+        source: "Instagram",
       },
       {
         companyId: demo.id,
         clinicId: shopping.id,
         name: "Ana Costa",
         phone: "5562999990003",
+        stage: "lead",
+        source: "Google",
+      },
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        name: "Carlos Mendes",
+        phone: "5562999990004",
+        stage: "contacted",
+        source: "WhatsApp",
+      },
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        name: "Beatriz Lima",
+        phone: "5562999990005",
+        stage: "follow_up",
+        source: "Indicação",
+      },
+      {
+        companyId: demo.id,
+        clinicId: shopping.id,
+        name: "Rafael Souza",
+        phone: "5562999990006",
+        stage: "lead",
+        source: "Google",
       },
       {
         companyId: outra.id,
         clinicId: outraClinica.id,
         name: "Paciente Da Outra Empresa",
         phone: "5562999990009",
+        stage: "lead",
       },
     ])
     .returning();
@@ -142,6 +174,30 @@ async function main() {
       endsAt: at(10, 30),
       status: "scheduled",
       reason: "Primeira consulta",
+    },
+  ]);
+
+  // Prontuário: alguns atendimentos registrados para a Maria.
+  await db.insert(encounters).values([
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      doctorId: drCentro.id,
+      happenedAt: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000),
+      complaint: "Dor lombar há 3 semanas, pior ao fim do dia.",
+      notes: "Exame físico sem déficit neurológico. Solicitado raio-x. Orientado alongamento.",
+      diagnosis: "Lombalgia mecânica (CID M54.5)",
+    },
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      doctorId: drCentro.id,
+      happenedAt: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000),
+      complaint: "Retorno, melhora parcial da dor.",
+      notes: "Raio-x sem alterações significativas. Mantida conduta, fisioterapia iniciada.",
+      diagnosis: "Lombalgia mecânica em melhora",
     },
   ]);
 

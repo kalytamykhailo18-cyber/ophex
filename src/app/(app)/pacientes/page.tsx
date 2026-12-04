@@ -1,7 +1,9 @@
+import Link from "next/link";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, clinics } from "@/db/schema";
 import { requireUser, tenantFilter } from "@/lib/guard";
+import { stageLabel, stageColor, type Stage } from "@/lib/stages";
 import PatientForm from "@/components/PatientForm";
 
 export default async function PacientesPage() {
@@ -13,6 +15,7 @@ export default async function PacientesPage() {
         id: patients.id,
         name: patients.name,
         phone: patients.phone,
+        stage: patients.stage,
         clinicName: clinics.name,
       })
       .from(patients)
@@ -43,14 +46,24 @@ export default async function PacientesPage() {
                 <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
                   <tr>
                     <th className="px-4 py-3 font-medium">Nome</th>
+                    <th className="px-4 py-3 font-medium">Etapa</th>
                     <th className="px-4 py-3 font-medium">WhatsApp</th>
                     <th className="px-4 py-3 font-medium">Clínica</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {list.map((p) => (
-                    <tr key={p.id}>
-                      <td className="px-4 py-3 font-medium text-slate-800">{p.name}</td>
+                    <tr key={p.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3 font-medium text-slate-800">
+                        <Link href={`/pacientes/${p.id}`} className="hover:text-slate-900 hover:underline">
+                          {p.name}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${stageColor[p.stage as Stage]}`}>
+                          {stageLabel[p.stage as Stage]}
+                        </span>
+                      </td>
                       <td className="px-4 py-3 text-slate-600">{p.phone ?? "-"}</td>
                       <td className="px-4 py-3 text-slate-500">{p.clinicName}</td>
                     </tr>

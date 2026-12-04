@@ -2,68 +2,90 @@
 
 import { useActionState } from "react";
 import { loginAction } from "@/lib/actions/auth";
+import { IconActivity, IconCheck } from "@/components/icons";
 
 export default function LoginPage() {
   const [state, action, pending] = useActionState(loginAction, undefined);
 
   return (
-    <main className="flex-1 flex items-center justify-center bg-slate-50 px-4">
-      <div className="w-full max-w-sm">
-        <div className="mb-8 text-center">
-          <h1 className="text-2xl font-semibold text-slate-900">MedFlow</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Gestão para clínicas e consultórios
-          </p>
+    <main className="grid min-h-screen lg:grid-cols-2">
+      {/* Brand panel */}
+      <div className="relative hidden flex-col justify-between overflow-hidden bg-brand p-12 text-white lg:flex">
+        <div
+          className="pointer-events-none absolute inset-0 opacity-[0.14]"
+          style={{
+            backgroundImage:
+              "radial-gradient(circle at 20% 15%, #ffffff 0, transparent 38%), radial-gradient(circle at 85% 80%, #0ea5a4 0, transparent 42%)",
+          }}
+        />
+        <div className="relative flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 backdrop-blur">
+            <IconActivity className="h-5 w-5" />
+          </span>
+          <span className="font-display text-lg font-extrabold tracking-tight">MedFlow</span>
         </div>
 
-        <form
-          action={action}
-          className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
-        >
-          <div>
-            <label htmlFor="email" className="block text-sm font-medium text-slate-700">
-              Email
-            </label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              autoComplete="username"
-              required
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900"
-            />
+        <div className="relative max-w-sm">
+          <h2 className="font-display text-3xl font-bold leading-tight">
+            A gestão da sua clínica em um só lugar.
+          </h2>
+          <ul className="mt-6 space-y-3 text-sm text-white/85">
+            {[
+              "Prontuário, agenda e pacientes integrados",
+              "WhatsApp, cobranças e automações",
+              "Inteligência artificial com custo controlado",
+            ].map((t) => (
+              <li key={t} className="flex items-center gap-2.5">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent/90">
+                  <IconCheck className="h-3.5 w-3.5" />
+                </span>
+                {t}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="relative text-xs text-white/50">© {new Date().getFullYear()} MedFlow</div>
+      </div>
+
+      {/* Form */}
+      <div className="flex items-center justify-center bg-canvas px-6 py-12">
+        <div className="w-full max-w-sm">
+          <div className="mb-8 lg:hidden">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white">
+                <IconActivity className="h-5 w-5" />
+              </span>
+              <span className="font-display text-lg font-extrabold tracking-tight text-ink">MedFlow</span>
+            </div>
           </div>
 
-          <div>
-            <label htmlFor="password" className="block text-sm font-medium text-slate-700">
-              Senha
-            </label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900"
-            />
+          <h1 className="page-title">Entrar</h1>
+          <p className="page-sub">Acesse o painel da sua clínica.</p>
+
+          <form action={action} className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="email" className="label">Email</label>
+              <input id="email" name="email" type="email" autoComplete="username" required className="input" placeholder="voce@clinica.com" />
+            </div>
+            <div>
+              <label htmlFor="password" className="label">Senha</label>
+              <input id="password" name="password" type="password" autoComplete="current-password" required className="input" placeholder="••••••••" />
+            </div>
+
+            {state?.error ? (
+              <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm font-medium text-danger">{state.error}</p>
+            ) : null}
+
+            <button type="submit" disabled={pending} className="btn btn-primary w-full">
+              {pending ? "Entrando..." : "Entrar"}
+            </button>
+          </form>
+
+          <div className="mt-6 rounded-xl border border-dashed border-line-strong bg-surface-2 px-4 py-3 text-center text-xs text-muted">
+            Ambiente de demonstração · <span className="font-medium text-ink">dono@demo.test</span> / demo1234
           </div>
-
-          {state?.error ? (
-            <p className="text-sm text-red-600">{state.error}</p>
-          ) : null}
-
-          <button
-            type="submit"
-            disabled={pending}
-            className="w-full rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
-          >
-            {pending ? "Entrando..." : "Entrar"}
-          </button>
-        </form>
-
-        <p className="mt-4 text-center text-xs text-slate-400">
-          Ambiente de demonstração. dono@demo.test / demo1234
-        </p>
+        </div>
       </div>
     </main>
   );

@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useRef, useState } from "react";
 import { createAutomation } from "@/lib/actions/automations";
 import { triggerLabel } from "@/lib/format";
+import { IconPlus, IconBolt } from "@/components/icons";
 
 const TRIGGERS = [
   "appointment_reminder",
@@ -26,34 +27,50 @@ export default function AutomationForm() {
 
   if (!open) {
     return (
-      <button
-        onClick={() => setOpen(true)}
-        className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
-      >
-        Nova automação
+      <button onClick={() => setOpen(true)} className="btn btn-primary w-full">
+        <IconPlus className="h-4 w-4" /> Nova automação
       </button>
     );
   }
 
   return (
-    <form ref={ref} action={action} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
-      <h2 className="text-sm font-semibold text-slate-800">Nova automação</h2>
-      <input name="name" required placeholder="Nome (ex.: Lembrete 24h)" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-      <select name="trigger" defaultValue="appointment_reminder" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-        {TRIGGERS.map((t) => (
-          <option key={t} value={t}>{triggerLabel[t]}</option>
-        ))}
-      </select>
-      <input name="delayHours" type="number" min="0" placeholder="Atraso em horas (ex.: 24)" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-      <textarea name="message" rows={2} placeholder="Mensagem enviada ao paciente" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-      {state?.error ? <p className="text-sm text-red-600">{state.error}</p> : null}
+    <form ref={ref} action={action} className="card card-pad space-y-3">
+      <div className="flex items-center gap-2">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand"><IconBolt className="h-4 w-4" /></span>
+        <h2 className="text-sm font-semibold text-ink">Nova automação</h2>
+      </div>
+
+      <div>
+        <label className="label">Nome</label>
+        <input name="name" required placeholder="Ex.: Lembrete 24h" className="input" />
+      </div>
+
+      <div>
+        <label className="label">Gatilho</label>
+        <select name="trigger" defaultValue="appointment_reminder" className="select">
+          {TRIGGERS.map((t) => (
+            <option key={t} value={t}>{triggerLabel[t]}</option>
+          ))}
+        </select>
+      </div>
+
+      <div>
+        <label className="label">Atraso (horas)</label>
+        <input name="delayHours" type="number" min="0" placeholder="Ex.: 24" className="input" />
+      </div>
+
+      <div>
+        <label className="label">Mensagem</label>
+        <textarea name="message" rows={2} placeholder="Mensagem enviada ao paciente" className="textarea" />
+      </div>
+
+      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60">
+        <button type="submit" disabled={pending} className="btn btn-primary flex-1">
           {pending ? "Salvando..." : "Criar"}
         </button>
-        <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100">
-          Cancelar
-        </button>
+        <button type="button" onClick={() => setOpen(false)} className="btn btn-outline">Cancelar</button>
       </div>
     </form>
   );

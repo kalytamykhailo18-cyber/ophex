@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 import { createEncounter } from "@/lib/actions/encounters";
+import { IconPlus } from "@/components/icons";
 
 export default function EncounterForm({ patientId }: { patientId: string }) {
   const [state, action, pending] = useActionState(createEncounter, undefined);
@@ -17,59 +18,37 @@ export default function EncounterForm({ patientId }: { patientId: string }) {
 
   if (!open) {
     return (
-      <button
-        onClick={() => setOpen(true)}
-        className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
-      >
-        Novo atendimento
+      <button onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
+        <IconPlus className="h-4 w-4" /> Novo atendimento
       </button>
     );
   }
 
   return (
-    <form
-      ref={formRef}
-      action={action}
-      className="w-full space-y-3 rounded-xl border border-slate-200 bg-white p-5"
-    >
+    <form ref={formRef} action={action} className="card card-pad w-full space-y-3">
       <input type="hidden" name="patientId" value={patientId} />
-      <h3 className="text-sm font-semibold text-slate-800">Registrar atendimento</h3>
+      <h3 className="text-sm font-semibold text-ink">Registrar atendimento</h3>
 
-      <input
-        name="complaint"
-        placeholder="Queixa principal"
-        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-      />
-      <textarea
-        name="notes"
-        required
-        rows={4}
-        placeholder="Evolução, exame físico, conduta"
-        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-      />
-      <input
-        name="diagnosis"
-        placeholder="Diagnóstico / CID (opcional)"
-        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-      />
+      <div>
+        <label className="label">Queixa principal</label>
+        <input name="complaint" placeholder="Ex.: Dor lombar" className="input" />
+      </div>
+      <div>
+        <label className="label">Evolução</label>
+        <textarea name="notes" required rows={4} placeholder="Evolução, exame físico, conduta" className="textarea" />
+      </div>
+      <div>
+        <label className="label">Diagnóstico / CID</label>
+        <input name="diagnosis" placeholder="Opcional" className="input" />
+      </div>
 
-      {state?.error ? <p className="text-sm text-red-600">{state.error}</p> : null}
+      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
 
       <div className="flex gap-2">
-        <button
-          type="submit"
-          disabled={pending}
-          className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
-        >
+        <button type="submit" disabled={pending} className="btn btn-primary">
           {pending ? "Salvando..." : "Salvar atendimento"}
         </button>
-        <button
-          type="button"
-          onClick={() => setOpen(false)}
-          className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100"
-        >
-          Cancelar
-        </button>
+        <button type="button" onClick={() => setOpen(false)} className="btn btn-outline">Cancelar</button>
       </div>
     </form>
   );

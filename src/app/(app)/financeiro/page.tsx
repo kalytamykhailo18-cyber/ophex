@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { and, asc, desc, eq, sum } from "drizzle-orm";
 import { db } from "@/db";
 import { payments, patients } from "@/db/schema";
@@ -6,11 +5,13 @@ import { requireUser, tenantFilter } from "@/lib/guard";
 import { brl, paymentMethodLabel, paymentStatusLabel } from "@/lib/format";
 import { setPaymentStatus } from "@/lib/actions/payments";
 import PaymentForm from "@/components/PaymentForm";
+import PageHeader from "@/components/PageHeader";
+import { IconWallet, IconClock, IconCheck } from "@/components/icons";
 
-const statusCls: Record<string, string> = {
-  paid: "bg-green-100 text-green-800",
-  pending: "bg-amber-100 text-amber-800",
-  canceled: "bg-slate-200 text-slate-600",
+const statusBadge: Record<string, string> = {
+  paid: "badge-success",
+  pending: "badge-warn",
+  canceled: "badge-muted",
 };
 
 export default async function FinanceiroPage() {
@@ -50,61 +51,64 @@ export default async function FinanceiroPage() {
   const pending = Number(pendAgg[0]?.total ?? 0);
 
   return (
-    <div className="mx-auto max-w-5xl">
-      <h1 className="text-xl font-semibold text-slate-900">Financeiro</h1>
-      <p className="mt-1 text-sm text-slate-500">Cobranças e recebimentos da clínica.</p>
+    <div>
+      <PageHeader title="Financeiro" subtitle="Cobranças e recebimentos da clínica." />
 
-      <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-3xl font-semibold text-green-700">{brl(received)}</div>
-          <div className="mt-1 text-sm text-slate-500">Recebido</div>
+      <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="card card-pad">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-success-50 text-success"><IconWallet className="h-5 w-5" /></span>
+            <div>
+              <div className="font-display text-2xl font-bold text-success">{brl(received)}</div>
+              <div className="text-sm text-muted">Recebido</div>
+            </div>
+          </div>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <div className="text-3xl font-semibold text-amber-700">{brl(pending)}</div>
-          <div className="mt-1 text-sm text-slate-500">A receber</div>
+        <div className="card card-pad">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-warn-50 text-warn"><IconClock className="h-5 w-5" /></span>
+            <div>
+              <div className="font-display text-2xl font-bold text-warn">{brl(pending)}</div>
+              <div className="text-sm text-muted">A receber</div>
+            </div>
+          </div>
         </div>
       </div>
 
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="lg:col-span-2">
           {list.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-              Nenhuma cobrança ainda.
+            <div className="empty">
+              <IconWallet className="mb-2 h-6 w-6 text-faint" />
+              <p className="text-sm font-medium text-ink">Nenhuma cobrança ainda</p>
+              <p className="mt-1 text-xs text-muted">Registre a primeira cobrança no formulário ao lado.</p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
+            <div className="table-wrap">
+              <table className="w-full">
+                <thead className="t-head">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Descrição</th>
-                    <th className="px-4 py-3 font-medium">Valor</th>
-                    <th className="px-4 py-3 font-medium">Status</th>
-                    <th className="px-4 py-3 font-medium"></th>
+                    <th>Descrição</th>
+                    <th>Valor</th>
+                    <th>Status</th>
+                    <th></th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody>
                   {list.map((p) => (
-                    <tr key={p.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3">
-                        <div className="font-medium text-slate-800">{p.description}</div>
-                        <div className="text-xs text-slate-400">
-                          {p.patientName ?? "-"} · {paymentMethodLabel[p.method]}
-                        </div>
+                    <tr key={p.id} className="t-row">
+                      <td>
+                        <div className="font-medium text-ink">{p.description}</div>
+                        <div className="text-xs text-faint">{p.patientName ?? "—"} · {paymentMethodLabel[p.method]}</div>
                       </td>
-                      <td className="px-4 py-3 font-medium text-slate-800">{brl(p.amountCents)}</td>
-                      <td className="px-4 py-3">
-                        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusCls[p.status]}`}>
-                          {paymentStatusLabel[p.status]}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="font-semibold text-ink">{brl(p.amountCents)}</td>
+                      <td><span className={`badge ${statusBadge[p.status]}`}>{paymentStatusLabel[p.status]}</span></td>
+                      <td className="text-right">
                         {p.status === "pending" ? (
                           <form action={setPaymentStatus}>
                             <input type="hidden" name="id" value={p.id} />
                             <input type="hidden" name="status" value="paid" />
-                            <button className="rounded-lg border border-slate-300 px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100">
-                              Marcar pago
-                            </button>
+                            <button className="btn btn-sm btn-outline"><IconCheck className="h-4 w-4" /> Marcar pago</button>
                           </form>
                         ) : null}
                       </td>
@@ -116,16 +120,12 @@ export default async function FinanceiroPage() {
           )}
         </div>
 
-        <div>
+        <div className="space-y-3">
           <PaymentForm patients={patientOpts} />
-          <p className="mt-3 text-xs text-slate-400">
-            Nesta demonstração a cobrança é registrada no sistema. A emissão real de PIX,
-            boleto e cartão conecta a um provedor (Asaas, Mercado Pago ou Stripe) na fase de
-            pagamentos.
+          <p className="rounded-xl border border-dashed border-line-strong bg-surface-2 px-4 py-3 text-xs text-muted">
+            Nesta demonstração a cobrança é registrada no sistema. A emissão real de PIX, boleto
+            e cartão conecta a um provedor (Asaas, Mercado Pago ou Stripe) na fase de pagamentos.
           </p>
-          <Link href="/dashboard" className="mt-3 block text-xs text-slate-400 hover:text-slate-600">
-            voltar ao painel
-          </Link>
         </div>
       </div>
     </div>

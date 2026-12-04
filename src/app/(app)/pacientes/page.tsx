@@ -5,6 +5,13 @@ import { patients, clinics } from "@/db/schema";
 import { requireUser, tenantFilter } from "@/lib/guard";
 import { stageLabel, stageColor, type Stage } from "@/lib/stages";
 import PatientForm from "@/components/PatientForm";
+import PageHeader from "@/components/PageHeader";
+import { IconUsers } from "@/components/icons";
+
+function initials(name: string) {
+  const p = name.trim().split(/\s+/);
+  return ((p[0]?.[0] ?? "") + (p[p.length - 1]?.[0] ?? "")).toUpperCase();
+}
 
 export default async function PacientesPage() {
   const user = await requireUser();
@@ -30,42 +37,42 @@ export default async function PacientesPage() {
   ]);
 
   return (
-    <div className="mx-auto max-w-5xl">
-      <h1 className="text-xl font-semibold text-slate-900">Pacientes</h1>
-      <p className="mt-1 text-sm text-slate-500">{list.length} cadastrados</p>
+    <div>
+      <PageHeader title="Pacientes" subtitle={`${list.length} ${list.length === 1 ? "paciente cadastrado" : "pacientes cadastrados"}`} />
 
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="lg:col-span-2">
           {list.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-              Nenhum paciente cadastrado ainda.
+            <div className="empty">
+              <IconUsers className="mb-2 h-6 w-6 text-faint" />
+              <p className="text-sm font-medium text-ink">Nenhum paciente ainda</p>
+              <p className="mt-1 text-xs text-muted">Cadastre o primeiro paciente no formulário ao lado.</p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
+            <div className="table-wrap">
+              <table className="w-full">
+                <thead className="t-head">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Nome</th>
-                    <th className="px-4 py-3 font-medium">Etapa</th>
-                    <th className="px-4 py-3 font-medium">WhatsApp</th>
-                    <th className="px-4 py-3 font-medium">Clínica</th>
+                    <th>Paciente</th>
+                    <th>Etapa</th>
+                    <th>WhatsApp</th>
+                    <th>Clínica</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody>
                   {list.map((p) => (
-                    <tr key={p.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-medium text-slate-800">
-                        <Link href={`/pacientes/${p.id}`} className="hover:text-slate-900 hover:underline">
+                    <tr key={p.id} className="t-row">
+                      <td>
+                        <Link href={`/pacientes/${p.id}`} className="flex items-center gap-3 font-medium text-ink hover:text-brand">
+                          <span className="avatar">{initials(p.name)}</span>
                           {p.name}
                         </Link>
                       </td>
-                      <td className="px-4 py-3">
-                        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${stageColor[p.stage as Stage]}`}>
-                          {stageLabel[p.stage as Stage]}
-                        </span>
+                      <td>
+                        <span className={`badge ${stageColor[p.stage as Stage]}`}>{stageLabel[p.stage as Stage]}</span>
                       </td>
-                      <td className="px-4 py-3 text-slate-600">{p.phone ?? "-"}</td>
-                      <td className="px-4 py-3 text-slate-500">{p.clinicName}</td>
+                      <td className="text-muted">{p.phone ?? "—"}</td>
+                      <td className="text-faint">{p.clinicName}</td>
                     </tr>
                   ))}
                 </tbody>

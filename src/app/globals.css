@@ -1,114 +1,373 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* ===============================================================
+   MedFlow design system
+   Brand navy #22385D, calm clinical neutrals, one teal accent.
+   Tokens drive Tailwind utilities (bg-brand, text-ink, ...) and
+   the component classes below keep page markup clean + consistent.
+=============================================================== */
+
+@theme {
+  --color-canvas: #f4f6fb;
+  --color-surface: #ffffff;
+  --color-surface-2: #fafbfe;
+  --color-line: #e6eaf2;
+  --color-line-strong: #d4dae6;
+
+  --color-ink: #16233b;
+  --color-muted: #5a6880;
+  --color-faint: #8b96ac;
+
+  --color-brand: #22385d;
+  --color-brand-700: #1a2b49;
+  --color-brand-600: #2c4876;
+  --color-brand-100: #d7e0ee;
+  --color-brand-50: #eef2f9;
+
+  --color-accent: #0ea5a4;
+  --color-accent-50: #e4f6f5;
+
+  --color-success: #15935f;
+  --color-success-50: #e6f5ee;
+  --color-warn: #b7791f;
+  --color-warn-50: #fbf2e0;
+  --color-danger: #c23b3b;
+  --color-danger-50: #fbe9e9;
+  --color-wa: #1fa855;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-montserrat), var(--font-inter), sans-serif;
+
+  --shadow-card: 0 1px 2px rgba(16, 29, 54, 0.04), 0 1px 3px rgba(16, 29, 54, 0.06);
+  --shadow-lift: 0 10px 30px rgba(16, 29, 54, 0.1);
+  --shadow-pop: 0 12px 34px rgba(16, 29, 54, 0.16);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+html {
+  scroll-behavior: smooth;
+  /* Anchored sections land below the fixed landing header, not under it. */
+  scroll-padding-top: 5rem;
+  /* Avoid layout shift when content toggles a scrollbar. */
+  scrollbar-gutter: stable;
 }
 
 /* ---------------------------------------------------------------
-   Motion system: smooth appearance + smooth interactions.
-   Applied globally so every page and element feels fluid, without
-   touching each component. Honors prefers-reduced-motion.
+   Lenis momentum scroll (landing page only). Lenis adds the
+   `.lenis` / `.lenis-smooth` classes to <html> when active, so these
+   rules apply ONLY on the landing page and leave the app untouched.
+   `scroll-behavior: auto` hands control to Lenis (native smooth would
+   fight its rAF loop).
 ---------------------------------------------------------------- */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+/* While Lenis is mounted (landing only) it fully owns scrolling; native
+   smooth would fight its rAF loop, so hand control over for the whole page. */
+html.lenis {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-smooth [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+.lenis.lenis-stopped {
+  overflow: hidden;
+}
+.lenis.lenis-smooth iframe {
+  pointer-events: none;
+}
 
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* ---------------------------------------------------------------
+   Components
+---------------------------------------------------------------- */
+@layer components {
+  /* Surfaces */
+  .card {
+    @apply rounded-2xl border border-line bg-surface shadow-[var(--shadow-card)];
+  }
+  .card-pad {
+    @apply p-5;
+  }
+  .card-hover {
+    @apply transition-all duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-[var(--shadow-lift)];
+  }
+
+  /* Typography helpers */
+  .page-title {
+    @apply font-display text-[22px] font-bold tracking-tight text-ink;
+  }
+  .page-sub {
+    @apply mt-1 text-sm text-muted;
+  }
+  .section-title {
+    @apply text-[13px] font-semibold uppercase tracking-wide text-faint;
+  }
+  .eyebrow {
+    @apply text-[11px] font-semibold uppercase tracking-[0.08em] text-faint;
+  }
+
+  /* Buttons */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold
+           transition-all duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-55;
+  }
+  .btn-sm {
+    @apply px-3 py-2 text-[13px];
+  }
+  .btn-primary {
+    @apply bg-brand text-white shadow-[var(--shadow-card)] hover:bg-brand-600;
+  }
+  .btn-outline {
+    @apply border border-line-strong bg-surface text-ink hover:border-brand-100 hover:bg-brand-50;
+  }
+  .btn-ghost {
+    @apply text-muted hover:bg-brand-50 hover:text-brand;
+  }
+  .btn-accent {
+    @apply bg-accent text-white hover:brightness-95;
+  }
+  .btn-wa {
+    @apply bg-[color:var(--color-wa)] text-white hover:brightness-95;
+  }
+  .btn-danger-ghost {
+    @apply text-danger hover:bg-danger-50;
+  }
+
+  /* Forms */
+  .label {
+    @apply mb-1.5 block text-[13px] font-medium text-ink;
+  }
+  .input,
+  .select,
+  .textarea {
+    @apply w-full rounded-xl border border-line-strong bg-surface px-3.5 py-2.5 text-sm text-ink
+           placeholder:text-faint shadow-[inset_0_1px_1px_rgba(16,29,54,0.02)]
+           outline-none transition-all duration-150
+           focus:border-brand focus:ring-4 focus:ring-brand-50;
+  }
+  .textarea {
+    @apply leading-relaxed;
+  }
+
+  /* Badges / status pills */
+  .badge {
+    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold;
+  }
+  .badge-muted {
+    @apply bg-brand-50 text-muted;
+  }
+  .badge-info {
+    @apply bg-brand-50 text-brand;
+  }
+  .badge-success {
+    @apply bg-success-50 text-success;
+  }
+  .badge-warn {
+    @apply bg-warn-50 text-warn;
+  }
+  .badge-danger {
+    @apply bg-danger-50 text-danger;
+  }
+  .badge-accent {
+    @apply bg-accent-50 text-accent;
+  }
+  .dot {
+    @apply inline-block h-1.5 w-1.5 rounded-full bg-current;
+  }
+
+  /* Tables */
+  .table-wrap {
+    @apply overflow-hidden rounded-2xl border border-line bg-surface shadow-[var(--shadow-card)];
+  }
+  .t-head {
+    @apply bg-surface-2 text-left text-[11px] font-semibold uppercase tracking-wide text-faint;
+  }
+  .t-head th {
+    @apply px-4 py-3;
+  }
+  .t-row {
+    @apply border-t border-line text-sm transition-colors hover:bg-brand-50/50;
+  }
+  .t-row td {
+    @apply px-4 py-3 align-middle;
+  }
+
+  /* Empty state */
+  .empty {
+    @apply flex flex-col items-center justify-center rounded-2xl border border-dashed border-line-strong
+           bg-surface-2 px-6 py-12 text-center;
+  }
+
+  /* Avatar */
+  .avatar {
+    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50
+           text-[12px] font-bold text-brand;
+  }
+}
+
+/* ---------------------------------------------------------------
+   Motion: smooth appearance + interactions. Honors reduced motion.
+---------------------------------------------------------------- */
 @keyframes mf-fade {
   from { opacity: 0; }
   to   { opacity: 1; }
 }
-
 @keyframes mf-fade-up {
-  from { opacity: 0; transform: translateY(10px); }
+  from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: translateY(0); }
 }
 
-/* The page content fades in on first load and on every route change
-   (the page root element is replaced on navigation, so it replays). */
 main > * {
-  animation: mf-fade 0.3s ease both;
+  animation: mf-fade 0.28s ease both;
 }
-
-/* Cards, list items, table rows, grid cells and forms reveal with a
-   gentle upward motion and a light stagger for a cascading feel. */
-main .grid > *,
-main ul > li,
-main tbody > tr,
-main form {
-  animation: mf-fade-up 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+main .stagger > * {
+  animation: mf-fade-up 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+main .stagger > *:nth-child(2) { animation-delay: 0.04s; }
+main .stagger > *:nth-child(3) { animation-delay: 0.08s; }
+main .stagger > *:nth-child(4) { animation-delay: 0.12s; }
+main .stagger > *:nth-child(5) { animation-delay: 0.16s; }
+main .stagger > *:nth-child(6) { animation-delay: 0.20s; }
+main .stagger > *:nth-child(7) { animation-delay: 0.24s; }
+main .stagger > *:nth-child(8) { animation-delay: 0.28s; }
 
-main .grid > *:nth-child(2),
-main ul > li:nth-child(2),
-main tbody > tr:nth-child(2) { animation-delay: 0.04s; }
-main .grid > *:nth-child(3),
-main ul > li:nth-child(3),
-main tbody > tr:nth-child(3) { animation-delay: 0.08s; }
-main .grid > *:nth-child(4),
-main ul > li:nth-child(4),
-main tbody > tr:nth-child(4) { animation-delay: 0.12s; }
-main .grid > *:nth-child(5),
-main ul > li:nth-child(5),
-main tbody > tr:nth-child(5) { animation-delay: 0.16s; }
-main .grid > *:nth-child(6),
-main ul > li:nth-child(6),
-main tbody > tr:nth-child(6) { animation-delay: 0.20s; }
-main ul > li:nth-child(7),
-main tbody > tr:nth-child(7) { animation-delay: 0.24s; }
-main ul > li:nth-child(8),
-main tbody > tr:nth-child(8) { animation-delay: 0.28s; }
-
-/* Smooth interactions on everything interactive. */
-a,
-button,
-select,
-input,
-textarea {
+a, button, select, input, textarea, [role="button"] {
   transition:
-    color 0.18s ease,
-    background-color 0.18s ease,
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.15s ease,
-    opacity 0.18s ease;
+    color 0.16s ease,
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.14s ease,
+    opacity 0.16s ease;
 }
 
-button:active {
-  transform: scale(0.98);
+::selection {
+  background: var(--color-brand-100);
+  color: var(--color-brand-700);
 }
 
-/* Subtle hover lift on white cards (no per-component edits needed). */
-main div[class*="rounded-xl"][class*="bg-white"],
-main li[class*="rounded-xl"][class*="bg-white"] {
-  transition: box-shadow 0.22s ease, transform 0.2s ease, border-color 0.2s ease;
+/* Thin, quiet scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
 }
-main div[class*="rounded-xl"][class*="bg-white"]:hover,
-main li[class*="rounded-xl"][class*="bg-white"]:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 20px rgba(2, 6, 23, 0.07);
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: var(--color-line-strong); border-radius: 999px; }
+
+/* ===============================================================
+   Landing / marketing animations
+=============================================================== */
+
+/* Scroll-reveal */
+.reveal {
+  opacity: 0;
+  transition: opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1), transform 0.7s cubic-bezier(0.22, 1, 0.36, 1), filter 0.7s ease;
+  will-change: opacity, transform;
+}
+.reveal-up { transform: translateY(30px); }
+.reveal-down { transform: translateY(-30px); }
+.reveal-left { transform: translateX(-36px); }
+.reveal-right { transform: translateX(36px); }
+.reveal-scale { transform: scale(0.93); }
+.reveal-blur { filter: blur(10px); }
+.reveal.is-visible { opacity: 1; transform: none; filter: none; }
+
+/* Floating aurora blobs */
+@keyframes mf-float {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  33% { transform: translate(24px, -28px) scale(1.07); }
+  66% { transform: translate(-20px, 18px) scale(0.95); }
+}
+.mf-blob { animation: mf-float 16s ease-in-out infinite; }
+.mf-blob-2 { animation: mf-float 20s ease-in-out infinite reverse; }
+
+/* Gentle bob for mockups */
+@keyframes mf-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}
+.mf-bob { animation: mf-bob 6s ease-in-out infinite; }
+
+/* Marquee */
+@keyframes mf-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.mf-marquee { animation: mf-marquee 28s linear infinite; }
+.mf-marquee-group:hover .mf-marquee { animation-play-state: paused; }
+
+/* Animated gradient text */
+@keyframes mf-gradient {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+.mf-gradient-text {
+  background: linear-gradient(100deg, #cfe0ff, #ffffff, #7fe9e2, #cfe0ff);
+  background-size: 220% 220%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: mf-gradient 7s ease infinite;
 }
 
-/* Nav links slide slightly on hover. */
-aside nav a:hover {
-  transform: translateX(2px);
+/* Pulse ring (AI) */
+@keyframes mf-ring {
+  0% { transform: scale(0.8); opacity: 0.55; }
+  100% { transform: scale(2.1); opacity: 0; }
 }
+.mf-ring { animation: mf-ring 2.6s ease-out infinite; }
+
+/* Shimmer sweep on buttons */
+@keyframes mf-shimmer {
+  0% { transform: translateX(-120%); }
+  60%, 100% { transform: translateX(260%); }
+}
+.mf-shine { position: relative; overflow: hidden; }
+.mf-shine::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 40%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  transform: translateX(-120%);
+}
+.mf-shine:hover::after { animation: mf-shimmer 0.9s ease; }
+
+/* Dotted / grid backgrounds */
+.mf-grid-bg {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+.mf-dot-bg {
+  background-image: radial-gradient(rgba(34, 56, 93, 0.09) 1.3px, transparent 1.3px);
+  background-size: 22px 22px;
+}
+
+/* Spin (slow) for decorative rings */
+@keyframes mf-spin { to { transform: rotate(360deg); } }
+.mf-spin-slow { animation: mf-spin 26s linear infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
     animation: none !important;
     transition: none !important;
   }
+  .reveal { opacity: 1 !important; transform: none !important; filter: none !important; }
 }

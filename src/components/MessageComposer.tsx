@@ -3,6 +3,7 @@
 import { useRef, useState, useTransition } from "react";
 import { sendMessage } from "@/lib/actions/messages";
 import { suggestReply } from "@/lib/actions/ai";
+import { IconSparkles } from "@/components/icons";
 
 export default function MessageComposer({ conversationId }: { conversationId: string }) {
   const ref = useRef<HTMLFormElement>(null);
@@ -26,15 +27,16 @@ export default function MessageComposer({ conversationId }: { conversationId: st
   }
 
   return (
-    <div className="border-t border-slate-200">
+    <div className="border-t border-line bg-surface">
       {qualification ? (
-        <div className="bg-sky-50 px-4 py-2 text-xs text-sky-800">
-          <span className="font-medium">IA:</span> {qualification}
+        <div className="flex items-start gap-2 bg-accent-50 px-4 py-2 text-xs text-accent">
+          <IconSparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span><span className="font-semibold">IA:</span> {qualification}</span>
         </div>
       ) : null}
       {notConfigured ? (
-        <div className="bg-amber-50 px-4 py-2 text-xs text-amber-800">
-          Conecte uma chave de IA para sugestões automáticas (ver aba IA).
+        <div className="bg-warn-50 px-4 py-2 text-xs text-warn">
+          Conecte uma chave de IA para sugestões automáticas (ver aba Inteligência).
         </div>
       ) : null}
       <form
@@ -52,9 +54,9 @@ export default function MessageComposer({ conversationId }: { conversationId: st
           onClick={askAi}
           disabled={pending}
           title="Sugerir resposta com IA"
-          className="shrink-0 rounded-full border border-sky-300 px-3 py-2 text-xs font-medium text-sky-700 hover:bg-sky-50 disabled:opacity-60"
+          className="flex shrink-0 items-center gap-1 rounded-full border border-accent/40 px-3 py-2 text-xs font-semibold text-accent hover:bg-accent-50 disabled:opacity-60"
         >
-          {pending ? "..." : "IA"}
+          <IconSparkles className="h-3.5 w-3.5" /> {pending ? "..." : "IA"}
         </button>
         <input
           ref={inputRef}
@@ -62,12 +64,9 @@ export default function MessageComposer({ conversationId }: { conversationId: st
           required
           autoComplete="off"
           placeholder="Escreva uma mensagem"
-          className="flex-1 rounded-full border border-slate-300 px-4 py-2 text-sm outline-none focus:border-slate-900"
+          className="flex-1 rounded-full border border-line-strong bg-surface px-4 py-2.5 text-sm outline-none transition-all focus:border-brand focus:ring-4 focus:ring-brand-50"
         />
-        <button
-          type="submit"
-          className="shrink-0 rounded-full bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700"
-        >
+        <button type="submit" className="btn btn-sm btn-wa shrink-0 rounded-full px-5">
           Enviar
         </button>
       </form>

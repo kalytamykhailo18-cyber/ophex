@@ -33,3 +33,21 @@ export const apptStatusLabel: Record<ApptStatus, string> = {
   canceled: "Cancelada",
   no_show: "Faltou",
 };
+
+// Maps to the design-system .badge-* variants.
+export const apptStatusBadge: Record<ApptStatus, string> = {
+  scheduled: "badge-warn",
+  confirmed: "badge-success",
+  done: "badge-info",
+  canceled: "badge-danger",
+  no_show: "badge-danger",
+};
+
+// Funnel stage accent (bar + pill), tuned to the brand neutrals.
+export const stageBar: Record<Stage, string> = {
+  lead: "bg-sky-400",
+  contacted: "bg-violet-400",
+  scheduled: "bg-amber-400",
+  attended: "bg-emerald-500",
+  follow_up: "bg-teal-500",
+};

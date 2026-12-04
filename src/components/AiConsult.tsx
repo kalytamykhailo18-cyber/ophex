@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { createEncounter } from "@/lib/actions/encounters";
 import { summarizeTranscript } from "@/lib/actions/ai";
+import { IconSparkles } from "@/components/icons";
 
 export default function AiConsult({ patientId }: { patientId: string }) {
   const [open, setOpen] = useState(false);
@@ -38,13 +39,9 @@ export default function AiConsult({ patientId }: { patientId: string }) {
       fd.append("audio", blob, "consulta.webm");
       const r = await fetch("/api/ai/transcribe", { method: "POST", body: fd });
       const d = await r.json();
-      if (d.configured === false) {
-        setNotConfigured(true);
-      } else if (d.text) {
-        setTranscript((t) => (t ? t + "\n" : "") + d.text);
-      } else if (d.error) {
-        setError(d.error);
-      }
+      if (d.configured === false) setNotConfigured(true);
+      else if (d.text) setTranscript((t) => (t ? t + "\n" : "") + d.text);
+      else if (d.error) setError(d.error);
     } catch {
       setError("Falha ao enviar o áudio.");
     } finally {
@@ -99,33 +96,31 @@ export default function AiConsult({ patientId }: { patientId: string }) {
 
   if (!open) {
     return (
-      <button
-        onClick={() => setOpen(true)}
-        className="rounded-lg border border-sky-300 px-4 py-2 text-sm font-medium text-sky-700 hover:bg-sky-50"
-      >
-        Atendimento com IA
+      <button onClick={() => setOpen(true)} className="btn btn-sm btn-accent">
+        <IconSparkles className="h-4 w-4" /> Atendimento com IA
       </button>
     );
   }
 
   return (
-    <div className="w-full space-y-3 rounded-xl border border-sky-200 bg-sky-50/40 p-5">
+    <div className="w-full space-y-3 rounded-2xl border border-accent/30 bg-accent-50/50 p-5">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-slate-800">Atendimento com IA</h3>
-        <button onClick={() => setOpen(false)} className="text-xs text-slate-500 hover:text-slate-900">
-          fechar
-        </button>
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+          <IconSparkles className="h-4 w-4 text-accent" /> Atendimento com IA
+        </h3>
+        <button onClick={() => setOpen(false)} className="text-xs font-medium text-muted hover:text-ink">fechar</button>
       </div>
 
       <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={toggleRec}
-          className={`rounded-lg px-3 py-1.5 text-xs font-medium text-white ${recording ? "bg-red-600 hover:bg-red-700" : "bg-slate-900 hover:bg-slate-800"}`}
+          className={`btn btn-sm text-white ${recording ? "bg-danger hover:brightness-95" : "bg-brand hover:bg-brand-600"}`}
         >
+          <span className={`h-2 w-2 rounded-full ${recording ? "animate-pulse bg-white" : "bg-white/80"}`} />
           {recording ? "Parar gravação" : "Gravar consulta"}
         </button>
-        {transcribing ? <span className="text-xs text-slate-500">transcrevendo...</span> : null}
+        {transcribing ? <span className="text-xs text-muted">transcrevendo...</span> : null}
       </div>
 
       <textarea
@@ -133,61 +128,29 @@ export default function AiConsult({ patientId }: { patientId: string }) {
         onChange={(e) => setTranscript(e.target.value)}
         rows={4}
         placeholder="Transcrição da consulta (grave acima ou cole o texto aqui)"
-        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+        className="textarea bg-surface"
       />
 
-      <button
-        type="button"
-        onClick={generate}
-        disabled={aiPending || !transcript.trim()}
-        className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-60"
-      >
-        {aiPending ? "Resumindo..." : "Gerar resumo com IA"}
+      <button type="button" onClick={generate} disabled={aiPending || !transcript.trim()} className="btn btn-sm btn-accent">
+        <IconSparkles className="h-4 w-4" /> {aiPending ? "Resumindo..." : "Gerar resumo com IA"}
       </button>
 
       {notConfigured ? (
-        <p className="text-xs text-amber-700">
-          Conecte uma chave de IA (aba IA) para transcrição e resumo automáticos. Você ainda
-          pode escrever o atendimento manualmente abaixo.
+        <p className="rounded-lg bg-warn-50 px-3 py-2 text-xs text-warn">
+          Conecte uma chave de IA (aba Inteligência) para transcrição e resumo automáticos. Você
+          ainda pode escrever o atendimento manualmente abaixo.
         </p>
       ) : null}
-      {error ? <p className="text-xs text-red-600">{error}</p> : null}
+      {error ? <p className="text-xs text-danger">{error}</p> : null}
 
-      {/* Rascunho editável, salvo no prontuário após revisão do médico */}
-      <form action={saveAction} className="space-y-2 border-t border-sky-200 pt-3">
+      <form action={saveAction} className="space-y-2 border-t border-accent/20 pt-3">
         <input type="hidden" name="patientId" value={patientId} />
-        <input
-          name="complaint"
-          value={complaint}
-          onChange={(e) => setComplaint(e.target.value)}
-          placeholder="Queixa principal"
-          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-        />
-        <textarea
-          name="notes"
-          required
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          rows={3}
-          placeholder="Evolução, exame, conduta"
-          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-        />
-        <input
-          name="diagnosis"
-          value={diagnosis}
-          onChange={(e) => setDiagnosis(e.target.value)}
-          placeholder="Diagnóstico / CID"
-          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-        />
-        {saveState?.error ? <p className="text-xs text-red-600">{saveState.error}</p> : null}
-        <p className="text-xs text-slate-500">
-          O médico revisa e confirma. Nada é salvo no prontuário sem esta confirmação.
-        </p>
-        <button
-          type="submit"
-          disabled={saving}
-          className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
-        >
+        <input name="complaint" value={complaint} onChange={(e) => setComplaint(e.target.value)} placeholder="Queixa principal" className="input bg-surface" />
+        <textarea name="notes" required value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} placeholder="Evolução, exame, conduta" className="textarea bg-surface" />
+        <input name="diagnosis" value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} placeholder="Diagnóstico / CID" className="input bg-surface" />
+        {saveState?.error ? <p className="text-xs text-danger">{saveState.error}</p> : null}
+        <p className="text-xs text-muted">O médico revisa e confirma. Nada é salvo no prontuário sem esta confirmação.</p>
+        <button type="submit" disabled={saving} className="btn btn-sm btn-primary">
           {saving ? "Salvando..." : "Salvar no prontuário"}
         </button>
       </form>

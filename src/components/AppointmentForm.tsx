@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useRef } from "react";
 import { createAppointment } from "@/lib/actions/appointments";
+import { IconCalendar } from "@/components/icons";
 
 type Opt = { id: string; name: string };
 
@@ -14,57 +15,40 @@ export default function AppointmentForm({ patients }: { patients: Opt[] }) {
   }, [state]);
 
   return (
-    <form
-      ref={formRef}
-      action={action}
-      className="space-y-3 rounded-xl border border-slate-200 bg-white p-5"
-    >
-      <h2 className="text-sm font-semibold text-slate-800">Novo agendamento</h2>
+    <form ref={formRef} action={action} className="card card-pad space-y-3">
+      <div className="flex items-center gap-2">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand"><IconCalendar className="h-4 w-4" /></span>
+        <h2 className="text-sm font-semibold text-ink">Novo agendamento</h2>
+      </div>
 
       {patients.length === 0 ? (
-        <p className="text-sm text-slate-500">
-          Cadastre um paciente primeiro na aba Pacientes.
-        </p>
+        <p className="text-sm text-muted">Cadastre um paciente primeiro na aba Pacientes.</p>
       ) : (
         <>
-          <select
-            name="patientId"
-            required
-            defaultValue=""
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          >
-            <option value="" disabled>
-              Selecione o paciente
-            </option>
-            {patients.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <div>
+            <label className="label">Paciente</label>
+            <select name="patientId" required defaultValue="" className="select">
+              <option value="" disabled>Selecione o paciente</option>
+              {patients.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </div>
 
-          <input
-            name="startsAt"
-            type="datetime-local"
-            required
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
+          <div>
+            <label className="label">Data e hora</label>
+            <input name="startsAt" type="datetime-local" required className="input" />
+          </div>
 
-          <input
-            name="reason"
-            type="text"
-            placeholder="Motivo (opcional)"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
+          <div>
+            <label className="label">Motivo</label>
+            <input name="reason" type="text" placeholder="Opcional" className="input" />
+          </div>
 
-          {state?.error ? <p className="text-sm text-red-600">{state.error}</p> : null}
-          {state?.ok ? <p className="text-sm text-green-600">Agendado.</p> : null}
+          {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+          {state?.ok ? <p className="rounded-lg bg-success-50 px-3 py-2 text-sm text-success">Agendado.</p> : null}
 
-          <button
-            type="submit"
-            disabled={pending}
-            className="w-full rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
-          >
+          <button type="submit" disabled={pending} className="btn btn-primary w-full">
             {pending ? "Salvando..." : "Agendar"}
           </button>
         </>

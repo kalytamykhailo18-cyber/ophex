@@ -3,17 +3,12 @@ import { db } from "@/db";
 import { appointments, patients, clinics } from "@/db/schema";
 import type { ApptStatus } from "@/db/schema";
 import { requireUser, tenantFilter } from "@/lib/guard";
+import { apptStatusLabel, apptStatusBadge } from "@/lib/stages";
 import { waLink, confirmationMessage } from "@/lib/whatsapp";
 import { setAppointmentStatus } from "@/lib/actions/appointments";
 import AppointmentForm from "@/components/AppointmentForm";
-
-const statusInfo: Record<ApptStatus, { label: string; cls: string }> = {
-  scheduled: { label: "Agendada", cls: "bg-amber-100 text-amber-800" },
-  confirmed: { label: "Confirmada", cls: "bg-green-100 text-green-800" },
-  done: { label: "Concluída", cls: "bg-slate-200 text-slate-700" },
-  canceled: { label: "Cancelada", cls: "bg-red-100 text-red-700" },
-  no_show: { label: "Faltou", cls: "bg-red-100 text-red-700" },
-};
+import PageHeader from "@/components/PageHeader";
+import { IconCalendar, IconPhone, IconCheck } from "@/components/icons";
 
 function dayBounds(d = new Date()) {
   const start = new Date(d);
@@ -22,6 +17,11 @@ function dayBounds(d = new Date()) {
   end.setDate(end.getDate() + 1);
   return { start, end };
 }
+function initials(name: string) {
+  const p = name.trim().split(/\s+/);
+  return ((p[0]?.[0] ?? "") + (p[p.length - 1]?.[0] ?? "")).toUpperCase();
+}
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export default async function AgendaPage() {
   const user = await requireUser();
@@ -56,78 +56,55 @@ export default async function AgendaPage() {
       .orderBy(asc(patients.name)),
   ]);
 
-  return (
-    <div className="mx-auto max-w-5xl">
-      <h1 className="text-xl font-semibold text-slate-900">Agenda de hoje</h1>
-      <p className="mt-1 text-sm text-slate-500">
-        {new Date().toLocaleDateString("pt-BR", {
-          weekday: "long",
-          day: "2-digit",
-          month: "long",
-        })}
-      </p>
+  const dateStr = cap(new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" }));
 
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
+  return (
+    <div>
+      <PageHeader title="Agenda" subtitle={dateStr} />
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="lg:col-span-2">
           {list.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-              Nenhuma consulta para hoje.
+            <div className="empty">
+              <IconCalendar className="mb-2 h-6 w-6 text-faint" />
+              <p className="text-sm font-medium text-ink">Nenhuma consulta para hoje</p>
+              <p className="mt-1 text-xs text-muted">Agende a primeira consulta no formulário ao lado.</p>
             </div>
           ) : (
-            <ul className="space-y-3">
+            <ul className="stagger space-y-3">
               {list.map((a) => {
-                const info = statusInfo[a.status];
                 const link = waLink(
                   a.patientPhone,
-                  confirmationMessage({
-                    patientName: a.patientName,
-                    clinicName: a.clinicName,
-                    startsAt: a.startsAt,
-                  }),
+                  confirmationMessage({ patientName: a.patientName, clinicName: a.clinicName, startsAt: a.startsAt }),
                 );
                 return (
-                  <li
-                    key={a.id}
-                    className="rounded-xl border border-slate-200 bg-white p-4"
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-slate-900">
-                            {a.startsAt.toLocaleTimeString("pt-BR", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </span>
-                          <span className="text-sm text-slate-700">{a.patientName}</span>
-                        </div>
-                        {a.reason ? (
-                          <div className="mt-0.5 text-xs text-slate-500">{a.reason}</div>
-                        ) : null}
-                        <div className="mt-1 text-xs text-slate-400">{a.clinicName}</div>
+                  <li key={a.id} className="card card-pad">
+                    <div className="flex items-start gap-4">
+                      <div className="flex w-16 shrink-0 flex-col items-center rounded-xl bg-brand-50 py-2 text-brand">
+                        <span className="text-base font-bold leading-none">
+                          {a.startsAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+                        </span>
                       </div>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${info.cls}`}
-                      >
-                        {info.label}
-                      </span>
-                    </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-ink">{a.patientName}</span>
+                          <span className={`badge ${apptStatusBadge[a.status]}`}><span className="dot" /> {apptStatusLabel[a.status]}</span>
+                        </div>
+                        {a.reason ? <div className="mt-0.5 text-sm text-muted">{a.reason}</div> : null}
+                        <div className="mt-0.5 text-xs text-faint">{a.clinicName}</div>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      {link ? (
-                        <a
-                          href={link}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700"
-                        >
-                          Confirmar por WhatsApp
-                        </a>
-                      ) : null}
-                      <StatusButton id={a.id} status="confirmed" label="Confirmada" />
-                      <StatusButton id={a.id} status="done" label="Concluída" />
-                      <StatusButton id={a.id} status="no_show" label="Faltou" />
-                      <StatusButton id={a.id} status="canceled" label="Cancelar" />
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          {link ? (
+                            <a href={link} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-wa">
+                              <IconPhone className="h-4 w-4" /> Confirmar por WhatsApp
+                            </a>
+                          ) : null}
+                          <StatusButton id={a.id} status="confirmed" label="Confirmar" icon />
+                          <StatusButton id={a.id} status="done" label="Concluir" />
+                          <StatusButton id={a.id} status="no_show" label="Faltou" />
+                          <StatusButton id={a.id} status="canceled" label="Cancelar" danger />
+                        </div>
+                      </div>
                     </div>
                   </li>
                 );
@@ -148,19 +125,21 @@ function StatusButton({
   id,
   status,
   label,
+  icon,
+  danger,
 }: {
   id: string;
   status: ApptStatus;
   label: string;
+  icon?: boolean;
+  danger?: boolean;
 }) {
   return (
     <form action={setAppointmentStatus}>
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="status" value={status} />
-      <button
-        type="submit"
-        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
-      >
+      <button type="submit" className={`btn btn-sm ${danger ? "btn-danger-ghost" : "btn-outline"}`}>
+        {icon ? <IconCheck className="h-4 w-4" /> : null}
         {label}
       </button>
     </form>

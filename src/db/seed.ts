@@ -1,10 +1,25 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
 import { db } from "./index";
-import { companies, clinics, users, patients, appointments, encounters } from "./schema";
+import {
+  companies,
+  clinics,
+  users,
+  patients,
+  appointments,
+  encounters,
+  waConversations,
+  waMessages,
+  payments,
+  automations,
+} from "./schema";
 
 async function main() {
   console.log("Limpando dados antigos...");
+  await db.delete(waMessages);
+  await db.delete(waConversations);
+  await db.delete(payments);
+  await db.delete(automations);
   await db.delete(encounters);
   await db.delete(appointments);
   await db.delete(patients);
@@ -85,7 +100,7 @@ async function main() {
   });
 
   // Pacientes, distribuídos pelas etapas do funil (CRM).
-  const [p1, p2] = await db
+  const [p1, p2, p3, p4] = await db
     .insert(patients)
     .values([
       {
@@ -198,6 +213,129 @@ async function main() {
       complaint: "Retorno, melhora parcial da dor.",
       notes: "Raio-x sem alterações significativas. Mantida conduta, fisioterapia iniciada.",
       diagnosis: "Lombalgia mecânica em melhora",
+    },
+  ]);
+
+  // WhatsApp: conversas de exemplo no inbox.
+  const [conv1, conv2] = await db
+    .insert(waConversations)
+    .values([
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        patientId: p3.id,
+        contactName: "Ana Costa",
+        phone: "5562999990003",
+        unread: true,
+        lastMessageAt: new Date(now.getTime() - 20 * 60 * 1000),
+      },
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        patientId: p4.id,
+        contactName: "Carlos Mendes",
+        phone: "5562999990004",
+        unread: false,
+        lastMessageAt: new Date(now.getTime() - 3 * 60 * 60 * 1000),
+      },
+    ])
+    .returning();
+
+  await db.insert(waMessages).values([
+    {
+      companyId: demo.id,
+      conversationId: conv1.id,
+      direction: "in",
+      body: "Olá, gostaria de saber o valor da consulta e se atende meu convênio.",
+      createdAt: new Date(now.getTime() - 25 * 60 * 1000),
+    },
+    {
+      companyId: demo.id,
+      conversationId: conv1.id,
+      direction: "out",
+      body: "Olá Ana! A consulta particular é R$ 350. Quer que eu veja um horário para você?",
+      createdAt: new Date(now.getTime() - 22 * 60 * 1000),
+    },
+    {
+      companyId: demo.id,
+      conversationId: conv1.id,
+      direction: "in",
+      body: "Pode ser quinta de manhã?",
+      createdAt: new Date(now.getTime() - 20 * 60 * 1000),
+    },
+    {
+      companyId: demo.id,
+      conversationId: conv2.id,
+      direction: "out",
+      body: "Carlos, confirmando sua consulta de amanhã às 10h. Responda SIM para confirmar.",
+      createdAt: new Date(now.getTime() - 3 * 60 * 60 * 1000),
+    },
+    {
+      companyId: demo.id,
+      conversationId: conv2.id,
+      direction: "in",
+      body: "SIM, confirmado!",
+      createdAt: new Date(now.getTime() - 3 * 60 * 60 * 1000 + 60000),
+    },
+  ]);
+
+  // Financeiro: cobranças de exemplo.
+  await db.insert(payments).values([
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      description: "Consulta de retorno",
+      amountCents: 35000,
+      method: "pix",
+      status: "paid",
+      paidAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000),
+    },
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p2.id,
+      description: "Primeira consulta",
+      amountCents: 40000,
+      method: "card",
+      status: "pending",
+    },
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p4.id,
+      description: "Infiltração guiada",
+      amountCents: 60000,
+      method: "boleto",
+      status: "pending",
+    },
+  ]);
+
+  // Automações de exemplo.
+  await db.insert(automations).values([
+    {
+      companyId: demo.id,
+      name: "Lembrete 24h antes",
+      trigger: "appointment_reminder",
+      delayHours: 24,
+      message: "Olá! Lembrete da sua consulta amanhã. Responda SIM para confirmar.",
+      active: true,
+    },
+    {
+      companyId: demo.id,
+      name: "Follow-up pós consulta",
+      trigger: "post_visit_followup",
+      delayHours: 48,
+      message: "Como você está se sentindo após a consulta? Estamos à disposição.",
+      active: true,
+    },
+    {
+      companyId: demo.id,
+      name: "Reativar lead parado",
+      trigger: "lead_reactivation",
+      delayHours: 168,
+      message: "Oi! Vi que você teve interesse em agendar. Posso te ajudar com um horário?",
+      active: false,
     },
   ]);
 

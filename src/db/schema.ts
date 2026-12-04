@@ -5,6 +5,7 @@ import {
   timestamp,
   boolean,
   date,
+  integer,
   pgEnum,
   index,
   uniqueIndex,
@@ -30,6 +31,22 @@ export const patientStageEnum = pgEnum("patient_stage", [
   "scheduled",
   "attended",
   "follow_up",
+]);
+
+// Direção de uma mensagem de WhatsApp.
+export const waDirectionEnum = pgEnum("wa_direction", ["in", "out"]);
+
+// Forma e estado de uma cobrança.
+export const paymentMethodEnum = pgEnum("payment_method", ["pix", "card", "boleto"]);
+export const paymentStatusEnum = pgEnum("payment_status", ["pending", "paid", "canceled"]);
+
+// Gatilho de uma automação.
+export const automationTriggerEnum = pgEnum("automation_trigger", [
+  "appointment_reminder",
+  "post_visit_followup",
+  "birthday",
+  "lead_reactivation",
+  "no_show_recovery",
 ]);
 
 // Empresa = o inquilino (tenant) de topo. Um dono pode ter várias clínicas.
@@ -153,6 +170,90 @@ export const encounters = pgTable(
     index("enc_company_idx").on(t.companyId),
     index("enc_patient_idx").on(t.patientId),
   ],
+);
+
+// Conversa de WhatsApp (inbox compartilhado da clínica).
+export const waConversations = pgTable(
+  "wa_conversations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id")
+      .notNull()
+      .references(() => clinics.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id").references(() => patients.id, { onDelete: "set null" }),
+    contactName: text("contact_name").notNull(),
+    phone: text("phone").notNull(),
+    lastMessageAt: timestamp("last_message_at", { withTimezone: true }).defaultNow().notNull(),
+    unread: boolean("unread").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("wac_company_idx").on(t.companyId),
+    index("wac_clinic_idx").on(t.clinicId),
+  ],
+);
+
+export const waMessages = pgTable(
+  "wa_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => waConversations.id, { onDelete: "cascade" }),
+    direction: waDirectionEnum("direction").notNull(),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("wam_conv_idx").on(t.conversationId)],
+);
+
+// Cobrança (pagamento do paciente).
+export const payments = pgTable(
+  "payments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id")
+      .notNull()
+      .references(() => clinics.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id").references(() => patients.id, { onDelete: "set null" }),
+    description: text("description").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    method: paymentMethodEnum("method").notNull().default("pix"),
+    status: paymentStatusEnum("status").notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("pay_company_idx").on(t.companyId),
+    index("pay_clinic_idx").on(t.clinicId),
+  ],
+);
+
+// Automação / follow-up.
+export const automations = pgTable(
+  "automations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    trigger: automationTriggerEnum("trigger").notNull(),
+    delayHours: integer("delay_hours"),
+    message: text("message"),
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("auto_company_idx").on(t.companyId)],
 );
 
 export const companiesRelations = relations(companies, ({ many }) => ({

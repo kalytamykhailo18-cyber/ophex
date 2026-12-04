@@ -30,7 +30,7 @@ export default function EncounterForm({ patientId }: { patientId: string }) {
     <form
       ref={formRef}
       action={action}
-      className="space-y-3 rounded-xl border border-slate-200 bg-white p-5"
+      className="w-full space-y-3 rounded-xl border border-slate-200 bg-white p-5"
     >
       <input type="hidden" name="patientId" value={patientId} />
       <h3 className="text-sm font-semibold text-slate-800">Registrar atendimento</h3>

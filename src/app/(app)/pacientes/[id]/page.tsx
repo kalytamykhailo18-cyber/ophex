@@ -8,6 +8,7 @@ import { waLink } from "@/lib/whatsapp";
 import { STAGE_ORDER, stageLabel, stageColor, apptStatusLabel, type Stage } from "@/lib/stages";
 import { setPatientStage } from "@/lib/actions/patients";
 import EncounterForm from "@/components/EncounterForm";
+import AiConsult from "@/components/AiConsult";
 
 export default async function PatientPage({
   params,
@@ -117,10 +118,13 @@ export default async function PatientPage({
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-5">
         {/* Prontuário */}
         <div className="lg:col-span-3">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-800">Prontuário</h2>
-            {canWriteRecord ? <EncounterForm patientId={patient.id} /> : null}
-          </div>
+          <h2 className="mb-3 text-sm font-semibold text-slate-800">Prontuário</h2>
+          {canWriteRecord ? (
+            <div className="mb-3 flex flex-wrap gap-2">
+              <AiConsult patientId={patient.id} />
+              <EncounterForm patientId={patient.id} />
+            </div>
+          ) : null}
           {recs.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">
               Nenhum atendimento registrado.

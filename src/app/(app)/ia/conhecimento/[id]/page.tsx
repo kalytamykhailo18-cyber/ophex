@@ -1,0 +1,251 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { and, asc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { knowledgeCollections, knowledgeSources, knowledgeCollectionAgents, aiAgents, subscriptions } from "@/db/schema";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import {
+  updateCollection,
+  deleteCollection,
+  addTextSource,
+  addFaqSource,
+  addLinkSource,
+  addFileSource,
+  indexSource,
+  confirmSensitive,
+  editSource,
+  replaceSource,
+  toggleSourceEnabled,
+  deleteSource,
+  assignCollectionAgent,
+  unassignCollectionAgent,
+} from "@/lib/actions/knowledge";
+import {
+  sourceTypeLabel,
+  sourceStatusLabel,
+  sourceStatusBadge,
+  statusFix,
+  humanSize,
+  retrieve,
+  detectPriceConflicts,
+} from "@/lib/knowledge";
+import { PLANS, type PlanId } from "@/lib/billing";
+import PageHeader from "@/components/PageHeader";
+
+export const metadata = { title: "Coleção de conhecimento" };
+
+const fmtWhen = (d: Date | null) => (d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—");
+
+export default async function CollectionDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ preview?: string }> }) {
+  const user = await requireUser();
+  await requireCap(user, "ai.view");
+  const { id } = await params;
+  const { preview } = await searchParams;
+
+  const cRows = await db.select().from(knowledgeCollections).where(and(eq(knowledgeCollections.id, id), tenantFilter(user, knowledgeCollections.companyId, knowledgeCollections.clinicId))).limit(1);
+  const c = cRows[0];
+  if (!c) notFound();
+
+  const sources = await db.select().from(knowledgeSources).where(eq(knowledgeSources.collectionId, id)).orderBy(asc(knowledgeSources.createdAt));
+  const conflicts = detectPriceConflicts(sources);
+
+  // Plano / limite de fontes.
+  const planRows = await db.select({ plan: subscriptions.plan }).from(subscriptions).where(eq(subscriptions.companyId, user.companyId)).limit(1);
+  const plan: PlanId = (planRows[0]?.plan as PlanId) ?? "profissional";
+  const totalRows = await db.select({ id: knowledgeSources.id }).from(knowledgeSources).where(eq(knowledgeSources.companyId, user.companyId));
+  const atCap = totalRows.length >= PLANS[plan].limits.files;
+
+  // Agentes para atribuição + já atribuídos.
+  const agents = await db.select({ id: aiAgents.id, name: aiAgents.name }).from(aiAgents).where(tenantFilter(user, aiAgents.companyId, aiAgents.clinicId)).orderBy(asc(aiAgents.name));
+  const assignedRows = await db.select({ agentId: knowledgeCollectionAgents.agentId }).from(knowledgeCollectionAgents).where(eq(knowledgeCollectionAgents.collectionId, id));
+  const assigned = new Set(assignedRows.map((a) => a.agentId));
+
+  // Pré-visualização de recuperação (retrieval).
+  const previewQ = (preview ?? "").trim();
+  const hits = previewQ ? retrieve(previewQ, sources.map((s) => ({ id: s.id, title: s.title, content: s.content, status: s.status, enabled: s.enabled }))) : [];
+
+  return (
+    <div>
+      <PageHeader title={c.name} subtitle={c.scope === "tenant" ? "Disponível para toda a empresa" : "Disponível para os agentes atribuídos"}>
+        <Link href="/ia/conhecimento" className="btn btn-outline">Voltar</Link>
+      </PageHeader>
+
+      {conflicts.length > 0 ? (
+        <div className="mb-5 rounded-xl border border-warn-50 bg-warn-50 px-4 py-3 text-sm text-warn">
+          Informações divergentes nesta coleção: valores {conflicts.join(", ")}. A IA não deve adivinhar — ajuste as fontes para um valor único.
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        {/* Fontes */}
+        <div className="space-y-3 lg:col-span-2">
+          <h2 className="section-title">Fontes</h2>
+          {sources.length === 0 ? (
+            <div className="empty"><p className="text-sm font-medium text-ink">Nenhuma fonte ainda</p><p className="text-xs text-faint">Adicione texto, uma FAQ, um arquivo ou um link ao lado.</p></div>
+          ) : sources.map((s) => (
+            <div key={s.id} className="card card-pad">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-ink">{s.title}</span>
+                    <span className="badge badge-muted">{sourceTypeLabel[s.type]}</span>
+                    <span className={`badge ${sourceStatusBadge[s.status]}`}>{sourceStatusLabel[s.status]}</span>
+                    {!s.enabled ? <span className="badge badge-muted">Desativada</span> : null}
+                    {s.version > 1 ? <span className="text-xs text-faint">v{s.version}</span> : null}
+                  </div>
+                  <div className="mt-1 text-xs text-faint">
+                    {s.type === "file" ? `${s.fileName} · ${humanSize(s.sizeBytes)} · ` : ""}
+                    {s.type === "link" && s.sourceUrl ? `${s.sourceUrl} · ` : ""}
+                    atualizada {fmtWhen(s.updatedAt)}{s.lastIndexedAt ? ` · indexada ${fmtWhen(s.lastIndexedAt)}` : ""}
+                  </div>
+                  {s.failReason ? <p className="mt-1 text-xs text-danger">{s.failReason} {statusFix.failed}</p> : null}
+                  {s.status === "outdated" ? <p className="mt-1 text-xs text-warn">{statusFix.outdated}</p> : null}
+                  {s.status === "processing" ? <p className="mt-1 text-xs text-muted">{statusFix.processing} <span className="text-faint">(Fase 4: extração/index real)</span></p> : null}
+                  {s.sensitiveFlagged && !s.sensitiveConfirmed ? (
+                    <div className="mt-2 rounded-lg border border-warn-50 bg-warn-50 px-3 py-2 text-xs text-warn">
+                      Possível dado sensível detectado (LGPD). Confirme o tratamento antes de indexar.
+                      <form action={confirmSensitive} className="mt-1"><input type="hidden" name="id" value={s.id} /><button className="btn btn-sm btn-outline">Confirmar e permitir</button></form>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {s.status !== "ready" && s.status !== "failed" ? (
+                  <form action={indexSource}><input type="hidden" name="id" value={s.id} /><button className="btn btn-sm btn-primary" disabled={s.sensitiveFlagged && !s.sensitiveConfirmed}>{s.status === "outdated" ? "Reindexar" : "Concluir indexação"}</button></form>
+                ) : null}
+                {s.status === "ready" ? (
+                  <form action={toggleSourceEnabled}><input type="hidden" name="id" value={s.id} /><button className="btn btn-sm btn-ghost">{s.enabled ? "Desativar" : "Reativar"}</button></form>
+                ) : null}
+                <details className="inline">
+                  <summary className="btn btn-sm btn-ghost cursor-pointer">Editar</summary>
+                  <form action={editSource} className="mt-2 space-y-2 rounded-lg border border-line p-3">
+                    <input type="hidden" name="id" value={s.id} />
+                    <input name="title" defaultValue={s.title} className="input input-sm" />
+                    <textarea name="content" rows={3} defaultValue={s.content} className="input" />
+                    <button className="btn btn-sm btn-outline">Salvar (fica desatualizada até reindexar)</button>
+                  </form>
+                </details>
+                <form action={deleteSource}><input type="hidden" name="id" value={s.id} /><button className="btn btn-sm btn-danger-ghost">Remover</button></form>
+              </div>
+            </div>
+          ))}
+
+          {/* Pré-visualização de recuperação */}
+          <div className="card card-pad">
+            <h2 className="section-title mb-2">Pré-visualizar recuperação</h2>
+            <p className="mb-2 text-xs text-faint">Digite uma pergunta de paciente e veja quais trechos a IA usaria para responder.</p>
+            <form className="flex items-center gap-2">
+              <input name="preview" defaultValue={previewQ} className="input input-sm flex-1" placeholder="Ex.: Quanto custa a consulta?" />
+              <button className="btn btn-sm btn-outline">Pré-visualizar</button>
+            </form>
+            {previewQ ? (
+              hits.length === 0 ? (
+                <p className="mt-3 text-sm text-warn">Nada encontrado para essa pergunta. A IA diria que não sabe e passaria para um humano. Considere adicionar uma fonte.</p>
+              ) : (
+                <ul className="mt-3 space-y-2">
+                  {hits.map((h) => (
+                    <li key={h.id} className="rounded-lg border border-line p-2 text-sm">
+                      <div className="font-medium text-ink">{h.title}</div>
+                      <div className="text-xs text-muted">{h.snippet}</div>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : null}
+          </div>
+        </div>
+
+        {/* Lateral: adicionar fonte, escopo/atribuição */}
+        <div className="space-y-4">
+          <div className="card card-pad space-y-3">
+            <h3 className="text-sm font-semibold text-ink">Adicionar fonte</h3>
+            {atCap ? <p className="text-xs text-warn">Limite de fontes do plano atingido. Remova alguma ou faça upgrade.</p> : null}
+
+            <details open>
+              <summary className="cursor-pointer text-xs font-medium text-muted">Texto</summary>
+              <form action={addTextSource} className="mt-2 space-y-2">
+                <input type="hidden" name="collectionId" value={c.id} />
+                <input name="title" required className="input input-sm" placeholder="Título (ex.: Tabela de preços)" />
+                <textarea name="content" required rows={3} className="input" placeholder="Cole aqui o texto (ex.: Consulta R$ 350...)" />
+                <button className="btn btn-sm btn-primary w-full" disabled={atCap}>Adicionar texto</button>
+              </form>
+            </details>
+
+            <details>
+              <summary className="cursor-pointer text-xs font-medium text-muted">FAQ (pergunta e resposta)</summary>
+              <form action={addFaqSource} className="mt-2 space-y-2">
+                <input type="hidden" name="collectionId" value={c.id} />
+                <input name="question" required className="input input-sm" placeholder="Pergunta" />
+                <textarea name="answer" required rows={2} className="input" placeholder="Resposta" />
+                <button className="btn btn-sm btn-primary w-full" disabled={atCap}>Adicionar FAQ</button>
+              </form>
+            </details>
+
+            <details>
+              <summary className="cursor-pointer text-xs font-medium text-muted">Link do site</summary>
+              <form action={addLinkSource} className="mt-2 space-y-2">
+                <input type="hidden" name="collectionId" value={c.id} />
+                <input name="url" required className="input input-sm" placeholder="https://..." />
+                <input name="title" className="input input-sm" placeholder="Título (opcional)" />
+                <textarea name="content" rows={2} className="input" placeholder="Conteúdo (na Fase 4, rastreado automaticamente)" />
+                <button className="btn btn-sm btn-primary w-full" disabled={atCap}>Adicionar link</button>
+              </form>
+            </details>
+
+            <details>
+              <summary className="cursor-pointer text-xs font-medium text-muted">Arquivo (PDF/Word/TXT)</summary>
+              <form action={addFileSource} className="mt-2 space-y-2">
+                <input type="hidden" name="collectionId" value={c.id} />
+                <input name="fileName" required className="input input-sm" placeholder="nome-do-arquivo.pdf" />
+                <input name="sizeKb" type="number" min={0} className="input input-sm" placeholder="Tamanho (KB)" />
+                <textarea name="content" rows={2} className="input" placeholder="Texto do arquivo (extração real na Fase 4)" />
+                <button className="btn btn-sm btn-primary w-full" disabled={atCap}>Enviar arquivo</button>
+              </form>
+            </details>
+          </div>
+
+          {/* Escopo da coleção */}
+          <form action={updateCollection} className="card card-pad space-y-2">
+            <h3 className="text-sm font-semibold text-ink">Coleção</h3>
+            <input type="hidden" name="id" value={c.id} />
+            <input name="name" defaultValue={c.name} className="input input-sm" />
+            <input name="description" defaultValue={c.description} className="input input-sm" placeholder="Descrição" />
+            <select name="scope" defaultValue={c.scope} className="select">
+              <option value="agents">Só os agentes atribuídos</option>
+              <option value="tenant">Toda a empresa</option>
+            </select>
+            <button className="btn btn-sm btn-outline w-full">Salvar coleção</button>
+          </form>
+
+          {/* Atribuição a agentes (quando scope = agents) */}
+          {c.scope === "agents" ? (
+            <div className="card card-pad space-y-2">
+              <h3 className="text-sm font-semibold text-ink">Agentes que usam esta coleção</h3>
+              {agents.length === 0 ? <p className="text-xs text-faint">Nenhum agente criado ainda.</p> : (
+                <ul className="space-y-1">
+                  {agents.map((ag) => (
+                    <li key={ag.id} className="flex items-center justify-between gap-2 text-sm">
+                      <span className="text-ink">{ag.name}</span>
+                      {assigned.has(ag.id) ? (
+                        <form action={unassignCollectionAgent}><input type="hidden" name="collectionId" value={c.id} /><input type="hidden" name="agentId" value={ag.id} /><button className="btn btn-sm btn-ghost">Remover</button></form>
+                      ) : (
+                        <form action={assignCollectionAgent}><input type="hidden" name="collectionId" value={c.id} /><input type="hidden" name="agentId" value={ag.id} /><button className="btn btn-sm btn-outline">Atribuir</button></form>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <div className="card card-pad text-xs text-muted">Esta coleção está disponível para toda a empresa (todos os agentes).</div>
+          )}
+
+          <form action={deleteCollection}>
+            <input type="hidden" name="id" value={c.id} />
+            <button className="btn btn-sm btn-danger-ghost w-full">Excluir coleção</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}

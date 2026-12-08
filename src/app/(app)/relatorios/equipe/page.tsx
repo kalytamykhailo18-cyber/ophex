@@ -1,0 +1,234 @@
+import Link from "next/link";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { tasks, appointments, users as usersTable, clinics as clinicsTable } from "@/db/schema";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { recordRecent } from "@/lib/reports-server";
+import { rangeToDates, rangeLabel, isRange, reportHref } from "@/lib/reports";
+import { isOpenTask, isOverdue } from "@/lib/tasks";
+import PageHeader from "@/components/PageHeader";
+import { IconArrowRight } from "@/components/icons";
+
+export const metadata = { title: "Produtividade da equipe" };
+const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
+
+// Papéis que enxergam o time inteiro (13.6). Os demais (médico, secretária) só a
+// própria produtividade — enquadramento de operação, não vigilância.
+const TEAM_ROLES = ["owner", "admin", "manager"];
+
+type SP = { range?: string; clinic?: string };
+type PersonRow = {
+  id: string;
+  name: string;
+  role: string;
+  active: boolean;
+  done: number; // tarefas concluídas no período (pelo responsável)
+  open: number; // tarefas em aberto (agora)
+  overdue: number; // em aberto e atrasadas (agora)
+  appts: number; // consultas atendidas no período (como profissional)
+  apptsDone: number;
+};
+
+export default async function TeamReportPage({ searchParams }: { searchParams: Promise<SP> }) {
+  const user = await requireUser();
+  await requireCap(user, "tasks.view");
+  await recordRecent(user, "equipe-produtividade");
+  const { range: rangeP, clinic: clinicP } = await searchParams;
+  const range = isRange(rangeP) ? rangeP! : "30d";
+  const { start, end, partial } = rangeToDates(range);
+  const now = new Date();
+  const teamView = TEAM_ROLES.includes(user.role);
+
+  const clinicFilter = user.clinicId ? null : clinicP || null;
+
+  // Tarefas no escopo do tenant (sem recorte de data: "concluídas" usa completedAt
+  // dentro do período; "atrasadas/em aberto" é um retrato de agora).
+  const taskConds = [tenantFilter(user, tasks.companyId, tasks.clinicId)];
+  if (clinicFilter) taskConds.push(eq(tasks.clinicId, clinicFilter));
+  const taskRows = await db
+    .select({ assigneeId: tasks.assigneeId, status: tasks.status, dueAt: tasks.dueAt, completedAt: tasks.completedAt })
+    .from(tasks)
+    .where(and(...taskConds));
+
+  // Consultas no período, por profissional.
+  const apptConds = [tenantFilter(user, appointments.companyId, appointments.clinicId)];
+  if (clinicFilter) apptConds.push(eq(appointments.clinicId, clinicFilter));
+  const apptRows = await db
+    .select({ doctorId: appointments.doctorId, status: appointments.status, startsAt: appointments.startsAt })
+    .from(appointments)
+    .where(and(...apptConds));
+
+  // Usuários da empresa, incluindo inativos — papéis desativados ainda aparecem em
+  // períodos históricos (13.6).
+  const everyone = await db
+    .select({ id: usersTable.id, name: usersTable.name, role: usersTable.role, active: usersTable.active, clinicId: usersTable.clinicId })
+    .from(usersTable)
+    .where(eq(usersTable.companyId, user.companyId));
+
+  // Agregação por pessoa.
+  const agg = new Map<string, PersonRow>();
+  const seed = (id: string) => {
+    if (!agg.has(id)) {
+      const u = everyone.find((e) => e.id === id);
+      agg.set(id, {
+        id,
+        name: u?.name ?? "Usuário removido",
+        role: u?.role ?? "—",
+        active: u?.active ?? false,
+        done: 0, open: 0, overdue: 0, appts: 0, apptsDone: 0,
+      });
+    }
+    return agg.get(id)!;
+  };
+  for (const t of taskRows) {
+    if (!t.assigneeId) continue;
+    const p = seed(t.assigneeId);
+    if (t.status === "done" && t.completedAt && (!start || new Date(t.completedAt) >= start) && new Date(t.completedAt) <= end) p.done += 1;
+    if (isOpenTask(t.status)) { p.open += 1; if (isOverdue(t.status, t.dueAt, now)) p.overdue += 1; }
+  }
+  for (const a of apptRows) {
+    if (!a.doctorId) continue;
+    const inRange = (!start || new Date(a.startsAt) >= start) && new Date(a.startsAt) <= end;
+    if (!inRange) continue;
+    const p = seed(a.doctorId);
+    p.appts += 1;
+    if (a.status === "done") p.apptsDone += 1;
+  }
+
+  // Linhas a mostrar. Visão de time: usuários ativos (respeitando o vínculo de
+  // clínica) + qualquer usuário com atividade no recorte, mesmo inativo. Visão
+  // própria: só o usuário.
+  let rows: PersonRow[];
+  if (teamView) {
+    for (const u of everyone) {
+      if (clinicFilter && u.clinicId && u.clinicId !== clinicFilter) continue;
+      if (user.clinicId && u.clinicId && u.clinicId !== user.clinicId) continue;
+      if (u.active) seed(u.id);
+    }
+    rows = [...agg.values()].filter((p) => p.active || p.done || p.open || p.overdue || p.appts);
+    rows.sort((a, b) => b.done + b.appts - (a.done + a.appts) || b.overdue - a.overdue);
+  } else {
+    rows = [seed(user.id)];
+  }
+
+  const team = rows.reduce(
+    (acc, p) => ({ done: acc.done + p.done, open: acc.open + p.open, overdue: acc.overdue + p.overdue, appts: acc.appts + p.appts }),
+    { done: 0, open: 0, overdue: 0, appts: 0 },
+  );
+  const hasProfessionals = rows.some((p) => p.appts > 0 || p.role === "doctor");
+
+  const clinicList = user.clinicId ? [] : await db.select({ id: clinicsTable.id, name: clinicsTable.name }).from(clinicsTable).where(eq(clinicsTable.companyId, user.companyId));
+
+  return (
+    <div>
+      <PageHeader title="Produtividade da equipe" subtitle={teamView ? "Carga e entrega por pessoa e time: tarefas e consultas atendidas." : "A sua carga e entrega: tarefas e consultas atendidas."}>
+        <div className="flex items-center gap-2">
+          <a href={`/relatorios/equipe/export${buildQs({ range, clinic: clinicFilter })}`} className="btn btn-sm btn-outline">Exportar CSV</a>
+          <Link href="/relatorios" className="btn btn-sm btn-ghost">Relatórios</Link>
+        </div>
+      </PageHeader>
+
+      {/* Período + clínica */}
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+        <span className="opacity-50">Período:</span>
+        {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
+          <Link key={k} href={reportHref("/relatorios/equipe", k, clinicFilter)} className={`rounded px-2 py-0.5 ${range === k ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{rangeLabel(k)}</Link>
+        ))}
+        {teamView && !user.clinicId && clinicList.length > 0 && (
+          <>
+            <span className="ml-2 opacity-50">Clínica:</span>
+            <Link href={reportHref("/relatorios/equipe", range, null)} className={`rounded px-2 py-0.5 ${!clinicFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+            {clinicList.map((c) => (
+              <Link key={c.id} href={reportHref("/relatorios/equipe", range, c.id)} className={`rounded px-2 py-0.5 ${clinicFilter === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+            ))}
+          </>
+        )}
+      </div>
+
+      <p className="mb-4 text-xs opacity-60">
+        {rangeLabel(range)} · fuso de Brasília · tarefas atribuídas ao responsável atual; concluídas contadas pela data de conclusão no período; atrasadas e em aberto são o retrato de hoje.
+        {partial && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">período em curso (parcial)</span>}
+      </p>
+
+      {/* Destaques */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatLink label="Tarefas concluídas" value={team.done} href="/tarefas?status=done" />
+        <StatLink label="Tarefas atrasadas" value={team.overdue} href="/tarefas?status=overdue" tone={team.overdue > 0 ? "danger" : undefined} />
+        <Stat label="Taxa de conclusão" value={`${pct(team.done, team.done + team.open)}%`} />
+        <Stat label="Consultas atendidas" value={team.appts} />
+      </div>
+
+      {/* Por pessoa */}
+      <div className="card mt-5 p-5">
+        <h2 className="text-sm font-medium">{teamView ? "Por pessoa" : "Você no período"}</h2>
+        <table className="mt-3 w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs opacity-60">
+              <th className="pb-1 font-medium">Pessoa</th>
+              <th className="pb-1 text-right font-medium">Concluídas</th>
+              <th className="pb-1 text-right font-medium">Em aberto</th>
+              <th className="pb-1 text-right font-medium">Atrasadas</th>
+              {hasProfessionals && <th className="pb-1 text-right font-medium">Consultas</th>}
+              {hasProfessionals && <th className="pb-1 text-right font-medium">Concluídas (consultas)</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((p) => (
+              <tr key={p.id} className="border-t border-black/5">
+                <td className="py-1.5">
+                  {p.name}
+                  {!p.active && <span className="badge badge-muted ml-2">inativo</span>}
+                </td>
+                <td className="py-1.5 text-right tabular-nums">{p.done}</td>
+                <td className="py-1.5 text-right tabular-nums opacity-70">{p.open}</td>
+                <td className={`py-1.5 text-right tabular-nums ${p.overdue > 0 ? "text-red-700" : "opacity-70"}`}>{p.overdue}</td>
+                {hasProfessionals && <td className="py-1.5 text-right tabular-nums">{p.appts || "—"}</td>}
+                {hasProfessionals && <td className="py-1.5 text-right tabular-nums opacity-70">{p.appts ? p.apptsDone : "—"}</td>}
+              </tr>
+            ))}
+            {rows.length === 0 && (
+              <tr><td colSpan={hasProfessionals ? 6 : 4} className="py-4 text-center text-xs opacity-50">Sem atividade no período.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* O que ainda não é atribuível — honestidade (13.0) */}
+      <div className="card mt-4 border-dashed p-5">
+        <h2 className="text-sm font-medium">Em evolução</h2>
+        <p className="mt-2 text-xs opacity-70">
+          Conversas atendidas, tempo de primeira resposta e conversões por pessoa dependem da atribuição de atendimento humano na caixa de entrada, que ainda não registra quem respondeu cada conversa. Para não inventar número, esses recortes entram quando a atribuição existir, em vez de aparecerem zerados ou estimados.
+        </p>
+      </div>
+
+      <div className="mt-4 flex items-center gap-4">
+        <Link href="/tarefas" className="inline-flex items-center gap-1 text-sm text-brand hover:underline">Ver as tarefas <IconArrowRight className="h-4 w-4" /></Link>
+        {hasProfessionals && <Link href="/agenda" className="inline-flex items-center gap-1 text-sm text-brand hover:underline">Ver a agenda <IconArrowRight className="h-4 w-4" /></Link>}
+      </div>
+    </div>
+  );
+}
+
+function Stat({ label, value, tone }: { label: string; value: number | string; tone?: "danger" }) {
+  return (
+    <div className="card p-4">
+      <p className="text-xs opacity-60">{label}</p>
+      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-red-700" : ""}`}>{value}</p>
+    </div>
+  );
+}
+function StatLink({ label, value, href, tone }: { label: string; value: number | string; href: string; tone?: "danger" }) {
+  return (
+    <Link href={href} className="card p-4 transition hover:border-brand/40">
+      <p className="text-xs opacity-60">{label}</p>
+      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-red-700" : ""}`}>{value}</p>
+    </Link>
+  );
+}
+function buildQs(o: { range: string; clinic: string | null }): string {
+  const p = new URLSearchParams();
+  if (o.range) p.set("range", o.range);
+  if (o.clinic) p.set("clinic", o.clinic);
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}

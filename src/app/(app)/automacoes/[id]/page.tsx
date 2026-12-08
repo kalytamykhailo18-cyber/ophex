@@ -1,0 +1,321 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { and, desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { automations, automationRuns, automationVersions, subscriptions } from "@/db/schema";
+import { requireUser, requireCap } from "@/lib/guard";
+import { PLANS, type PlanId } from "@/lib/billing";
+import {
+  statusLabel,
+  statusBadge,
+  triggerLabel,
+  TRIGGER_SENTENCE,
+  STEP_KINDS,
+  stepSummary,
+  conditionsSummary,
+  exitSummary,
+  runStatusLabel,
+  runStatusBadge,
+} from "@/lib/automations";
+import {
+  TRIGGER_CATALOG,
+  CONDITION_FIELDS,
+  CONDITION_OPS,
+  ADDABLE_STEPS,
+  EXIT_OPTIONS,
+  validateAutomation,
+  planAllowsStep,
+} from "@/lib/automation-builder";
+import {
+  updateAutomationTrigger,
+  addCondition,
+  removeCondition,
+  addStep,
+  updateStep,
+  removeStep,
+  moveStep,
+  updateTiming,
+  updateExits,
+  activateAutomation,
+  setAutomationStatus,
+  archiveAutomation,
+  renameAutomation,
+  rollbackAutomation,
+} from "@/lib/actions/automations";
+import AutomationTester from "@/components/ia/AutomationTester";
+import PageHeader from "@/components/PageHeader";
+import { IconClock } from "@/components/icons";
+
+export const metadata = { title: "Automação" };
+const fmtWhen = (d: Date | null) => (d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—");
+
+export default async function AutomacaoBuilderPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await requireUser();
+  await requireCap(user, "automations.view");
+  const { id } = await params;
+
+  const [a] = await db.select().from(automations).where(and(eq(automations.id, id), eq(automations.companyId, user.companyId))).limit(1);
+  if (!a) notFound();
+
+  const [sub] = await db.select({ plan: subscriptions.plan }).from(subscriptions).where(eq(subscriptions.companyId, user.companyId)).limit(1);
+  const plan: PlanId = (sub?.plan as PlanId) ?? "profissional";
+
+  const runs = await db.select().from(automationRuns).where(eq(automationRuns.automationId, id)).orderBy(desc(automationRuns.createdAt)).limit(8);
+  const versions = await db.select().from(automationVersions).where(eq(automationVersions.automationId, id)).orderBy(desc(automationVersions.version)).limit(10);
+
+  const issues = validateAutomation({ actions: a.actions, exitOn: a.exitOn, reEnroll: a.reEnroll }, plan);
+  const canActivate = issues.length === 0 && a.status !== "archived";
+
+  return (
+    <div className="mx-auto max-w-5xl">
+      <PageHeader title={a.name} subtitle={`${triggerLabel[a.trigger]} · ${a.enrolledCount} contato(s) em andamento`}>
+        <Link href="/automacoes" className="btn btn-outline">Voltar</Link>
+      </PageHeader>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${statusBadge[a.status]}`}>{statusLabel[a.status]}</span>
+        {a.publishedVersion > 0 && <span className="text-xs opacity-60">em produção: v{a.publishedVersion}</span>}
+        {a.hasUnpublishedChanges && a.status !== "draft" && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">alterações não ativadas</span>}
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="space-y-5 lg:col-span-2">
+          {/* Validação */}
+          <div className={`card p-4 ${issues.length ? "border-amber-300" : "border-emerald-300"}`}>
+            <h2 className="text-sm font-medium">{issues.length ? "Ajustes antes de ativar" : "Pronto para ativar"}</h2>
+            {issues.length ? (
+              <ul className="mt-2 space-y-1 text-sm text-amber-800">{issues.map((i) => <li key={i.code}>• {i.message}</li>)}</ul>
+            ) : (
+              <p className="mt-1 text-sm text-emerald-700">O fluxo passou nas checagens de plano, saída e laço.</p>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <form action={activateAutomation}>
+                <input type="hidden" name="id" value={a.id} />
+                <button type="submit" disabled={!canActivate} className="btn btn-sm btn-primary disabled:opacity-40">
+                  {a.publishedVersion > 0 ? "Ativar alterações" : "Ativar"}
+                </button>
+              </form>
+              {a.status === "active" && (
+                <form action={setAutomationStatus}>
+                  <input type="hidden" name="id" value={a.id} />
+                  <input type="hidden" name="status" value="paused" />
+                  <button type="submit" className="btn btn-sm btn-outline">Pausar</button>
+                </form>
+              )}
+            </div>
+          </div>
+
+          {/* Gatilho */}
+          <div className="card p-4">
+            <h2 className="text-sm font-medium">Quando (gatilho)</h2>
+            <form action={updateAutomationTrigger} className="mt-2 flex flex-wrap items-end gap-2">
+              <input type="hidden" name="id" value={a.id} />
+              <select name="trigger" defaultValue={a.trigger} className="input input-sm w-72">
+                {TRIGGER_CATALOG.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+              </select>
+              <button type="submit" className="btn btn-sm btn-ghost">Salvar gatilho</button>
+            </form>
+            <p className="mt-2 text-xs opacity-60">Dispara {TRIGGER_SENTENCE[a.trigger]}.</p>
+          </div>
+
+          {/* Condições */}
+          <div className="card p-4">
+            <h2 className="text-sm font-medium">Somente se (condições)</h2>
+            {a.conditions.length === 0 ? (
+              <p className="mt-1 text-xs opacity-60">Sem condições: vale para todos.</p>
+            ) : (
+              <ul className="mt-2 space-y-1.5">
+                {a.conditions.map((c, i) => (
+                  <li key={i} className="flex items-center justify-between gap-2 text-sm">
+                    <span>{c.readout}</span>
+                    <form action={removeCondition}>
+                      <input type="hidden" name="id" value={a.id} />
+                      <input type="hidden" name="index" value={i} />
+                      <button type="submit" className="btn btn-xs btn-ghost">remover</button>
+                    </form>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <form action={addCondition} className="mt-3 flex flex-wrap items-end gap-2 border-t border-black/10 pt-3">
+              <input type="hidden" name="id" value={a.id} />
+              <select name="field" className="input input-sm w-44" aria-label="Campo">
+                {CONDITION_FIELDS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+              </select>
+              <select name="op" className="input input-sm w-24" aria-label="Operador">
+                {CONDITION_OPS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+              </select>
+              <input name="value" placeholder="valor" className="input input-sm w-40" aria-label="Valor" />
+              <button type="submit" className="btn btn-sm btn-ghost">Adicionar condição</button>
+            </form>
+          </div>
+
+          {/* Ações */}
+          <div className="card p-4">
+            <h2 className="text-sm font-medium">Então (ações, em ordem)</h2>
+            {a.actions.length === 0 ? (
+              <p className="mt-1 text-xs opacity-60">Nenhum passo ainda. Adicione abaixo.</p>
+            ) : (
+              <ol className="mt-2 space-y-2">
+                {a.actions.map((s, i) => {
+                  const blocked = !planAllowsStep(plan, s);
+                  return (
+                    <li key={i} className="rounded-lg border border-black/10 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 text-sm font-medium">
+                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-black/5 text-xs">{i + 1}</span>
+                          {STEP_KINDS[s.kind]?.label ?? s.kind}
+                          {STEP_KINDS[s.kind]?.risk === "money" && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">gasta dinheiro</span>}
+                          {blocked && <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs text-red-800">acima do plano</span>}
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <form action={moveStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="up" /><button className="btn btn-xs btn-ghost" disabled={i === 0}>↑</button></form>
+                          <form action={moveStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="down" /><button className="btn btn-xs btn-ghost" disabled={i === a.actions.length - 1}>↓</button></form>
+                          <form action={removeStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><button className="btn btn-xs btn-ghost">remover</button></form>
+                        </span>
+                      </div>
+                      <form action={updateStep} className="mt-2 flex flex-wrap items-end gap-2">
+                        <input type="hidden" name="id" value={a.id} />
+                        <input type="hidden" name="index" value={i} />
+                        {s.kind === "wait" ? (
+                          <label className="text-xs">Esperar (horas)
+                            <input name="delayHours" type="number" min={1} defaultValue={s.delayHours ?? 24} className="input input-sm ml-2 w-24" />
+                          </label>
+                        ) : (
+                          <input name="detail" defaultValue={s.detail ?? ""} placeholder="detalhe do passo" className="input input-sm w-full sm:w-80" />
+                        )}
+                        <button type="submit" className="btn btn-xs btn-ghost">salvar</button>
+                      </form>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2 border-t border-black/10 pt-3">
+              {ADDABLE_STEPS.map((st) => (
+                <form key={st.kind} action={addStep}>
+                  <input type="hidden" name="id" value={a.id} />
+                  <input type="hidden" name="kind" value={st.kind} />
+                  <button type="submit" className="btn btn-xs btn-outline">+ {st.label}</button>
+                </form>
+              ))}
+            </div>
+          </div>
+
+          {/* Timing + saídas */}
+          <div className="card p-4">
+            <h2 className="text-sm font-medium">Cadência e saída</h2>
+            <form action={updateTiming} className="mt-2 flex flex-wrap items-center gap-4">
+              <input type="hidden" name="id" value={a.id} />
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="quietHours" defaultChecked={a.quietHours} /> Respeitar horário de silêncio
+              </label>
+              <label className="text-sm">Máx. 1 msg a cada
+                <input name="frequencyCapHours" type="number" min={0} defaultValue={a.frequencyCapHours ?? ""} placeholder="—" className="input input-sm mx-2 w-20" />h por contato
+              </label>
+              <label className="text-sm">Reinscrição
+                <select name="reEnroll" defaultValue={a.reEnroll} className="input input-sm ml-2 w-36">
+                  <option value="ignore">ignorar (não duplica)</option>
+                  <option value="restart">reiniciar</option>
+                  <option value="queue">enfileirar</option>
+                </select>
+              </label>
+              <button type="submit" className="btn btn-sm btn-ghost">Salvar cadência</button>
+            </form>
+
+            <form action={updateExits} className="mt-4 border-t border-black/10 pt-3">
+              <input type="hidden" name="id" value={a.id} />
+              <p className="text-sm font-medium">O contato sai do fluxo:</p>
+              <div className="mt-2 flex flex-wrap gap-3">
+                {EXIT_OPTIONS.map((e) => (
+                  <label key={e.key} className="flex items-center gap-1.5 text-sm">
+                    <input type="checkbox" name="exit" value={e.key} defaultChecked={a.exitOn.includes(e.key)} /> {e.label}
+                  </label>
+                ))}
+              </div>
+              <button type="submit" className="btn btn-sm btn-ghost mt-2">Salvar saídas</button>
+              <p className="mt-1 text-xs opacity-60">Atual: {exitSummary(a.exitOn)}.</p>
+            </form>
+          </div>
+
+          {/* Gestão do nome / arquivar */}
+          <div className="card p-4">
+            <h2 className="text-sm font-medium">Nome e arquivo</h2>
+            <form action={renameAutomation} className="mt-2 flex flex-wrap items-end gap-2">
+              <input type="hidden" name="id" value={a.id} />
+              <input name="name" defaultValue={a.name} className="input input-sm w-64" aria-label="Nome" />
+              <button type="submit" className="btn btn-sm btn-ghost">Renomear</button>
+            </form>
+            {a.status !== "archived" && (
+              <form action={archiveAutomation} className="mt-3">
+                <input type="hidden" name="id" value={a.id} />
+                <button type="submit" className="btn btn-sm btn-ghost">Arquivar</button>
+                {a.enrolledCount > 0 && <span className="ml-2 text-xs text-amber-700">{a.enrolledCount} em andamento sairão do fluxo.</span>}
+              </form>
+            )}
+          </div>
+
+          {/* Histórico de versões */}
+          <div className="card p-4">
+            <h2 className="text-sm font-medium">Histórico de versões</h2>
+            {versions.length === 0 ? (
+              <p className="mt-1 text-xs opacity-60">Nenhuma versão ativada ainda.</p>
+            ) : (
+              <ul className="mt-2 divide-y divide-black/5">
+                {versions.map((v) => (
+                  <li key={v.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                    <span>v{v.version} · {v.note} <span className="opacity-60">· {v.publishedByName ?? "—"} · {fmtWhen(v.createdAt)}</span></span>
+                    {v.version !== a.publishedVersion && (
+                      <form action={rollbackAutomation}>
+                        <input type="hidden" name="id" value={a.id} />
+                        <input type="hidden" name="version" value={v.version} />
+                        <button type="submit" className="btn btn-xs btn-outline">Reverter para esta</button>
+                      </form>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        {/* Lateral: teste + resumo + execuções */}
+        <div className="space-y-5">
+          <AutomationTester id={a.id} />
+
+          <div className="card p-4">
+            <h2 className="text-sm font-medium">Resumo</h2>
+            <div className="mt-2 space-y-1 text-xs">
+              <p><span className="font-medium">Quando:</span> {triggerLabel[a.trigger]}</p>
+              <p><span className="font-medium">Somente se:</span> {conditionsSummary(a.conditions)}</p>
+              <p><span className="font-medium">Então:</span> {a.actions.map(stepSummary).join(" · ") || "sem ações"}</p>
+              <p><span className="font-medium">Sai:</span> {exitSummary(a.exitOn)}</p>
+            </div>
+          </div>
+
+          <div className="card p-4">
+            <h2 className="flex items-center gap-2 text-sm font-medium"><IconClock className="h-4 w-4 opacity-70" /> Execuções recentes</h2>
+            {runs.length === 0 ? (
+              <p className="mt-2 text-xs opacity-60">Ainda não houve execuções.</p>
+            ) : (
+              <ul className="mt-2 divide-y divide-black/5">
+                {runs.map((r) => (
+                  <li key={r.id} className="py-2 text-xs">
+                    <Link href={`/automacoes/execucoes/${r.id}`} className="flex items-center justify-between gap-2 hover:underline">
+                      <span className="min-w-0">
+                        <span className="font-medium">{r.contactLabel}</span>
+                        {r.reason && <span className="block text-red-700">{r.reason}</span>}
+                      </span>
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 ${runStatusBadge[r.status]}`}>{runStatusLabel[r.status]}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Link href={`/automacoes/execucoes?automation=${a.id}`} className="mt-3 inline-block text-xs text-brand hover:underline">Ver todas as execuções desta automação</Link>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

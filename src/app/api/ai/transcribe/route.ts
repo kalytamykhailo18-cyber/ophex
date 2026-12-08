@@ -1,10 +1,21 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { hasCap } from "@/lib/rbac";
+import { logAudit } from "@/lib/audit";
 import { transcribe, aiConfigured, AiNotConfigured } from "@/lib/ai";
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+  if (!hasCap(user.capabilities, "patients.view")) {
+    await logAudit(user, {
+      action: "access.denied",
+      targetType: "capability",
+      targetLabel: "patients.view",
+      detail: 'Tentou usar a transcrição de consulta sem permissão.',
+    });
+    return NextResponse.json({ error: "Acesso negado." }, { status: 403 });
+  }
   if (!aiConfigured()) return NextResponse.json({ configured: false }, { status: 200 });
 
   const form = await req.formData().catch(() => null);

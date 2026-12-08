@@ -1,0 +1,21 @@
+import { startEncounter } from "@/lib/actions/encounters";
+import { IconPlus } from "@/components/icons";
+
+// Inicia um atendimento estruturado (rascunho) e leva ao editor (spec 8.2).
+export default function StartEncounterButton({
+  patientId,
+  appointmentId,
+}: {
+  patientId: string;
+  appointmentId?: string;
+}) {
+  return (
+    <form action={startEncounter}>
+      <input type="hidden" name="patientId" value={patientId} />
+      {appointmentId ? <input type="hidden" name="appointmentId" value={appointmentId} /> : null}
+      <button type="submit" className="btn btn-sm btn-primary">
+        <IconPlus className="h-4 w-4" /> Iniciar atendimento
+      </button>
+    </form>
+  );
+}

@@ -1,0 +1,160 @@
+import Link from "next/link";
+import { and, asc, eq, isNull } from "drizzle-orm";
+import { db } from "@/db";
+import { aiChannelAssignments, aiAgents, chatbotFlows } from "@/db/schema";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import {
+  CHANNELS,
+  channelLabel,
+  modeBadge,
+  modeLabel,
+  cellSummary,
+  coverageGaps,
+  detectConflicts,
+  WINDOWS,
+  type Assignment,
+  type Target,
+  type Cell,
+} from "@/lib/ai-channels";
+import PageHeader from "@/components/PageHeader";
+import ChannelRow from "@/components/ia/ChannelRow";
+import { IconActivity } from "@/components/icons";
+
+export const metadata = { title: "Canais e cobertura de IA" };
+
+const EMPTY: Cell = { mode: "unassigned", agentId: null, flowId: null };
+
+export default async function CanaisPage() {
+  const user = await requireUser();
+  await requireCap(user, "ai.view");
+
+  const rows = await db
+    .select()
+    .from(aiChannelAssignments)
+    .where(eq(aiChannelAssignments.companyId, user.companyId));
+  const byChannel = new Map(rows.map((r) => [r.channel, r]));
+
+  const agentRows = await db
+    .select({ id: aiAgents.id, name: aiAgents.name, status: aiAgents.status, channels: aiAgents.channels })
+    .from(aiAgents)
+    .where(and(tenantFilter(user, aiAgents.companyId, aiAgents.clinicId), isNull(aiAgents.archivedAt)))
+    .orderBy(asc(aiAgents.name));
+  const flowRows = await db
+    .select({ id: chatbotFlows.id, name: chatbotFlows.name, status: chatbotFlows.status })
+    .from(chatbotFlows)
+    .where(and(tenantFilter(user, chatbotFlows.companyId, chatbotFlows.clinicId), isNull(chatbotFlows.archivedAt)))
+    .orderBy(asc(chatbotFlows.name));
+
+  const agents: Target[] = agentRows.map((a) => ({ id: a.id, name: a.name, published: a.status === "published" }));
+  const flows: Target[] = flowRows.map((f) => ({ id: f.id, name: f.name, published: f.status === "published" }));
+  const agentChannelClaims: Record<string, string[]> = Object.fromEntries(agentRows.map((a) => [a.id, a.channels ?? []]));
+
+  const assignments: Assignment[] = CHANNELS.map(({ key }) => {
+    const r = byChannel.get(key);
+    return {
+      channel: key,
+      business: r ? { mode: r.businessMode, agentId: r.businessAgentId, flowId: r.businessFlowId } : { ...EMPTY },
+      after: r ? { mode: r.afterMode, agentId: r.afterAgentId, flowId: r.afterFlowId } : { ...EMPTY },
+    };
+  });
+
+  const gaps = coverageGaps(assignments);
+  const conflicts = detectConflicts(assignments, agents, flows, agentChannelClaims);
+
+  return (
+    <div className="mx-auto max-w-4xl">
+      <PageHeader
+        title="Canais e cobertura de IA"
+        subtitle="Quem atende cada canal, em horário comercial e fora dele. Cada canal tem exatamente um comportamento definido a cada momento."
+      >
+        <Link href="/ia" className="btn btn-outline">Visão geral</Link>
+      </PageHeader>
+
+      {/* Resumo da cobertura (grade canais × janelas) */}
+      <div className="card p-5">
+        <h2 className="font-medium">Cobertura atual</h2>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left opacity-60">
+                <th className="py-2 pr-3 font-medium">Canal</th>
+                {WINDOWS.map((w) => (
+                  <th key={w.key} className="py-2 pr-3 font-medium">{w.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {assignments.map((a) => (
+                <tr key={a.channel} className="border-t border-black/5">
+                  <td className="py-2 pr-3 font-medium">{channelLabel[a.channel]}</td>
+                  {(["business", "after"] as const).map((w) => (
+                    <td key={w} className="py-2 pr-3">
+                      <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${modeBadge[a[w].mode]}`}>{modeLabel(a[w].mode)}</span>
+                      <span className="ml-2 opacity-70">{cellSummaryDetail(a[w], agents, flows)}</span>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Conflitos e lacunas */}
+      {(conflicts.length > 0 || gaps.length > 0) && (
+        <div className="mt-5 space-y-3">
+          {conflicts.length > 0 && (
+            <div className="rounded-lg border border-red-300 bg-red-50 p-4">
+              <h2 className="text-sm font-semibold text-red-800">Conflitos a resolver</h2>
+              <ul className="mt-2 space-y-1 text-sm text-red-800">
+                {conflicts.map((c, i) => (
+                  <li key={i}>• {c.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {gaps.length > 0 && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-4">
+              <h2 className="text-sm font-semibold text-amber-800">Lacunas (caem para a fila humana)</h2>
+              <ul className="mt-2 space-y-1 text-sm text-amber-800">
+                {gaps.map((g, i) => (
+                  <li key={i}>• {g.message}</li>
+                ))}
+              </ul>
+              <p className="mt-2 text-xs text-amber-700">Um canal sem definição nunca fica em silêncio — cai para a fila de atendimento humano.</p>
+            </div>
+          )}
+        </div>
+      )}
+      {conflicts.length === 0 && gaps.length === 0 && (
+        <div className="mt-5 rounded-lg border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-800">
+          Todos os canais têm um comportamento definido em ambas as janelas, sem conflitos.
+        </div>
+      )}
+
+      {/* Edição por canal */}
+      <div className="mt-6 space-y-4">
+        <h2 className="flex items-center gap-2 font-medium"><IconActivity className="h-4 w-4 opacity-70" /> Definir cobertura</h2>
+        {assignments.map((a) => (
+          <ChannelRow
+            key={a.channel}
+            channel={a.channel}
+            channelLabel={channelLabel[a.channel]}
+            agents={agents}
+            flows={flows}
+            business={a.business}
+            after={a.after}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Detalhe à direita do badge (nome do agente/fluxo ou vazio para modos simples).
+function cellSummaryDetail(cell: Cell, agents: Target[], flows: Target[]): string {
+  const full = cellSummary(cell, agents, flows);
+  const label = modeLabel(cell.mode);
+  const rest = full.startsWith(`${label}: `) ? full.slice(label.length + 2) : full === label ? "" : full.replace(label, "").trim();
+  return rest;
+}

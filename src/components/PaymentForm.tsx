@@ -63,6 +63,11 @@ export default function PaymentForm({ patients }: { patients: Opt[] }) {
         </div>
       </div>
 
+      <div>
+        <label className="label">Vencimento <span className="font-normal text-faint">(opcional)</span></label>
+        <input name="dueDate" type="date" className="input" />
+      </div>
+
       {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
 
       <div className="flex gap-2">

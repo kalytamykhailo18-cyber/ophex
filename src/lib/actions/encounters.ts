@@ -1,59 +1,378 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { encounters, patients } from "@/db/schema";
-import { requireUser, tenantFilter } from "@/lib/guard";
+import { encounters, encounterDiagnoses, encounterAddenda, problems, patients } from "@/db/schema";
+import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
+import { logAudit } from "@/lib/audit";
+import { logContactEvent } from "@/lib/contact-events";
+import { findCid10 } from "@/lib/cid10";
+import { VITAL_FIELDS } from "@/lib/vitals";
+import type { CurrentUser } from "@/lib/auth";
 
-const schema = z.object({
+export type EncounterState = { error?: string; ok?: boolean; savedAt?: string } | undefined;
+
+// Autoria estruturada do prontuário é só do médico (spec 8.2). Visualização
+// (admin/dono) é tratada na página; aqui barramos a escrita.
+async function requireDoctor(): Promise<CurrentUser> {
+  const user = await requireUser();
+  await assertCap(user, "patients.view");
+  if (user.role !== "doctor") {
+    throw new Error("Apenas o profissional de saúde registra no prontuário.");
+  }
+  return user;
+}
+
+async function ownedPatient(user: CurrentUser, patientId: string) {
+  const rows = await db
+    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name })
+    .from(patients)
+    .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
+    .limit(1);
+  return rows[0];
+}
+
+async function loadEncounter(user: CurrentUser, id: string) {
+  const rows = await db
+    .select()
+    .from(encounters)
+    .where(and(eq(encounters.id, id), tenantFilter(user, encounters.companyId, encounters.clinicId)))
+    .limit(1);
+  return rows[0];
+}
+
+function revalidateEncounter(patientId: string, encId: string) {
+  revalidatePath(`/pacientes/${patientId}/prontuario`);
+  revalidatePath(`/pacientes/${patientId}/prontuario/atendimento/${encId}`);
+  revalidatePath(`/pacientes/${patientId}`);
+}
+
+// ---- Registro rápido (contato 360): cria um atendimento já finalizado -------
+const quickSchema = z.object({
   patientId: z.string().uuid(),
   complaint: z.string().optional(),
   notes: z.string().min(1, "Escreva a evolução do atendimento."),
   diagnosis: z.string().optional(),
 });
 
-export type EncounterState = { error?: string; ok?: boolean } | undefined;
-
 export async function createEncounter(
   _prev: EncounterState,
   formData: FormData,
 ): Promise<EncounterState> {
   const user = await requireUser();
-  const parsed = schema.safeParse({
+  await assertCap(user, "patients.view");
+  const parsed = quickSchema.safeParse({
     patientId: formData.get("patientId"),
     complaint: formData.get("complaint") || undefined,
     notes: formData.get("notes"),
     diagnosis: formData.get("diagnosis") || undefined,
   });
-  if (!parsed.success) {
-    return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
-  }
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
-  const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId })
-    .from(patients)
-    .where(
-      and(
-        eq(patients.id, parsed.data.patientId),
-        tenantFilter(user, patients.companyId, patients.clinicId),
-      ),
-    )
-    .limit(1);
-  const patient = rows[0];
+  const patient = await ownedPatient(user, parsed.data.patientId);
   if (!patient) return { error: "Paciente fora do seu acesso." };
 
+  // O registro rápido nasce assinado: é uma evolução curta já concluída.
   await db.insert(encounters).values({
     companyId: user.companyId,
     clinicId: patient.clinicId,
     patientId: patient.id,
     doctorId: user.role === "doctor" ? user.id : null,
+    status: "signed",
     complaint: parsed.data.complaint?.trim() || null,
     notes: parsed.data.notes.trim(),
     diagnosis: parsed.data.diagnosis?.trim() || null,
+    signedAt: new Date(),
+    signedBy: user.id,
   });
 
   revalidatePath(`/pacientes/${patient.id}`);
+  revalidatePath(`/pacientes/${patient.id}/prontuario`);
+  return { ok: true };
+}
+
+// ---- Iniciar um atendimento estruturado (rascunho) --------------------------
+export async function startEncounter(formData: FormData): Promise<void> {
+  const user = await requireDoctor();
+  const patientId = String(formData.get("patientId") ?? "");
+  const appointmentId = String(formData.get("appointmentId") ?? "") || null;
+  const patient = await ownedPatient(user, patientId);
+  if (!patient) throw new Error("Paciente fora do seu acesso.");
+
+  const [created] = await db
+    .insert(encounters)
+    .values({
+      companyId: user.companyId,
+      clinicId: patient.clinicId,
+      patientId: patient.id,
+      doctorId: user.id,
+      appointmentId,
+      status: "draft",
+    })
+    .returning({ id: encounters.id });
+
+  await logAudit(
+    { id: user.id, name: user.name, companyId: user.companyId },
+    { action: "clinical.encounter.start", targetType: "patient", targetId: patient.id, targetLabel: patient.name, detail: "Iniciou um atendimento (rascunho)" },
+  );
+
+  redirect(`/pacientes/${patient.id}/prontuario/atendimento/${created.id}`);
+}
+
+// ---- Autossalvar o rascunho -------------------------------------------------
+const draftSchema = z.object({
+  id: z.string().uuid(),
+  complaint: z.string().optional(),
+  subjective: z.string().optional(),
+  objective: z.string().optional(),
+  assessment: z.string().optional(),
+  plan: z.string().optional(),
+});
+
+export async function saveEncounterDraft(
+  _prev: EncounterState,
+  formData: FormData,
+): Promise<EncounterState> {
+  const user = await requireDoctor();
+  const parsed = draftSchema.safeParse({
+    id: formData.get("id"),
+    complaint: formData.get("complaint") || undefined,
+    subjective: formData.get("subjective") || undefined,
+    objective: formData.get("objective") || undefined,
+    assessment: formData.get("assessment") || undefined,
+    plan: formData.get("plan") || undefined,
+  });
+  if (!parsed.success) return { error: "Dados inválidos." };
+
+  const enc = await loadEncounter(user, parsed.data.id);
+  if (!enc) return { error: "Atendimento fora do seu acesso." };
+  if (enc.doctorId !== user.id) return { error: "Somente o autor edita este atendimento." };
+  if (enc.status === "signed") return { error: "Atendimento já assinado: use um adendo." };
+
+  // Vitais: colhe cada campo do template presente no formulário.
+  const vitals: Record<string, string> = {};
+  for (const f of VITAL_FIELDS) {
+    const v = formData.get(`vital_${f.key}`);
+    if (v != null && String(v).trim()) vitals[f.key] = String(v).trim();
+  }
+
+  await db
+    .update(encounters)
+    .set({
+      complaint: parsed.data.complaint?.trim() || null,
+      subjective: parsed.data.subjective?.trim() || null,
+      objective: parsed.data.objective?.trim() || null,
+      assessment: parsed.data.assessment?.trim() || null,
+      plan: parsed.data.plan?.trim() || null,
+      vitals: Object.keys(vitals).length ? vitals : null,
+      updatedAt: new Date(),
+    })
+    .where(eq(encounters.id, enc.id));
+
+  revalidateEncounter(enc.patientId, enc.id);
+  return { ok: true, savedAt: new Date().toISOString() };
+}
+
+// ---- Puxar o atendimento anterior (carry-forward) ---------------------------
+export async function carryForward(formData: FormData): Promise<void> {
+  const user = await requireDoctor();
+  const id = String(formData.get("id") ?? "");
+  const enc = await loadEncounter(user, id);
+  if (!enc) throw new Error("Atendimento fora do seu acesso.");
+  if (enc.doctorId !== user.id || enc.status === "signed") return;
+
+  const [prev] = await db
+    .select()
+    .from(encounters)
+    .where(
+      and(
+        eq(encounters.patientId, enc.patientId),
+        eq(encounters.status, "signed"),
+        ne(encounters.id, enc.id),
+        tenantFilter(user, encounters.companyId, encounters.clinicId),
+      ),
+    )
+    .orderBy(desc(encounters.happenedAt))
+    .limit(1);
+  if (!prev) return;
+
+  const tag = (s: string | null) => (s && s.trim() ? `[copiado do atendimento anterior]\n${s.trim()}` : null);
+  await db
+    .update(encounters)
+    .set({
+      subjective: enc.subjective?.trim() ? enc.subjective : tag(prev.subjective),
+      objective: enc.objective?.trim() ? enc.objective : tag(prev.objective),
+      assessment: enc.assessment?.trim() ? enc.assessment : tag(prev.assessment),
+      plan: enc.plan?.trim() ? enc.plan : tag(prev.plan),
+      updatedAt: new Date(),
+    })
+    .where(eq(encounters.id, enc.id));
+
+  revalidateEncounter(enc.patientId, enc.id);
+}
+
+// ---- Diagnósticos CID-10 ----------------------------------------------------
+export async function addDiagnosis(_prev: EncounterState, formData: FormData): Promise<EncounterState> {
+  const user = await requireDoctor();
+  const id = String(formData.get("id") ?? "");
+  const code = String(formData.get("code") ?? "").trim();
+  const toProblemList = formData.get("toProblemList") === "1";
+  const enc = await loadEncounter(user, id);
+  if (!enc) return { error: "Atendimento fora do seu acesso." };
+  if (enc.doctorId !== user.id) return { error: "Somente o autor edita este atendimento." };
+
+  const hit = findCid10(code);
+  if (!hit) return { error: "Código CID-10 não encontrado." };
+
+  await db.insert(encounterDiagnoses).values({
+    companyId: user.companyId,
+    clinicId: enc.clinicId,
+    encounterId: enc.id,
+    code: hit.code,
+    label: hit.label,
+  });
+
+  // Vincula ao problema (spec 8.2 "links the diagnosis to the problem list").
+  if (toProblemList) {
+    await db.insert(problems).values({
+      companyId: user.companyId,
+      clinicId: enc.clinicId,
+      patientId: enc.patientId,
+      code: hit.code,
+      label: hit.label,
+      createdBy: user.id,
+    });
+  }
+
+  revalidateEncounter(enc.patientId, enc.id);
+  return { ok: true };
+}
+
+export async function removeDiagnosis(formData: FormData): Promise<void> {
+  const user = await requireDoctor();
+  const dxId = String(formData.get("dxId") ?? "");
+  const rows = await db
+    .select({ id: encounterDiagnoses.id, encounterId: encounterDiagnoses.encounterId })
+    .from(encounterDiagnoses)
+    .where(and(eq(encounterDiagnoses.id, dxId), tenantFilter(user, encounterDiagnoses.companyId, encounterDiagnoses.clinicId)))
+    .limit(1);
+  const row = rows[0];
+  if (!row) return;
+  const enc = await loadEncounter(user, row.encounterId);
+  if (!enc || enc.doctorId !== user.id || enc.status === "signed") return;
+  await db.delete(encounterDiagnoses).where(eq(encounterDiagnoses.id, row.id));
+  revalidateEncounter(enc.patientId, enc.id);
+}
+
+// ---- Assinar/finalizar (bloqueia) -------------------------------------------
+export async function signEncounter(_prev: EncounterState, formData: FormData): Promise<EncounterState> {
+  const user = await requireDoctor();
+  const id = String(formData.get("id") ?? "");
+  const enc = await loadEncounter(user, id);
+  if (!enc) return { error: "Atendimento fora do seu acesso." };
+  if (enc.doctorId !== user.id) return { error: "Somente o autor assina este atendimento." };
+  if (enc.status === "signed") return { error: "Atendimento já assinado." };
+
+  // Persiste o que está na tela antes de validar, para a assinatura não depender
+  // do autossalvamento ter concluído.
+  const complaint = String(formData.get("complaint") ?? "").trim();
+  const subjective = String(formData.get("subjective") ?? "").trim();
+  const objective = String(formData.get("objective") ?? "").trim();
+  const assessment = String(formData.get("assessment") ?? "").trim();
+  const plan = String(formData.get("plan") ?? "").trim();
+  const vitals: Record<string, string> = {};
+  for (const f of VITAL_FIELDS) {
+    const v = formData.get(`vital_${f.key}`);
+    if (v != null && String(v).trim()) vitals[f.key] = String(v).trim();
+  }
+
+  // Campos obrigatórios (spec 8.2): avaliação e conduta. Se faltarem, bloqueia
+  // listando o que está pendente (sem gravar a assinatura).
+  const missing: string[] = [];
+  if (!assessment) missing.push("Avaliação");
+  if (!plan) missing.push("Conduta");
+  if (missing.length) {
+    await db
+      .update(encounters)
+      .set({
+        complaint: complaint || null,
+        subjective: subjective || null,
+        objective: objective || null,
+        assessment: assessment || null,
+        plan: plan || null,
+        vitals: Object.keys(vitals).length ? vitals : null,
+        updatedAt: new Date(),
+      })
+      .where(eq(encounters.id, enc.id));
+    return { error: `Preencha antes de assinar: ${missing.join(", ")}.` };
+  }
+
+  await db
+    .update(encounters)
+    .set({
+      complaint: complaint || null,
+      subjective: subjective || null,
+      objective: objective || null,
+      assessment,
+      plan,
+      vitals: Object.keys(vitals).length ? vitals : null,
+      status: "signed",
+      signedAt: new Date(),
+      signedBy: user.id,
+      happenedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(eq(encounters.id, enc.id));
+
+  await logContactEvent({
+    companyId: user.companyId,
+    clinicId: enc.clinicId,
+    patientId: enc.patientId,
+    actor: { id: user.id, name: user.name },
+    kind: "note",
+    detail: "Atendimento assinado no prontuário",
+  });
+  await logAudit(
+    { id: user.id, name: user.name, companyId: user.companyId },
+    { action: "clinical.encounter.sign", targetType: "patient", targetId: enc.patientId, targetLabel: enc.complaint || "Atendimento", detail: "Assinou um atendimento (bloqueado)" },
+  );
+
+  revalidateEncounter(enc.patientId, enc.id);
+  return { ok: true };
+}
+
+// ---- Adendo datado a um atendimento assinado --------------------------------
+const addendumSchema = z.object({
+  id: z.string().uuid(),
+  text: z.string().min(1, "Escreva o adendo."),
+});
+
+export async function addAddendum(_prev: EncounterState, formData: FormData): Promise<EncounterState> {
+  const user = await requireDoctor();
+  const parsed = addendumSchema.safeParse({ id: formData.get("id"), text: formData.get("text") });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+
+  const enc = await loadEncounter(user, parsed.data.id);
+  if (!enc) return { error: "Atendimento fora do seu acesso." };
+  if (enc.status !== "signed") return { error: "O adendo só vale após a assinatura." };
+
+  await db.insert(encounterAddenda).values({
+    companyId: user.companyId,
+    clinicId: enc.clinicId,
+    encounterId: enc.id,
+    authorId: user.id,
+    authorName: user.name,
+    text: parsed.data.text.trim(),
+  });
+
+  await logAudit(
+    { id: user.id, name: user.name, companyId: user.companyId },
+    { action: "clinical.encounter.addendum", targetType: "patient", targetId: enc.patientId, targetLabel: enc.complaint || "Atendimento", detail: "Acrescentou um adendo a um atendimento assinado" },
+  );
+
+  revalidateEncounter(enc.patientId, enc.id);
   return { ok: true };
 }

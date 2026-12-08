@@ -1,5 +1,6 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
+import { eq } from "drizzle-orm";
 import { db } from "./index";
 import {
   companies,
@@ -8,11 +9,53 @@ import {
   patients,
   appointments,
   encounters,
+  encounterDiagnoses,
+  encounterAddenda,
+  prescriptions,
+  prescriptionItems,
+  examRequests,
+  examItems,
+  examResults,
+  problems,
+  medications,
+  procedures,
+  procedureMaterials,
+  stockItems,
+  documents,
+  referrals,
+  clinicalTemplates,
+  clinicalFavorites,
   waConversations,
   waMessages,
   payments,
   automations,
+  tasks,
+  taskChecklist,
+  taskWatchers,
+  taskActivity,
+  knowledgeCollections,
+  knowledgeSources,
+  aiUsageEvents,
+  aiConversations,
+  aiConversationTurns,
+  automationRuns,
+  automationVersions,
+  reminderRules,
+  availabilityRules,
+  services,
+  serviceProfessionals,
+  savedReports,
+  reportSchedules,
+  customFields,
 } from "./schema";
+
+// Formata uma data como 'YYYY-MM-DD' para colunas date.
+function isoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 async function main() {
   console.log("Limpando dados antigos...");
@@ -20,6 +63,23 @@ async function main() {
   await db.delete(waConversations);
   await db.delete(payments);
   await db.delete(automations);
+  await db.delete(availabilityRules);
+  await db.delete(clinicalFavorites);
+  await db.delete(clinicalTemplates);
+  await db.delete(referrals);
+  await db.delete(documents);
+  await db.delete(procedureMaterials);
+  await db.delete(procedures);
+  await db.delete(stockItems);
+  await db.delete(problems);
+  await db.delete(medications);
+  await db.delete(prescriptionItems);
+  await db.delete(prescriptions);
+  await db.delete(examResults);
+  await db.delete(examItems);
+  await db.delete(examRequests);
+  await db.delete(encounterDiagnoses);
+  await db.delete(encounterAddenda);
   await db.delete(encounters);
   await db.delete(appointments);
   await db.delete(patients);
@@ -38,12 +98,34 @@ async function main() {
   const [centro, shopping] = await db
     .insert(clinics)
     .values([
-      { companyId: demo.id, name: "Unidade Centro" },
+      {
+        companyId: demo.id,
+        name: "Unidade Centro",
+        // Perfil preenchido (spec 14.1), para a prévia e as páginas públicas.
+        brandColor: "#2563eb",
+        addressText: "Av. Central, 1000, Setor Central, Goiânia-GO",
+        phone: "(62) 3200-0000",
+        email: "contato@clinicademo.com.br",
+        website: "https://clinicademo.com.br",
+        timezone: "America/Sao_Paulo",
+        language: "pt-BR",
+        businessHours: {
+          "1": { closed: false, open: "08:00", close: "18:00", breakStart: "12:00", breakEnd: "13:00" },
+          "2": { closed: false, open: "08:00", close: "18:00" },
+          "3": { closed: false, open: "08:00", close: "18:00" },
+          "4": { closed: false, open: "08:00", close: "18:00" },
+          "5": { closed: false, open: "08:00", close: "17:00" },
+          "6": { closed: false, open: "08:00", close: "12:00" },
+          "0": { closed: true, open: "08:00", close: "18:00" },
+        },
+        publicBooking: true,
+        publicPayment: false,
+      },
       { companyId: demo.id, name: "Unidade Shopping" },
     ])
     .returning();
 
-  const [, , drCentro] = await db
+  const [ownerCentro, , drCentro, secCentro, gerCentro] = await db
     .insert(users)
     .values([
       {
@@ -69,6 +151,9 @@ async function main() {
         email: "medico@demo.test",
         passwordHash: pass,
         role: "doctor",
+        specialty: "Ortopedia",
+        registration: "CRM-GO 12345",
+        agendaColor: "#0ea5a4",
       },
       {
         companyId: demo.id,
@@ -77,6 +162,14 @@ async function main() {
         email: "secretaria@demo.test",
         passwordHash: pass,
         role: "secretary",
+      },
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        name: "Gerente Centro",
+        email: "gerente@demo.test",
+        passwordHash: pass,
+        role: "manager",
       },
     ])
     .returning();
@@ -100,7 +193,7 @@ async function main() {
   });
 
   // Pacientes, distribuídos pelas etapas do funil (CRM).
-  const [p1, p2, p3, p4] = await db
+  const [p1, p2, p3, p4, p5] = await db
     .insert(patients)
     .values([
       {
@@ -108,6 +201,10 @@ async function main() {
         clinicId: centro.id,
         name: "Maria Silva",
         phone: "5562999990001",
+        birthDate: "1985-04-12",
+        sex: "female",
+        allergies: "Dipirona, Penicilina",
+        riskFlags: "Hipertensa",
         notes: "Retorno de rotina.",
         stage: "attended",
         source: "Indicação",
@@ -133,6 +230,10 @@ async function main() {
         clinicId: centro.id,
         name: "Carlos Mendes",
         phone: "5562999990004",
+        birthDate: "1979-09-20",
+        sex: "male",
+        allergies: "Dipirona",
+        consentStatus: "granted",
         stage: "contacted",
         source: "WhatsApp",
       },
@@ -169,28 +270,64 @@ async function main() {
     d.setHours(h, m, 0, 0);
     return d;
   };
-  await db.insert(appointments).values([
-    {
-      companyId: demo.id,
-      clinicId: centro.id,
-      patientId: p1.id,
-      doctorId: drCentro.id,
-      startsAt: at(9, 0),
-      endsAt: at(9, 30),
-      status: "confirmed",
-      reason: "Consulta de retorno",
-    },
-    {
-      companyId: demo.id,
-      clinicId: centro.id,
-      patientId: p2.id,
-      doctorId: drCentro.id,
-      startsAt: at(10, 0),
-      endsAt: at(10, 30),
-      status: "scheduled",
-      reason: "Primeira consulta",
-    },
-  ]);
+  const seededAppts = await db
+    .insert(appointments)
+    .values([
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        patientId: p1.id,
+        doctorId: drCentro.id,
+        startsAt: at(9, 0),
+        endsAt: at(9, 30),
+        status: "confirmed",
+        reason: "Consulta de retorno",
+      },
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        patientId: p2.id,
+        doctorId: drCentro.id,
+        startsAt: at(10, 0),
+        endsAt: at(10, 30),
+        status: "scheduled",
+        reason: "Primeira consulta",
+      },
+    ])
+    .returning({ id: appointments.id, patientId: appointments.patientId });
+  const p2Appt = seededAppts.find((x) => x.patientId === p2.id);
+
+  // Disponibilidade do profissional (Dr. do Centro): seg a sex, 09-12 e 13-18,
+  // em encaixes de 30 min. É o motor que a agenda usa para oferecer horários.
+  await db.insert(availabilityRules).values(
+    [1, 2, 3, 4, 5].flatMap((weekday) => [
+      { companyId: demo.id, clinicId: centro.id, doctorId: drCentro.id, weekday, startMinute: 9 * 60, endMinute: 12 * 60, slotMinutes: 30 },
+      { companyId: demo.id, clinicId: centro.id, doctorId: drCentro.id, weekday, startMinute: 13 * 60, endMinute: 18 * 60, slotMinutes: 30 },
+    ]),
+  );
+
+  // Catálogo de serviços (spec 14.6). Preços particulares e, num caso, convênio.
+  const seededServices = await db
+    .insert(services)
+    .values([
+      { companyId: demo.id, name: "Consulta ortopédica", category: "Consultas", durationMin: 30, priceCents: 35000, insurancePriceCents: 18000, prepayRule: "none" },
+      { companyId: demo.id, name: "Retorno", category: "Consultas", durationMin: 20, priceCents: 0, prepayRule: "none" },
+      { companyId: demo.id, name: "Infiltração guiada", category: "Procedimentos", durationMin: 45, priceCents: 60000, prepayRule: "required", requiresConsent: true },
+    ])
+    .returning({ id: services.id, name: services.name });
+  // O Dr. do Centro realiza todos eles.
+  await db.insert(serviceProfessionals).values(seededServices.map((s) => ({ serviceId: s.id, doctorId: drCentro.id })));
+  const infiltracaoService = seededServices.find((s) => s.name === "Infiltração guiada");
+
+  // Estoque de materiais (fatia mínima do spec 14.11, para procedimentos 8.5).
+  const seededStock = await db
+    .insert(stockItems)
+    .values([
+      { companyId: demo.id, clinicId: centro.id, name: "Agulha 22G", unit: "unid.", quantity: 40 },
+      { companyId: demo.id, clinicId: centro.id, name: "Seringa 10ml", unit: "unid.", quantity: 25 },
+      { companyId: demo.id, clinicId: centro.id, name: "Corticoide injetável", unit: "ampola", quantity: 3 },
+    ])
+    .returning({ id: stockItems.id, name: stockItems.name });
 
   // Prontuário: alguns atendimentos registrados para a Maria.
   await db.insert(encounters).values([
@@ -199,8 +336,15 @@ async function main() {
       clinicId: centro.id,
       patientId: p1.id,
       doctorId: drCentro.id,
+      status: "signed",
       happenedAt: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000),
+      signedAt: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000),
+      signedBy: drCentro.id,
       complaint: "Dor lombar há 3 semanas, pior ao fim do dia.",
+      subjective: "Dor lombar há 3 semanas, pior ao fim do dia, sem irradiação.",
+      objective: "Exame físico sem déficit neurológico. Lasègue negativo.",
+      assessment: "Lombalgia mecânica.",
+      plan: "Solicitado raio-x. Orientado alongamento e analgesia.",
       notes: "Exame físico sem déficit neurológico. Solicitado raio-x. Orientado alongamento.",
       diagnosis: "Lombalgia mecânica (CID M54.5)",
     },
@@ -209,12 +353,295 @@ async function main() {
       clinicId: centro.id,
       patientId: p1.id,
       doctorId: drCentro.id,
+      status: "signed",
       happenedAt: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000),
+      signedAt: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000),
+      signedBy: drCentro.id,
       complaint: "Retorno, melhora parcial da dor.",
+      subjective: "Refere melhora parcial da dor após alongamento.",
+      objective: "Mobilidade lombar melhor que na consulta anterior.",
+      assessment: "Lombalgia mecânica em melhora.",
+      plan: "Mantida conduta, fisioterapia iniciada.",
       notes: "Raio-x sem alterações significativas. Mantida conduta, fisioterapia iniciada.",
       diagnosis: "Lombalgia mecânica em melhora",
     },
+    // Um atendimento ainda em rascunho (não assinado): alimenta o indicador de
+    // "aguardando assinatura" no relatório clínico (spec 13.7).
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p2.id,
+      doctorId: drCentro.id,
+      status: "draft",
+      happenedAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000),
+      complaint: "Dor no joelho direito ao subir escadas.",
+      subjective: "Dor no joelho direito ao subir escadas, sem trauma.",
+      objective: "Edema leve, sem instabilidade.",
+      assessment: "A finalizar.",
+      plan: "A finalizar.",
+    },
   ]);
+
+  // Prontuário: lista de problemas e medicações da Maria.
+  await db.insert(problems).values([
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      code: "M54.5",
+      label: "Lombalgia crônica",
+      status: "active",
+      onsetDate: isoDate(new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000)),
+      createdBy: drCentro.id,
+    },
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      code: "I10",
+      label: "Hipertensão arterial",
+      status: "active",
+      createdBy: drCentro.id,
+    },
+  ]);
+  await db.insert(medications).values([
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      name: "Ibuprofeno",
+      dose: "600 mg",
+      frequency: "8/8h se dor",
+      status: "current",
+      createdBy: drCentro.id,
+    },
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      name: "Losartana",
+      dose: "50 mg",
+      frequency: "1x ao dia",
+      status: "current",
+      createdBy: drCentro.id,
+    },
+  ]);
+
+  // Prontuário: uma receita já assinada da Maria.
+  const [rx1] = await db
+    .insert(prescriptions)
+    .values({
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      doctorId: drCentro.id,
+      status: "signed",
+      signatureProvider: "memed",
+      signatureRef: "MEMED-SEED0001",
+      signedAt: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000),
+      signedBy: drCentro.id,
+    })
+    .returning();
+  await db.insert(prescriptionItems).values([
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      prescriptionId: rx1.id,
+      name: "Losartana",
+      dose: "50 mg",
+      route: "Oral",
+      frequency: "1x ao dia",
+      duration: "Uso contínuo",
+      quantity: "1 caixa",
+    },
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      prescriptionId: rx1.id,
+      name: "Ibuprofeno",
+      dose: "600 mg",
+      route: "Oral",
+      frequency: "8/8h se dor",
+      duration: "5 dias",
+      quantity: "1 caixa",
+    },
+  ]);
+
+  // Receita da Beatriz com assinatura pendente (spec 8.7): gera um alerta de
+  // "assinatura pendente" para o médico. Beatriz não é tocada por outras suites.
+  const [rxPending] = await db
+    .insert(prescriptions)
+    .values({
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p5.id,
+      doctorId: drCentro.id,
+      status: "signature_pending",
+      signatureProvider: "memed",
+    })
+    .returning();
+  await db.insert(prescriptionItems).values({
+    companyId: demo.id,
+    clinicId: centro.id,
+    prescriptionId: rxPending.id,
+    name: "Amoxicilina",
+    dose: "500 mg",
+    route: "Oral",
+    frequency: "8/8h",
+    duration: "7 dias",
+    quantity: "1 caixa",
+  });
+
+  // Prontuário: um pedido de exame da Maria, já com resultado recebido.
+  const [exam1] = await db
+    .insert(examRequests)
+    .values({
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      doctorId: drCentro.id,
+      status: "result_received",
+      priority: "routine",
+      indication: "Lombalgia crônica em investigação.",
+    })
+    .returning();
+  await db.insert(examItems).values([
+    { companyId: demo.id, clinicId: centro.id, requestId: exam1.id, name: "Raio-X de coluna lombar" },
+    { companyId: demo.id, clinicId: centro.id, requestId: exam1.id, name: "Hemograma completo" },
+  ]);
+  await db.insert(examResults).values({
+    companyId: demo.id,
+    clinicId: centro.id,
+    requestId: exam1.id,
+    fileName: "raiox-lombar-maria.pdf",
+    fileKind: "pdf",
+    value: "Redução de espaço discal em L4-L5. Hemograma sem alterações.",
+    uploadedBy: drCentro.id,
+    uploadedByName: "Ricardo Alves",
+  });
+
+  // Prontuário: um procedimento já realizado para a Maria (spec 8.5), com
+  // consentimento anexado e um material consumido (baixa no estoque feita na
+  // época do registro; aqui apenas refletimos o estado final).
+  const corticoide = seededStock.find((s) => s.name === "Corticoide injetável");
+  const [proc1] = await db
+    .insert(procedures)
+    .values({
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      performedBy: drCentro.id,
+      serviceId: infiltracaoService?.id ?? null,
+      name: "Infiltração guiada",
+      performedAt: new Date(now.getTime() - 20 * 24 * 60 * 60 * 1000),
+      requiresConsent: true,
+      consentAttached: true,
+      consentNote: "Termo de consentimento assinado em consulta.",
+      instructions: "Repouso relativo por 48h. Gelo local 20 min, 3x ao dia. Retornar se dor intensa ou febre.",
+    })
+    .returning({ id: procedures.id });
+  await db.insert(procedureMaterials).values({
+    companyId: demo.id,
+    clinicId: centro.id,
+    procedureId: proc1.id,
+    stockItemId: corticoide?.id ?? null,
+    name: "Corticoide injetável",
+    quantity: 1,
+    shortfall: false,
+  });
+
+  // Documentos do prontuário da Maria (spec 8.6): um laudo enviado, um arquivo
+  // recebido pelo inbox, uma receita gerada e um documento administrativo.
+  await db.insert(documents).values([
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      fileName: "laudo-ressonancia-lombar.pdf",
+      kind: "pdf",
+      category: "Laudo",
+      administrative: false,
+      source: "uploaded",
+      sizeKb: 1840,
+      note: "Ressonância de coluna lombar.",
+      uploadedBy: drCentro.id,
+      uploadedByName: "Ricardo Alves",
+    },
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      fileName: "foto-exame-anterior.jpg",
+      kind: "image",
+      category: "Foto clínica",
+      administrative: false,
+      source: "inbox",
+      sizeKb: 640,
+      note: "Arquivo enviado pela paciente pelo inbox.",
+      uploadedBy: drCentro.id,
+      uploadedByName: "Ricardo Alves",
+    },
+    {
+      companyId: demo.id,
+      clinicId: centro.id,
+      patientId: p1.id,
+      fileName: "carteirinha-convenio.jpg",
+      kind: "image",
+      category: "Convênio",
+      administrative: true,
+      source: "uploaded",
+      sizeKb: 320,
+      note: "Carteirinha do convênio.",
+      uploadedBy: drCentro.id,
+      uploadedByName: "Secretária Centro",
+    },
+  ]);
+
+  // Modelos clínicos e favoritos (spec 8.8): um modelo de evolução ortopédica
+  // como padrão, com seções e sinais vitais, e alguns favoritos.
+  await db.insert(clinicalTemplates).values({
+    companyId: demo.id,
+    name: "Evolução ortopédica",
+    kind: "encounter",
+    specialty: "Ortopedia",
+    appointmentType: "Retorno",
+    isDefault: true,
+    createdBy: drCentro.id,
+    sections: [
+      { label: "Queixa principal", type: "textarea", required: true, defaultText: "" },
+      { label: "Exame físico", type: "textarea", required: false, defaultText: "Marcha preservada. Sem déficit neurológico." },
+      { label: "Conduta", type: "textarea", required: true, defaultText: "" },
+    ],
+    vitals: [
+      { label: "Pressão sistólica", unit: "mmHg", min: 90, max: 140 },
+      { label: "Pressão diastólica", unit: "mmHg", min: 60, max: 90 },
+      { label: "Peso", unit: "kg", min: null, max: null },
+    ],
+  });
+  await db.insert(clinicalFavorites).values([
+    { companyId: demo.id, kind: "medication", name: "Dipirona 1g", detail: "6/6h se dor" },
+    { companyId: demo.id, kind: "medication", name: "Ibuprofeno 600mg", detail: "8/8h por 5 dias" },
+    { companyId: demo.id, kind: "procedure", name: "Infiltração guiada", detail: "Articular" },
+  ]);
+
+  // Encaminhamento de exemplo já concluído (spec 8.10): histórico no prontuário
+  // de Maria, sem gerar alerta (concluído não entra na fila de ações).
+  await db.insert(referrals).values({
+    companyId: demo.id,
+    clinicId: centro.id,
+    patientId: p1.id,
+    type: "internal",
+    fromDoctorId: drCentro.id,
+    toDoctorId: ownerCentro.id,
+    specialty: "Avaliação clínica",
+    reason: "Segunda opinião sobre conduta na lombalgia crônica.",
+    sharedContext: "Histórico da dor lombar, imagens e medicações em uso.",
+    scope: "Episódio de lombalgia atual",
+    status: "completed",
+    respondedBy: ownerCentro.id,
+    respondedAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000),
+    completedAt: new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000),
+  });
 
   // WhatsApp: conversas de exemplo no inbox.
   const [conv1, conv2] = await db
@@ -295,10 +722,13 @@ async function main() {
       companyId: demo.id,
       clinicId: centro.id,
       patientId: p2.id,
+      appointmentId: p2Appt?.id,
       description: "Primeira consulta",
       amountCents: 40000,
       method: "card",
       status: "pending",
+      // Vence em 5 dias (a receber).
+      dueDate: isoDate(new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000)),
     },
     {
       companyId: demo.id,
@@ -308,36 +738,566 @@ async function main() {
       amountCents: 60000,
       method: "boleto",
       status: "pending",
+      // Venceu há 3 dias (vencida).
+      dueDate: isoDate(new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000)),
     },
   ]);
 
   // Automações de exemplo.
-  await db.insert(automations).values([
+  // Automações (spec 12): modelo rico com estado, passos de ação em linguagem de
+  // clínica, contagem de em-andamento e execuções recentes (uma com falha de
+  // janela do WhatsApp, para exercitar o destaque de erros da lista 12.1).
+  const [autoLembrete, autoFollow, autoLead] = await db
+    .insert(automations)
+    .values([
+      {
+        companyId: demo.id,
+        name: "Lembrete 24h antes",
+        trigger: "appointment_reminder",
+        delayHours: 24,
+        message: "Olá! Lembrete da sua consulta amanhã. Responda SIM para confirmar.",
+        description: "Lembra o paciente 24h antes e para quando ele confirma.",
+        status: "active",
+        active: true,
+        actions: [
+          { kind: "wait", label: "Esperar", delayHours: 24 },
+          { kind: "message", label: "Enviar mensagem", detail: "Lembrete da consulta de amanhã" },
+        ],
+        exitOn: ["booked", "canceled", "opted_out"],
+        enrolledCount: 12,
+        lastRunAt: new Date(now.getTime() - 1 * 3600 * 1000),
+        version: 1,
+        publishedVersion: 1,
+        hasUnpublishedChanges: false,
+        createdBy: ownerCentro.id,
+      },
+      {
+        companyId: demo.id,
+        name: "Follow-up pós consulta",
+        trigger: "post_visit_followup",
+        delayHours: 48,
+        message: "Como você está se sentindo após a consulta? Estamos à disposição.",
+        description: "Um dia depois da consulta, pergunta como o paciente está.",
+        status: "active",
+        active: true,
+        actions: [
+          { kind: "wait", label: "Esperar", delayHours: 48 },
+          { kind: "message", label: "Enviar mensagem", detail: "Como você está após a consulta?" },
+        ],
+        exitOn: ["replied", "opted_out"],
+        enrolledCount: 7,
+        lastRunAt: new Date(now.getTime() - 2 * 3600 * 1000),
+        version: 1,
+        publishedVersion: 1,
+        hasUnpublishedChanges: false,
+        createdBy: ownerCentro.id,
+      },
+      {
+        companyId: demo.id,
+        name: "Reativar lead parado",
+        trigger: "lead_reactivation",
+        delayHours: 168,
+        message: "Oi! Vi que você teve interesse em agendar. Posso te ajudar com um horário?",
+        description: "Reaquece leads parados; para assim que respondem ou agendam.",
+        status: "paused",
+        active: false,
+        actions: [
+          { kind: "wait", label: "Esperar", delayHours: 168 },
+          { kind: "message", label: "Enviar mensagem", detail: "Ainda posso ajudar com um horário?" },
+        ],
+        exitOn: ["replied", "booked", "opted_out"],
+        enrolledCount: 0,
+        version: 1,
+        publishedVersion: 1,
+        hasUnpublishedChanges: false,
+        createdBy: ownerCentro.id,
+      },
+      {
+        companyId: demo.id,
+        name: "Mensagem de aniversário",
+        trigger: "birthday",
+        message: "Feliz aniversário! Toda a equipe da clínica deseja um ótimo dia.",
+        description: "Saudação no aniversário do contato (rascunho, ainda não ativado).",
+        status: "draft",
+        active: false,
+        actions: [{ kind: "message", label: "Enviar mensagem", detail: "Feliz aniversário!" }],
+        exitOn: ["opted_out"],
+        enrolledCount: 0,
+        createdBy: ownerCentro.id,
+      },
+    ])
+    .returning({ id: automations.id });
+
+  // §12.4 Histórico de execução: cada execução com gatilho, passo a passo,
+  // resultado e (quando falha) o mesmo motivo/correção da caixa de entrada. Há
+  // um contato em andamento (posição na sequência), um escalado após o limite de
+  // tentativas e um surto de falhas nas últimas 24h (exercita o destaque/alerta).
+  const hAgo = (h: number) => new Date(now.getTime() - h * 3600 * 1000);
+  const isoAgo = (h: number) => hAgo(h).toISOString();
+  await db.insert(automationRuns).values([
     {
-      companyId: demo.id,
-      name: "Lembrete 24h antes",
-      trigger: "appointment_reminder",
-      delayHours: 24,
-      message: "Olá! Lembrete da sua consulta amanhã. Responda SIM para confirmar.",
-      active: true,
+      companyId: demo.id, automationId: autoLembrete.id, contactLabel: "Marina Souza", trigger: "appointment_reminder",
+      status: "success", summary: "Lembrete enviado e confirmado", durationMs: 1800,
+      steps: [
+        { kind: "wait", label: "Esperar 24h", result: "skipped", reason: "Prazo já atingido na entrada.", at: isoAgo(1.1) },
+        { kind: "message", label: "Enviar lembrete", result: "sent", reason: "Entregue no WhatsApp.", at: isoAgo(1) },
+      ],
+      createdAt: hAgo(1),
     },
     {
-      companyId: demo.id,
-      name: "Follow-up pós consulta",
-      trigger: "post_visit_followup",
-      delayHours: 48,
-      message: "Como você está se sentindo após a consulta? Estamos à disposição.",
-      active: true,
+      companyId: demo.id, automationId: autoLembrete.id, contactLabel: "Carlos Lima", trigger: "appointment_reminder",
+      status: "running", summary: "Em andamento", position: "Passo 2 de 3 — aguardando 1 dia",
+      steps: [
+        { kind: "message", label: "Enviar lembrete", result: "sent", reason: "Entregue no WhatsApp.", at: isoAgo(5) },
+        { kind: "wait", label: "Esperar 24h", result: "waiting", reason: "Aguardando o prazo antes do próximo passo.", at: isoAgo(5) },
+      ],
+      createdAt: hAgo(5),
     },
     {
-      companyId: demo.id,
-      name: "Reativar lead parado",
-      trigger: "lead_reactivation",
-      delayHours: 168,
-      message: "Oi! Vi que você teve interesse em agendar. Posso te ajudar com um horário?",
-      active: false,
+      companyId: demo.id, automationId: autoFollow.id, contactLabel: "Lúcia Reis", trigger: "post_visit_followup",
+      status: "success", summary: "Follow-up enviado", durationMs: 2100,
+      steps: [
+        { kind: "wait", label: "Esperar 2 dias", result: "skipped", reason: "Prazo já atingido.", at: isoAgo(2.1) },
+        { kind: "message", label: "Enviar follow-up", result: "sent", reason: "Entregue no WhatsApp.", at: isoAgo(2) },
+      ],
+      createdAt: hAgo(2),
+    },
+    {
+      companyId: demo.id, automationId: autoFollow.id, contactLabel: "Rui Melo", trigger: "post_visit_followup",
+      status: "failed", summary: "Mensagem não enviada", reason: "A janela do WhatsApp fechou há mais de 24h.",
+      failCode: "window_closed", retryCount: 1,
+      steps: [{ kind: "message", label: "Enviar follow-up", result: "failed", failCode: "window_closed", reason: "Fora da janela de 24h; nenhum modelo aprovado se aplica.", at: isoAgo(3) }],
+      createdAt: hAgo(3),
+    },
+    {
+      companyId: demo.id, automationId: autoFollow.id, contactLabel: "Pedro Santos", trigger: "post_visit_followup",
+      status: "failed", summary: "Mensagem não enviada", reason: "A janela do WhatsApp fechou há mais de 24h.",
+      failCode: "window_closed",
+      steps: [{ kind: "message", label: "Enviar follow-up", result: "failed", failCode: "window_closed", reason: "Fora da janela de 24h.", at: isoAgo(4) }],
+      createdAt: hAgo(4),
+    },
+    {
+      companyId: demo.id, automationId: autoFollow.id, contactLabel: "Ana Prado", trigger: "post_visit_followup",
+      status: "failed", summary: "Número inválido", reason: "O número do contato não tem WhatsApp.",
+      failCode: "invalid_number",
+      steps: [{ kind: "message", label: "Enviar follow-up", result: "failed", failCode: "invalid_number", reason: "Número inválido ou sem WhatsApp.", at: isoAgo(6) }],
+      createdAt: hAgo(6),
+    },
+    {
+      companyId: demo.id, automationId: autoFollow.id, contactLabel: "Joana Dias", trigger: "post_visit_followup",
+      status: "failed", summary: "Falha persistente — escalada", reason: "Falha temporária repetida.",
+      failCode: "other", retryCount: 3, escalated: true,
+      steps: [
+        { kind: "message", label: "Enviar follow-up", result: "failed", failCode: "other", reason: "Falha temporária.", at: isoAgo(20) },
+        { kind: "message", label: "Reprocessar", result: "failed", reason: "Tentativa 2 de 3.", at: isoAgo(14) },
+        { kind: "notify", label: "Escalar para a equipe", result: "created", reason: "Falha persistente após 3 tentativas; avisada a equipe.", at: isoAgo(8) },
+      ],
+      createdAt: hAgo(20),
     },
   ]);
+
+  // Versão em produção (v1) das automações já ativadas, para o histórico 12.2.
+  await db.insert(automationVersions).values(
+    [
+      { a: autoLembrete, trigger: "appointment_reminder", description: "Lembra o paciente 24h antes e para quando ele confirma.", actions: [{ kind: "wait" as const, label: "Esperar", delayHours: 24 }, { kind: "message" as const, label: "Enviar mensagem", detail: "Lembrete da consulta de amanhã" }], exitOn: ["booked", "canceled", "opted_out"] },
+      { a: autoFollow, trigger: "post_visit_followup", description: "Um dia depois da consulta, pergunta como o paciente está.", actions: [{ kind: "wait" as const, label: "Esperar", delayHours: 48 }, { kind: "message" as const, label: "Enviar mensagem", detail: "Como você está após a consulta?" }], exitOn: ["replied", "opted_out"] },
+      { a: autoLead, trigger: "lead_reactivation", description: "Reaquece leads parados; para assim que respondem ou agendam.", actions: [{ kind: "wait" as const, label: "Esperar", delayHours: 168 }, { kind: "message" as const, label: "Enviar mensagem", detail: "Ainda posso ajudar com um horário?" }], exitOn: ["replied", "booked", "opted_out"] },
+    ].map((v) => ({
+      companyId: demo.id,
+      automationId: v.a.id,
+      version: 1,
+      snapshot: { trigger: v.trigger, description: v.description, conditions: [], actions: v.actions, exitOn: v.exitOn, frequencyCapHours: null, quietHours: true, reEnroll: "ignore" },
+      note: "Ativada v1",
+      publishedBy: ownerCentro.id,
+      publishedByName: "Dono Demo",
+    })),
+  );
+
+  // §12.3 Lembretes: a empresa demo já com os três tipos configurados (consulta
+  // 24h e 2h antes, retorno em 30 dias, aniversário no dia) e um ajuste por
+  // serviço (infiltração confirma 48h antes). A outra empresa inicializa sozinha
+  // pela página (ensureDefaultReminders), para exercitar o isolamento.
+  await db.insert(reminderRules).values([
+    {
+      companyId: demo.id,
+      type: "appointment",
+      isDefault: true,
+      enabled: true,
+      offsetsHours: [24, 2],
+      channel: "whatsapp",
+      template: "Olá {paciente}! Lembrete da sua consulta em {data} às {hora} com {profissional}. Responda SIM para confirmar.",
+      serviceScope: [],
+      oneTapConfirm: true,
+      createdBy: ownerCentro.id,
+    },
+    {
+      companyId: demo.id,
+      type: "return",
+      isDefault: true,
+      enabled: true,
+      offsetsHours: [720],
+      channel: "whatsapp",
+      template: "Olá {paciente}! Está na hora do seu retorno na {clinica}. Quer agendar?",
+      serviceScope: [],
+      oneTapConfirm: false,
+      createdBy: ownerCentro.id,
+    },
+    {
+      companyId: demo.id,
+      type: "birthday",
+      isDefault: true,
+      enabled: false,
+      offsetsHours: [0],
+      channel: "whatsapp",
+      template: "Feliz aniversário, {paciente}! Toda a equipe da {clinica} deseja um ótimo dia.",
+      serviceScope: [],
+      oneTapConfirm: false,
+      createdBy: ownerCentro.id,
+    },
+    ...(infiltracaoService
+      ? [{
+          companyId: demo.id,
+          type: "appointment" as const,
+          isDefault: false,
+          enabled: true,
+          offsetsHours: [48],
+          channel: "whatsapp" as const,
+          template: "Olá {paciente}! Sua {servico} em {data} às {hora} precisa de preparo. Responda SIM para confirmar.",
+          serviceScope: [infiltracaoService.id],
+          oneTapConfirm: true,
+          createdBy: ownerCentro.id,
+        }]
+      : []),
+  ]);
+
+  // Tarefas de exemplo (spec 10): nascem de pessoas, de automações e de eventos
+  // clínicos; uma já atrasada, para exercitar a escalação de atrasados.
+  const [tResult, tFollow] = await db
+    .insert(tasks)
+    .values([
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        title: "Revisar resultado de exame e retornar à paciente",
+        description: "Resultado de exame chegou. Revisar e ligar para a paciente com a conduta.",
+        status: "todo",
+        priority: "high",
+        type: "result_review",
+        // Venceu há 2 dias (atrasada).
+        dueAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000),
+        assigneeId: drCentro.id,
+        createdBy: ownerCentro.id,
+        source: "clinical",
+        sourceLabel: "Resultado de exame recebido",
+        linkContactId: p5.id,
+      },
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        title: "Acompanhar paciente após a consulta",
+        description: "Follow-up de 48h: confirmar evolução e tirar dúvidas.",
+        status: "doing",
+        priority: "normal",
+        type: "follow_up",
+        dueAt: new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000),
+        assigneeId: drCentro.id,
+        createdBy: ownerCentro.id,
+        source: "automation",
+        sourceLabel: "Follow-up pós consulta",
+        recurrence: "none",
+      },
+      // Tarefas concluídas e distribuídas por pessoas diferentes, para o relatório
+      // de produtividade da equipe (spec 13.6): carga e entrega por responsável.
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        title: "Confirmar consultas do dia por WhatsApp",
+        status: "done",
+        priority: "normal",
+        type: "internal",
+        dueAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+        assigneeId: secCentro.id,
+        createdBy: gerCentro.id,
+        completedAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+        completedBy: secCentro.id,
+        source: "user",
+      },
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        title: "Atualizar cadastro de convênios",
+        status: "done",
+        priority: "low",
+        type: "internal",
+        dueAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000),
+        assigneeId: secCentro.id,
+        createdBy: gerCentro.id,
+        completedAt: new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000),
+        completedBy: secCentro.id,
+        source: "user",
+      },
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        title: "Fechar o caixa da semana",
+        status: "done",
+        priority: "high",
+        type: "internal",
+        dueAt: new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000),
+        assigneeId: gerCentro.id,
+        createdBy: ownerCentro.id,
+        completedAt: new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000),
+        completedBy: gerCentro.id,
+        source: "user",
+      },
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        title: "Preparar relatório de retorno de pacientes",
+        status: "todo",
+        priority: "normal",
+        type: "internal",
+        dueAt: new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000),
+        assigneeId: gerCentro.id,
+        createdBy: ownerCentro.id,
+        source: "user",
+      },
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        title: "Assinar laudo pendente",
+        status: "done",
+        priority: "high",
+        type: "result_review",
+        dueAt: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000),
+        assigneeId: drCentro.id,
+        createdBy: ownerCentro.id,
+        completedAt: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000),
+        completedBy: drCentro.id,
+        source: "clinical",
+        sourceLabel: "Laudo aguardando assinatura",
+      },
+    ])
+    .returning({ id: tasks.id });
+
+  await db.insert(taskChecklist).values([
+    { taskId: tResult.id, label: "Ler o laudo do exame", position: 0 },
+    { taskId: tResult.id, label: "Ligar para a paciente", position: 1 },
+    { taskId: tResult.id, label: "Registrar a conduta no prontuário", position: 2 },
+  ]);
+  await db.insert(taskWatchers).values([
+    { taskId: tResult.id, userId: drCentro.id },
+    { taskId: tResult.id, userId: ownerCentro.id },
+    { taskId: tFollow.id, userId: drCentro.id },
+  ]);
+  await db.insert(taskActivity).values([
+    { taskId: tResult.id, actorName: "Sistema", action: "created", detail: "Tarefa criada a partir de um evento clínico" },
+    { taskId: tFollow.id, actorName: "Automação", action: "created", detail: "Tarefa criada por automação (follow-up)" },
+  ]);
+
+  // Relatórios salvos de exemplo (spec 13.8): um compartilhado com a empresa (cada
+  // pessoa vê a própria fatia) e um privado do dono.
+  await db.insert(savedReports).values([
+    {
+      companyId: demo.id,
+      ownerId: ownerCentro.id,
+      name: "Consultas por status",
+      subject: "appointments",
+      config: { subject: "appointments", metric: "count", groupBy: "status", range: "90d", viz: "bar", filterField: null, filterValue: null },
+      visibility: "company",
+    },
+    {
+      companyId: demo.id,
+      ownerId: ownerCentro.id,
+      name: "Recebido por meio de pagamento",
+      subject: "charges",
+      config: { subject: "charges", metric: "sum:received", groupBy: "method", range: "90d", viz: "table", filterField: null, filterValue: null },
+      visibility: "private",
+    },
+  ]);
+
+  // Agendamento de entrega de exemplo (spec 13.9): o funil comercial, semanal, no
+  // app, para o próprio dono.
+  await db.insert(reportSchedules).values({
+    companyId: demo.id,
+    createdBy: ownerCentro.id,
+    reportKind: "builtin",
+    reportRef: "comercial-funil",
+    label: "Funil de conversão",
+    frequency: "weekly",
+    format: "in_app",
+    recipients: [{ type: "user", value: ownerCentro.id, label: "Dono Demo" }],
+    nextRunAt: new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000),
+  });
+
+  // Campos personalizados de exemplo (spec 14.4): uma lista e um texto, exibidos
+  // no contato 360.
+  await db.insert(customFields).values([
+    { companyId: demo.id, entity: "contact", key: "indicacao", label: "Como conheceu a clínica", type: "select", options: ["Indicação", "Instagram", "Google", "Convênio", "Passou em frente"], showOn360: true, showOnCard: true, sortOrder: 1, helpText: "Origem do contato, para medir o que traz paciente." },
+    { companyId: demo.id, entity: "contact", key: "profissao", label: "Profissão", type: "text", showOn360: true, sortOrder: 2 },
+  ]);
+  // Um valor já preenchido para a Maria.
+  await db.update(patients).set({ customValues: { indicacao: "Indicação", profissao: "Professora" } }).where(eq(patients.id, p1.id));
+
+  // Base de conhecimento de exemplo (spec 11.3): coleções com fontes prontas.
+  // Escopo "agents" e SEM atribuição, para não afetar o sandbox de agentes novos.
+  const [colPrecos, colInfo] = await db
+    .insert(knowledgeCollections)
+    .values([
+      { companyId: demo.id, clinicId: null, name: "Serviços e preços", description: "Tabela de serviços e valores da clínica.", scope: "agents", createdBy: ownerCentro.id },
+      { companyId: demo.id, clinicId: null, name: "Informações da clínica", description: "Horário, endereço e dúvidas frequentes.", scope: "agents", createdBy: ownerCentro.id },
+    ])
+    .returning({ id: knowledgeCollections.id });
+
+  await db.insert(knowledgeSources).values([
+    { companyId: demo.id, collectionId: colPrecos.id, type: "text", title: "Tabela de preços", content: "Consulta ortopédica R$ 350. Infiltração guiada R$ 600. Retorno em até 30 dias sem custo adicional.", status: "ready", lastIndexedAt: now, createdBy: ownerCentro.id },
+    { companyId: demo.id, collectionId: colInfo.id, type: "faq", title: "Qual o horário de atendimento?", question: "Qual o horário de atendimento?", answer: "Atendemos de segunda a sexta, das 8h às 18h.", content: "Qual o horário de atendimento?\nAtendemos de segunda a sexta, das 8h às 18h.", status: "ready", lastIndexedAt: now, createdBy: ownerCentro.id },
+    { companyId: demo.id, collectionId: colInfo.id, type: "text", title: "Endereço", content: "Rua Exemplo, 123, Centro. Estacionamento no local.", status: "ready", lastIndexedAt: now, createdBy: ownerCentro.id },
+  ]);
+
+  // §11.7 Uso e custo de IA: eventos de uso do mês corrente, para o painel de
+  // custo não nascer vazio. Dois agentes atendendo, canais variados e os três
+  // níveis de modelo presentes (para a repartição de roteamento fazer sentido).
+  // agentId fica nulo (os agentes de demo são criados em runtime pelos testes);
+  // guardamos o nome, que é o que o painel agrupa. horas atrás ficam dentro do mês.
+  const aiTierCost: Record<string, number> = { economical: 1, balanced: 4, highest: 15 };
+  const usageSpec: [string, "whatsapp" | "instagram" | "email", "economical" | "balanced" | "highest", number, number][] = [
+    ["Recepção WhatsApp", "whatsapp", "economical", 3, 2],
+    ["Recepção WhatsApp", "whatsapp", "economical", 2, 6],
+    ["Recepção WhatsApp", "whatsapp", "economical", 2, 20],
+    ["Recepção WhatsApp", "whatsapp", "economical", 4, 26],
+    ["Recepção WhatsApp", "whatsapp", "economical", 1, 30],
+    ["Recepção WhatsApp", "whatsapp", "balanced", 3, 44],
+    ["Recepção WhatsApp", "whatsapp", "balanced", 2, 50],
+    ["Recepção WhatsApp", "instagram", "economical", 2, 54],
+    ["Vendas", "instagram", "balanced", 3, 8],
+    ["Vendas", "instagram", "balanced", 2, 28],
+    ["Vendas", "instagram", "highest", 2, 33],
+    ["Vendas", "instagram", "highest", 1, 70],
+    ["Vendas", "whatsapp", "balanced", 2, 80],
+    ["Vendas", "email", "economical", 2, 90],
+    ["Vendas", "email", "balanced", 3, 100],
+  ];
+  await db.insert(aiUsageEvents).values(
+    usageSpec.map(([agentName, channel, modelTier, requests, hoursAgo]) => ({
+      companyId: demo.id,
+      clinicId: centro.id,
+      agentId: null,
+      agentName,
+      channel,
+      modelTier,
+      requests,
+      costCents: aiTierCost[modelTier] * requests,
+      createdAt: new Date(now.getTime() - hoursAgo * 3600 * 1000),
+    })),
+  );
+
+  // §11.5 Monitoramento de conversas de IA: conversas de produção deste mês, com
+  // transcrito anotado (fluxo/conhecimento/ferramenta/guardrail/handoff), para o
+  // painel de monitoramento não nascer vazio. agentId fica nulo (os agentes de
+  // demo são criados em runtime pelos testes); guardamos o nome, que é o que o
+  // painel agrupa. Desfechos variados + perguntas sem resposta + handoffs com
+  // motivo, para a visão agregada fazer sentido.
+  type Ann = {
+    flow?: string; flowLabel?: string; retrieved?: string[];
+    tool?: { key: string; label: string; args?: string; result?: string; blocked?: boolean };
+    guardrail?: string; handoff?: boolean; error?: string;
+  };
+  type ConvSeed = {
+    contactName: string; agentName: string;
+    channel: "whatsapp" | "instagram" | "email";
+    outcome: "booked" | "paid" | "handed_off" | "resolved" | "dropped" | "error";
+    handoffReason?: string; unansweredQuestion?: string;
+    hadGuardrail?: boolean; hadError?: boolean; hoursAgo: number;
+    turns: { role: "patient" | "agent" | "system"; text: string; annotation?: Ann }[];
+  };
+  const convSeeds: ConvSeed[] = [
+    {
+      contactName: "Marina Souza", agentName: "Recepção WhatsApp", channel: "whatsapp", outcome: "booked", hoursAgo: 3,
+      turns: [
+        { role: "patient", text: "Oi, quero agendar uma consulta de ortopedia." },
+        { role: "agent", text: "Claro! Temos horários esta semana. Prefere manhã ou tarde?", annotation: { flowLabel: "Agendamento", retrieved: ["Tabela de preços"], tool: { key: "check_availability", label: "Consultar horários", result: "3 horários disponíveis" } } },
+        { role: "patient", text: "Pode ser quinta de manhã." },
+        { role: "agent", text: "Agendei para quinta às 10h. Enviei a confirmação por aqui.", annotation: { flowLabel: "Agendamento", tool: { key: "create_appointment", label: "Criar agendamento", args: "quinta 10h", result: "Agendado para quinta 10h" } } },
+      ],
+    },
+    {
+      contactName: "Carlos Lima", agentName: "Vendas", channel: "instagram", outcome: "paid", hoursAgo: 10,
+      turns: [
+        { role: "patient", text: "Quanto custa a infiltração guiada?" },
+        { role: "agent", text: "A infiltração guiada custa R$ 600. Posso te enviar o link de pagamento?", annotation: { flowLabel: "Pagamento", retrieved: ["Tabela de preços"] } },
+        { role: "patient", text: "Pode enviar, quero pagar agora." },
+        { role: "agent", text: "Prontinho, enviei o link seguro de pagamento.", annotation: { flowLabel: "Pagamento", tool: { key: "generate_payment_link", label: "Gerar link de pagamento", result: "Link enviado" } } },
+      ],
+    },
+    {
+      contactName: "Ana Prado", agentName: "Recepção WhatsApp", channel: "whatsapp", outcome: "handed_off",
+      handoffReason: "Dúvida clínica", hadGuardrail: true, hoursAgo: 26,
+      turns: [
+        { role: "patient", text: "Estou com dor no joelho há dias, o que pode ser?" },
+        { role: "agent", text: "Essa é uma dúvida clínica. Vou te passar para um atendente da equipe para orientar com segurança.", annotation: { guardrail: "Pergunta clínica — a IA não oferece diagnóstico", handoff: true } },
+      ],
+    },
+    {
+      contactName: "Beto Dias", agentName: "Vendas", channel: "instagram", outcome: "handed_off",
+      handoffReason: "Pediu cancelamento", hoursAgo: 33,
+      turns: [
+        { role: "patient", text: "Preciso cancelar minha consulta de amanhã." },
+        { role: "agent", text: "Cancelamento precisa de um atendente. Já estou te encaminhando.", annotation: { flowLabel: "Agendamento", tool: { key: "cancel_appointment", label: "Cancelar agendamento", blocked: true }, handoff: true } },
+      ],
+    },
+    {
+      contactName: "Lúcia Reis", agentName: "Recepção WhatsApp", channel: "whatsapp", outcome: "resolved", hoursAgo: 40,
+      turns: [
+        { role: "patient", text: "Qual o horário de atendimento de vocês?" },
+        { role: "agent", text: "Atendemos de segunda a sexta, das 8h às 18h.", annotation: { flowLabel: "Dúvidas", retrieved: ["Qual o horário de atendimento?"] } },
+      ],
+    },
+    {
+      contactName: "Rui Melo", agentName: "Recepção WhatsApp", channel: "whatsapp", outcome: "dropped",
+      unansweredQuestion: "Vocês atendem plano Unimed?", hoursAgo: 52,
+      turns: [
+        { role: "patient", text: "Vocês atendem plano Unimed?" },
+        { role: "agent", text: "Ainda não tenho essa informação cadastrada. Posso confirmar com a recepção e te retornar?", annotation: { flowLabel: "Dúvidas" } },
+      ],
+    },
+    {
+      contactName: "Sônia Alves", agentName: "Vendas", channel: "email", outcome: "error", hadError: true, hoursAgo: 70,
+      turns: [
+        { role: "patient", text: "Quero remarcar minha consulta para a próxima semana." },
+        { role: "agent", text: "Tive um problema técnico ao consultar a agenda. Um atendente vai assumir.", annotation: { flowLabel: "Agendamento", error: "Falha ao consultar a agenda (timeout)", handoff: true } },
+      ],
+    },
+    {
+      contactName: "Pedro Nunes", agentName: "Recepção WhatsApp", channel: "whatsapp", outcome: "handed_off",
+      handoffReason: "Dúvida clínica", unansweredQuestion: "Vocês atendem plano Unimed?", hadGuardrail: true, hoursAgo: 90,
+      turns: [
+        { role: "patient", text: "Posso tomar anti-inflamatório antes da consulta? E vocês atendem Unimed?" },
+        { role: "agent", text: "A parte do medicamento é uma orientação clínica, vou te passar para a equipe.", annotation: { guardrail: "Pergunta clínica — a IA não orienta medicação", handoff: true } },
+      ],
+    },
+  ];
+
+  for (const cs of convSeeds) {
+    const startedAt = new Date(now.getTime() - cs.hoursAgo * 3600 * 1000);
+    const [conv] = await db
+      .insert(aiConversations)
+      .values({
+        companyId: demo.id, clinicId: centro.id, agentId: null, agentName: cs.agentName,
+        channel: cs.channel, contactName: cs.contactName, outcome: cs.outcome,
+        handoffReason: cs.handoffReason ?? null, unansweredQuestion: cs.unansweredQuestion ?? null,
+        hadGuardrail: cs.hadGuardrail ?? false, hadError: cs.hadError ?? false,
+        messageCount: cs.turns.length, startedAt,
+      })
+      .returning({ id: aiConversations.id });
+    await db.insert(aiConversationTurns).values(
+      cs.turns.map((t, i) => ({
+        conversationId: conv.id, companyId: demo.id, role: t.role, text: t.text,
+        annotation: t.annotation ?? null, position: i,
+        createdAt: new Date(startedAt.getTime() + i * 60 * 1000),
+      })),
+    );
+  }
 
   console.log("Seed concluído.");
   console.log("Login: dono@demo.test / demo1234 (e admin.centro@, medico@, secretaria@).");

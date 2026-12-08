@@ -1,10 +1,12 @@
 import Link from "next/link";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, ilike, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, clinics } from "@/db/schema";
-import { requireUser, tenantFilter } from "@/lib/guard";
-import { stageLabel, stageColor, type Stage } from "@/lib/stages";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { stageLabel, stageColor, STAGE_ORDER, type Stage } from "@/lib/stages";
+import { formatPhone } from "@/lib/format";
 import PatientForm from "@/components/PatientForm";
+import PatientFilters from "@/components/pacientes/PatientFilters";
 import PageHeader from "@/components/PageHeader";
 import { IconUsers } from "@/components/icons";
 
@@ -13,10 +15,27 @@ function initials(name: string) {
   return ((p[0]?.[0] ?? "") + (p[p.length - 1]?.[0] ?? "")).toUpperCase();
 }
 
-export default async function PacientesPage() {
+export default async function PacientesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string; stage?: string }>;
+}) {
   const user = await requireUser();
+  await requireCap(user, "patients.view");
+  const { q, stage } = await searchParams;
+  const query = (q ?? "").trim();
+  const stageFilter = STAGE_ORDER.includes(stage as Stage) ? (stage as Stage) : "";
 
-  const [list, clinicOpts] = await Promise.all([
+  // Contatos arquivados somem das listas ativas (spec 5.3), mas o registro fica.
+  const conditions = [tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt)];
+  if (query) {
+    conditions.push(or(ilike(patients.name, `%${query}%`), ilike(patients.phone, `%${query}%`))!);
+  }
+  if (stageFilter) {
+    conditions.push(eq(patients.stage, stageFilter));
+  }
+
+  const [list, clinicOpts, total] = await Promise.all([
     db
       .select({
         id: patients.id,
@@ -27,26 +46,39 @@ export default async function PacientesPage() {
       })
       .from(patients)
       .innerJoin(clinics, eq(patients.clinicId, clinics.id))
-      .where(tenantFilter(user, patients.companyId, patients.clinicId))
+      .where(and(...conditions))
       .orderBy(asc(patients.name)),
     db
       .select({ id: clinics.id, name: clinics.name })
       .from(clinics)
       .where(eq(clinics.companyId, user.companyId))
       .orderBy(asc(clinics.name)),
+    db
+      .select({ id: patients.id })
+      .from(patients)
+      .where(and(tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt))),
   ]);
+  const totalCount = total.length;
 
   return (
     <div>
-      <PageHeader title="Pacientes" subtitle={`${list.length} ${list.length === 1 ? "paciente cadastrado" : "pacientes cadastrados"}`} />
+      <PageHeader title="Pacientes" subtitle={`${totalCount} ${totalCount === 1 ? "paciente cadastrado" : "pacientes cadastrados"}`} />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          {list.length === 0 ? (
+          {totalCount > 0 ? <PatientFilters q={query} stage={stageFilter} /> : null}
+
+          {totalCount === 0 ? (
             <div className="empty">
               <IconUsers className="mb-2 h-6 w-6 text-faint" />
               <p className="text-sm font-medium text-ink">Nenhum paciente ainda</p>
               <p className="mt-1 text-xs text-muted">Cadastre o primeiro paciente no formulário ao lado.</p>
+            </div>
+          ) : list.length === 0 ? (
+            <div className="empty">
+              <IconUsers className="mb-2 h-6 w-6 text-faint" />
+              <p className="text-sm font-medium text-ink">Nenhum paciente encontrado</p>
+              <p className="mt-1 text-xs text-muted">Ajuste a busca ou o filtro de etapa.</p>
             </div>
           ) : (
             <div className="table-wrap">
@@ -71,7 +103,7 @@ export default async function PacientesPage() {
                       <td>
                         <span className={`badge ${stageColor[p.stage as Stage]}`}>{stageLabel[p.stage as Stage]}</span>
                       </td>
-                      <td className="text-muted">{p.phone ?? "—"}</td>
+                      <td className="text-muted">{formatPhone(p.phone)}</td>
                       <td className="text-faint">{p.clinicName}</td>
                     </tr>
                   ))}

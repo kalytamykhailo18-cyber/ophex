@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -11,28 +12,51 @@ import {
   IconWallet,
   IconBolt,
   IconSparkles,
+  IconChart,
   IconLogout,
   IconActivity,
+  IconCheck,
+  IconShield,
+  IconLock,
+  IconMenu,
+  IconX,
 } from "@/components/icons";
 
-type NavItem = { href: string; label: string; Icon: (p: { className?: string }) => React.ReactNode };
+type NavItem = {
+  href: string;
+  label: string;
+  cap: string;
+  // Opcional: além da capability, restringe a certos papéis (ex.: alertas
+  // clínicos só para o time clínico).
+  roles?: string[];
+  Icon: (p: { className?: string }) => React.ReactNode;
+};
 
 const MAIN: NavItem[] = [
-  { href: "/dashboard", label: "Painel", Icon: IconGrid },
-  { href: "/agenda", label: "Agenda", Icon: IconCalendar },
-  { href: "/pacientes", label: "Pacientes", Icon: IconUsers },
-  { href: "/funil", label: "Funil", Icon: IconFunnel },
+  { href: "/dashboard", label: "Painel", cap: "dashboard.view", Icon: IconGrid },
+  { href: "/agenda", label: "Agenda", cap: "agenda.view", Icon: IconCalendar },
+  { href: "/pacientes", label: "Pacientes", cap: "patients.view", Icon: IconUsers },
+  { href: "/alertas", label: "Alertas clínicos", cap: "patients.view", roles: ["doctor", "admin", "owner"], Icon: IconActivity },
+  { href: "/funil", label: "Funil", cap: "crm.view", Icon: IconFunnel },
+  { href: "/tarefas", label: "Tarefas", cap: "tasks.view", Icon: IconCheck },
 ];
 const GROWTH: NavItem[] = [
-  { href: "/mensagens", label: "Mensagens", Icon: IconMessage },
-  { href: "/financeiro", label: "Financeiro", Icon: IconWallet },
-  { href: "/automacoes", label: "Automações", Icon: IconBolt },
-  { href: "/ia", label: "Inteligência", Icon: IconSparkles },
+  { href: "/mensagens", label: "Mensagens", cap: "inbox.view", Icon: IconMessage },
+  { href: "/financeiro", label: "Financeiro", cap: "finance.view", Icon: IconWallet },
+  { href: "/financeiro/contas", label: "Contas e conciliação", cap: "finance.books", Icon: IconWallet },
+  { href: "/automacoes", label: "Automações", cap: "automations.view", Icon: IconBolt },
+  { href: "/ia", label: "Inteligência", cap: "ai.view", Icon: IconSparkles },
+  { href: "/relatorios", label: "Relatórios", cap: "dashboard.view", Icon: IconChart },
+];
+const ADMIN: NavItem[] = [
+  { href: "/configuracoes", label: "Administração", cap: "settings.view", Icon: IconShield },
+  { href: "/configuracoes/assinatura", label: "Assinatura Ophex", cap: "billing.manage", Icon: IconWallet },
 ];
 
 const roleLabel: Record<string, string> = {
   owner: "Dono",
   admin: "Administrador",
+  manager: "Gerente",
   doctor: "Médico",
   secretary: "Secretária",
 };
@@ -44,56 +68,143 @@ function initials(name: string) {
 
 export default function Sidebar({
   user,
+  allowedCaps,
   logoutAction,
 }: {
-  user: { name: string; role: string; companyName: string };
+  user: { name: string; role: string; roleName?: string | null; companyName: string };
+  allowedCaps: string[];
   logoutAction: () => void;
 }) {
   const pathname = usePathname();
   const isActive = (href: string) => pathname === href || pathname.startsWith(href + "/");
+  const [open, setOpen] = useState(false);
+
+  // Only show modules this role may reach (RBAC). A group with no visible item
+  // is dropped entirely, including its heading.
+  const caps = new Set(allowedCaps);
+  const okRole = (i: NavItem) => !i.roles || i.roles.includes(user.role);
+  const mainItems = MAIN.filter((i) => caps.has(i.cap) && okRole(i));
+  const growthItems = GROWTH.filter((i) => caps.has(i.cap));
+  const adminItems = ADMIN.filter((i) => caps.has(i.cap));
+
+  // Close the drawer whenever the route changes (a nav link was tapped).
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+
+  // Lock body scroll while the mobile drawer is open.
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [open]);
 
   return (
-    <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-line bg-surface">
-      {/* Brand */}
-      <div className="flex items-center gap-2.5 px-5 pb-4 pt-5">
-        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white shadow-[var(--shadow-card)]">
-          <IconActivity className="h-5 w-5" />
-        </span>
-        <div className="leading-tight">
-          <div className="font-display text-[17px] font-extrabold tracking-tight text-ink">MedFlow</div>
-          <div className="truncate text-[11px] font-medium text-faint">{user.companyName}</div>
+    <>
+      {/* Mobile top bar */}
+      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-surface/95 px-4 py-2.5 backdrop-blur lg:hidden">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white shadow-[var(--shadow-card)]">
+            <IconActivity className="h-[18px] w-[18px]" />
+          </span>
+          <span className="font-display text-[16px] font-extrabold tracking-tight text-ink">MedFlow</span>
         </div>
-      </div>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Abrir menu"
+          aria-expanded={open}
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted hover:bg-surface-2"
+        >
+          <IconMenu className="h-5 w-5" />
+        </button>
+      </header>
 
-      <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-2">
-        <Group items={MAIN} isActive={isActive} />
-        <div>
-          <div className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
-            Crescimento
-          </div>
-          <Group items={GROWTH} isActive={isActive} />
-        </div>
-      </nav>
+      {/* Backdrop (mobile only) */}
+      {open ? (
+        <button
+          type="button"
+          aria-label="Fechar menu"
+          onClick={() => setOpen(false)}
+          className="fixed inset-0 z-40 bg-ink/40 backdrop-blur-[2px] lg:hidden"
+        />
+      ) : null}
 
-      {/* User */}
-      <div className="border-t border-line p-3">
-        <div className="flex items-center gap-3 px-2 py-1.5">
-          <span className="avatar">{initials(user.name)}</span>
-          <div className="min-w-0 flex-1 leading-tight">
-            <div className="truncate text-sm font-semibold text-ink">{user.name}</div>
-            <div className="text-[11px] text-faint">{roleLabel[user.role] ?? user.role}</div>
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 flex h-screen w-[17rem] max-w-[85vw] shrink-0 flex-col border-r border-line bg-surface transition-transform duration-300 lg:sticky lg:top-0 lg:z-auto lg:w-64 lg:max-w-none lg:translate-x-0 ${
+          open ? "translate-x-0 shadow-2xl" : "-translate-x-full lg:shadow-none"
+        }`}
+      >
+        {/* Brand */}
+        <div className="flex items-center justify-between px-5 pb-4 pt-5">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white shadow-[var(--shadow-card)]">
+              <IconActivity className="h-5 w-5" />
+            </span>
+            <div className="leading-tight">
+              <div className="font-display text-[17px] font-extrabold tracking-tight text-ink">MedFlow</div>
+              <div className="truncate text-[11px] font-medium text-faint">{user.companyName}</div>
+            </div>
           </div>
-        </div>
-        <form action={logoutAction} className="mt-1">
           <button
-            type="submit"
-            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-danger-50 hover:text-danger"
+            type="button"
+            onClick={() => setOpen(false)}
+            aria-label="Fechar menu"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 lg:hidden"
           >
-            <IconLogout className="h-[18px] w-[18px]" /> Sair
+            <IconX className="h-5 w-5" />
           </button>
-        </form>
-      </div>
-    </aside>
+        </div>
+
+        <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-2">
+          {mainItems.length > 0 ? <Group items={mainItems} isActive={isActive} /> : null}
+          {growthItems.length > 0 ? (
+            <div>
+              <div className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
+                Crescimento
+              </div>
+              <Group items={growthItems} isActive={isActive} />
+            </div>
+          ) : null}
+          {adminItems.length > 0 ? (
+            <div>
+              <div className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
+                Administração
+              </div>
+              <Group items={adminItems} isActive={isActive} />
+            </div>
+          ) : null}
+        </nav>
+
+        {/* User */}
+        <div className="border-t border-line p-3">
+          <div className="flex items-center gap-3 px-2 py-1.5">
+            <span className="avatar">{initials(user.name)}</span>
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="truncate text-sm font-semibold text-ink">{user.name}</div>
+              <div className="text-[11px] text-faint">{user.roleName || roleLabel[user.role] || user.role}</div>
+            </div>
+          </div>
+          <Link
+            href="/conta"
+            className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-brand-50 hover:text-brand"
+          >
+            <IconLock className="h-[18px] w-[18px]" /> Minha conta
+          </Link>
+          <form action={logoutAction} className="mt-1">
+            <button
+              type="submit"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-danger-50 hover:text-danger"
+            >
+              <IconLogout className="h-[18px] w-[18px]" /> Sair
+            </button>
+          </form>
+        </div>
+      </aside>
+    </>
   );
 }
 

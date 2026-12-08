@@ -1,11 +1,15 @@
-import { requireUser } from "@/lib/guard";
-import { aiConfigured, aiModelName } from "@/lib/ai";
+import Link from "next/link";
+import { requireUser, requireCap } from "@/lib/guard";
+import { hasCap } from "@/lib/rbac";
+import { aiConfigured } from "@/lib/ai";
 import PageHeader from "@/components/PageHeader";
-import { IconSparkles, IconMessage, IconActivity, IconCheck } from "@/components/icons";
+import { IconSparkles, IconMessage, IconActivity, IconCheck, IconArrowRight, IconChart } from "@/components/icons";
 
 export default async function IaPage() {
-  await requireUser();
+  const user = await requireUser();
+  await requireCap(user, "ai.view");
   const connected = aiConfigured();
+  const canConfigCost = hasCap(user.capabilities, "settings.view");
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -19,17 +23,76 @@ export default async function IaPage() {
         <p className="mt-2 text-sm text-muted">
           {connected ? (
             <>
-              Usando o modelo <span className="font-semibold text-ink">{aiModelName()}</span>. Os recursos de IA estão ativos.
+              Os recursos de IA estão ativos nesta conta e já funcionam no inbox de WhatsApp e na ficha do
+              paciente.
             </>
           ) : (
             <>
-              Defina a variável <code className="rounded bg-brand-50 px-1.5 py-0.5 text-xs text-brand">MEDFLOW_AI_KEY</code> no
-              ambiente para ativar. Enquanto não houver chave, a interface funciona e o médico pode trabalhar
-              manualmente; a IA apenas não gera sugestões.
+              Os recursos de IA ainda não estão ativos nesta conta. A ativação é feita pela nossa equipe. Até lá,
+              o sistema funciona normalmente e a equipe pode trabalhar de forma manual; apenas as sugestões
+              automáticas ficam indisponíveis.
             </>
           )}
         </p>
       </div>
+
+      <Link href="/ia/agentes" className="card card-pad mt-5 flex items-center justify-between gap-3 transition hover:border-brand-100">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconSparkles className="h-4 w-4 text-accent" /> Agentes de IA</h2>
+          <p className="mt-1 text-sm text-muted">Crie, teste e publique agentes que atendem no WhatsApp e demais canais, em linguagem simples e com ações confirmadas pelo sistema (nunca inventadas).</p>
+        </div>
+        <span className="btn btn-sm btn-primary shrink-0">Gerenciar agentes <IconArrowRight className="h-4 w-4" /></span>
+      </Link>
+
+      <Link href="/ia/conhecimento" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconActivity className="h-4 w-4 text-brand" /> Base de conhecimento</h2>
+          <p className="mt-1 text-sm text-muted">Cadastre serviços, preços, horários e FAQs em coleções. A IA responde com base nelas, sem inventar, e você atualiza sem programador.</p>
+        </div>
+        <span className="btn btn-sm btn-outline shrink-0">Gerenciar conhecimento <IconArrowRight className="h-4 w-4" /></span>
+      </Link>
+
+      <Link href="/ia/chatbot" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconMessage className="h-4 w-4 text-brand" /> Chatbot de menu</h2>
+          <p className="mt-1 text-sm text-muted">A alternativa estruturada sem IA: menus e respostas fixas com ações confirmadas pelo sistema. Útil sozinho ou junto de um agente de IA.</p>
+        </div>
+        <span className="btn btn-sm btn-outline shrink-0">Abrir chatbot <IconArrowRight className="h-4 w-4" /></span>
+      </Link>
+
+      <Link href="/ia/canais" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconMessage className="h-4 w-4 text-brand" /> Canais e cobertura</h2>
+          <p className="mt-1 text-sm text-muted">Defina quem atende cada canal (WhatsApp, Instagram, e-mail) em horário comercial e fora dele — agente de IA, chatbot de menu ou humano. Conflitos e lacunas ficam à vista.</p>
+        </div>
+        <span className="btn btn-sm btn-outline shrink-0">Definir canais <IconArrowRight className="h-4 w-4" /></span>
+      </Link>
+
+      <Link href="/ia/conversas" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconActivity className="h-4 w-4 text-brand" /> Conversas de IA</h2>
+          <p className="mt-1 text-sm text-muted">Acompanhe o que a IA atendeu em produção: o desfecho de cada conversa, o transcrito anotado com o que causou cada resposta, e as perguntas sem resposta para melhorar a base de conhecimento.</p>
+        </div>
+        <span className="btn btn-sm btn-outline shrink-0">Ver conversas <IconArrowRight className="h-4 w-4" /></span>
+      </Link>
+
+      <Link href="/ia/uso" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconChart className="h-4 w-4 text-brand" /> Uso e custo de IA</h2>
+          <p className="mt-1 text-sm text-muted">Acompanhe quanto a IA está atendendo e custando no mês, o roteamento por nível de modelo e quanto resta do limite do plano, com alerta antes de chegar ao teto.</p>
+        </div>
+        <span className="btn btn-sm btn-outline shrink-0">Ver uso e custo <IconArrowRight className="h-4 w-4" /></span>
+      </Link>
+
+      {canConfigCost && (
+        <Link href="/ia/roteamento" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconSparkles className="h-4 w-4 text-accent" /> Roteamento e custo</h2>
+            <p className="mt-1 text-sm text-muted">Os botões por trás da escolha de modelo: favorecer custo ou qualidade, nível por tarefa, cache e recuperação de conhecimento — sempre dentro do que o plano permite.</p>
+          </div>
+          <span className="btn btn-sm btn-outline shrink-0">Ajustar roteamento <IconArrowRight className="h-4 w-4" /></span>
+        </Link>
+      )}
 
       <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Feature

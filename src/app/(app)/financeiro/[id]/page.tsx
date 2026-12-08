@@ -1,0 +1,273 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { and, eq, asc } from "drizzle-orm";
+import { db } from "@/db";
+import { payments, paymentEvents, patients, appointments } from "@/db/schema";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { brl, paymentMethodLabel, paymentStatusLabel, paymentStatusBadge } from "@/lib/format";
+import {
+  markPaid,
+  sendChargeLink,
+  markViewed,
+  simulatePaidWebhook,
+  recordPartialPayment,
+  simulateCardDeclined,
+  expireCharge,
+  cancelCharge,
+  refundCharge,
+  openDispute,
+} from "@/lib/actions/payments";
+import PageHeader from "@/components/PageHeader";
+import { IconArrowRight } from "@/components/icons";
+
+export const metadata = { title: "Cobrança" };
+
+const OPEN = new Set(["pending", "sent", "awaiting", "partially_paid", "failed"]);
+const dt = (d: Date) => d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+export default async function ChargeDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await requireUser();
+  await requireCap(user, "finance.view");
+  const { id } = await params;
+
+  const rows = await db
+    .select({
+      id: payments.id,
+      description: payments.description,
+      amountCents: payments.amountCents,
+      amountPaidCents: payments.amountPaidCents,
+      amountRefundedCents: payments.amountRefundedCents,
+      method: payments.method,
+      status: payments.status,
+      dueDate: payments.dueDate,
+      createdAt: payments.createdAt,
+      sentAt: payments.sentAt,
+      sentChannel: payments.sentChannel,
+      sentResult: payments.sentResult,
+      viewedAt: payments.viewedAt,
+      paidAt: payments.paidAt,
+      refundedAt: payments.refundedAt,
+      canceledAt: payments.canceledAt,
+      expiredAt: payments.expiredAt,
+      disputedAt: payments.disputedAt,
+      failureReason: payments.failureReason,
+      statusReason: payments.statusReason,
+      appointmentId: payments.appointmentId,
+      patientId: patients.id,
+      patientName: patients.name,
+      apptStart: appointments.startsAt,
+      apptStatus: appointments.status,
+    })
+    .from(payments)
+    .leftJoin(patients, eq(payments.patientId, patients.id))
+    .leftJoin(appointments, eq(payments.appointmentId, appointments.id))
+    .where(and(eq(payments.id, id), tenantFilter(user, payments.companyId, payments.clinicId)))
+    .limit(1);
+
+  const c = rows[0];
+  if (!c) notFound();
+
+  const eventRows = await db
+    .select({ type: paymentEvents.type, label: paymentEvents.label, detail: paymentEvents.detail, actorName: paymentEvents.actorName, result: paymentEvents.result, createdAt: paymentEvents.createdAt })
+    .from(paymentEvents)
+    .where(eq(paymentEvents.paymentId, id))
+    .orderBy(asc(paymentEvents.createdAt));
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const overdue = c.status === "pending" && c.dueDate != null && new Date(`${c.dueDate}T00:00:00`) < today;
+  const isManagement = user.role === "owner" || user.role === "admin" || user.role === "manager";
+  const isOpen = OPEN.has(c.status);
+  const balanceCents = Math.max(0, c.amountCents - c.amountPaidCents);
+
+  // Linha do tempo auditada (spec 9.1): usa o log de eventos quando existe
+  // (mostra quem/o-quê), com um "Cobrança criada" sintetizado se faltar; cai
+  // para marcos derivados em cobranças antigas sem log.
+  type TLE = { at: Date; label: string; note?: string | null; who?: string | null };
+  let events: TLE[];
+  if (eventRows.length > 0) {
+    events = eventRows.map((e) => ({ at: e.createdAt, label: e.label, note: e.detail, who: e.actorName }));
+    if (!eventRows.some((e) => e.type === "created")) events.unshift({ at: c.createdAt, label: "Cobrança criada" });
+  } else {
+    events = [{ at: c.createdAt, label: "Cobrança criada" }];
+    if (c.sentAt) events.push({ at: c.sentAt, label: "Link registrado como enviado" });
+    if (c.viewedAt) events.push({ at: c.viewedAt, label: "Link visualizado pelo paciente" });
+    if (c.paidAt) events.push({ at: c.paidAt, label: "Pagamento recebido", note: c.statusReason });
+    if (c.refundedAt) events.push({ at: c.refundedAt, label: "Estornada", note: c.statusReason });
+    if (c.canceledAt) events.push({ at: c.canceledAt, label: "Cancelada", note: c.statusReason });
+    events.sort((a, b) => a.at.getTime() - b.at.getTime());
+  }
+
+  // Alerta específico do estado atual (spec 9.4: razão + próxima ação, nunca
+  // uma falha genérica).
+  let banner: { tone: string; text: string } | null = null;
+  if (overdue) banner = { tone: "danger", text: "Cobrança vencida. Reenvie o link ou registre o recebimento." };
+  else if (c.status === "failed") banner = { tone: "danger", text: `Cartão recusado: ${c.failureReason ?? "motivo não informado"}. Oriente o paciente a tentar outro método; a reserva segue até expirar.` };
+  else if (c.status === "expired") banner = { tone: "muted", text: "Reserva expirada: o pagamento não foi concluído na janela e o horário foi liberado na agenda." };
+  else if (c.status === "in_dispute") banner = { tone: "danger", text: "Disputa/chargeback aberta. A consulta foi sinalizada, não cancelada — a decisão é humana. Verifique o prazo do provedor." };
+  else if (c.status === "partially_paid") banner = { tone: "warn", text: `Pagamento parcial. Saldo restante ${brl(balanceCents)}; a consulta segue pendente até a quitação.` };
+  else if (c.status === "partially_refunded") banner = { tone: "warn", text: `Estorno parcial. Estornado ${brl(c.amountRefundedCents)} de ${brl(c.amountCents)}.` };
+  else if (c.sentResult === "failed" && isOpen) banner = { tone: "warn", text: "A última tentativa de envio do link falhou. Corrija o contato ou use outro canal." };
+
+  const bannerClass: Record<string, string> = {
+    danger: "border-danger-50 bg-danger-50 text-danger",
+    warn: "border-warn-50 bg-warn-50 text-warn",
+    muted: "border-line bg-surface-2 text-muted",
+  };
+
+  return (
+    <div>
+      <PageHeader title={c.description} subtitle={`${brl(c.amountCents)} · ${paymentMethodLabel[c.method]}`}>
+        <Link href="/financeiro" className="btn btn-outline">Voltar ao financeiro</Link>
+      </PageHeader>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {overdue ? <span className="badge badge-danger"><span className="dot" /> Vencida</span> : <span className={`badge ${paymentStatusBadge[c.status] ?? "badge-muted"}`}>{paymentStatusLabel[c.status] ?? c.status}</span>}
+        {c.dueDate ? <span className="text-xs text-faint">Vencimento {new Date(`${c.dueDate}T00:00:00`).toLocaleDateString("pt-BR")}</span> : null}
+        {c.amountPaidCents > 0 && c.amountPaidCents < c.amountCents ? <span className="text-xs text-faint">Recebido {brl(c.amountPaidCents)} · saldo {brl(balanceCents)}</span> : null}
+      </div>
+
+      {banner ? <div className={`mb-4 rounded-xl border px-4 py-3 text-sm ${bannerClass[banner.tone]}`}>{banner.text}</div> : null}
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        <div className="lg:col-span-2 space-y-5">
+          <div className="card card-pad">
+            <h2 className="section-title mb-3">Dados da cobrança</h2>
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-sm">
+              <div><dt className="text-faint">Paciente</dt><dd className="text-ink">{c.patientName ? <Link href={`/pacientes/${c.patientId}`} className="text-brand hover:underline">{c.patientName}</Link> : "—"}</dd></div>
+              <div><dt className="text-faint">Valor</dt><dd className="font-semibold text-ink">{brl(c.amountCents)}</dd></div>
+              <div><dt className="text-faint">Forma</dt><dd className="text-ink">{paymentMethodLabel[c.method]}</dd></div>
+              <div>
+                <dt className="text-faint">Consulta vinculada</dt>
+                <dd className="text-ink">
+                  {c.appointmentId && c.apptStart ? (
+                    <Link href={`/agenda/${c.appointmentId}`} className="text-brand hover:underline">{dt(c.apptStart)} <IconArrowRight className="inline h-3.5 w-3.5" /></Link>
+                  ) : "Nenhuma"}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <div className="card card-pad">
+            <h2 className="section-title mb-3">Linha do tempo</h2>
+            <ol className="space-y-3">
+              {events.map((e, i) => (
+                <li key={i} className="flex gap-3">
+                  <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-brand" aria-hidden />
+                  <div>
+                    <div className="text-sm text-ink">{e.label}</div>
+                    <div className="text-xs text-faint">{dt(e.at)}{e.note ? ` · ${e.note}` : ""}{e.who ? ` · ${e.who}` : ""}</div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+
+        <div className="space-y-5">
+          <div className="card card-pad">
+            <h2 className="section-title mb-3">Ações</h2>
+            {isOpen ? (
+              <div className="space-y-3">
+                {/* Enviar o link (canal + resultado de entrega visível). */}
+                <form action={sendChargeLink} className="space-y-2">
+                  <input type="hidden" name="id" value={c.id} />
+                  <label className="label">Enviar link de pagamento</label>
+                  <select name="channel" className="select"><option value="whatsapp">WhatsApp</option><option value="email">E-mail</option></select>
+                  <div className="flex gap-2">
+                    <button type="submit" className="btn btn-sm btn-outline flex-1">Enviar link</button>
+                    <button type="submit" name="simulate" value="fail" className="btn btn-sm btn-ghost" title="Demonstra o tratamento de falha de entrega">Simular falha</button>
+                  </div>
+                </form>
+                <form action={markViewed} className="border-t border-line pt-3">
+                  <input type="hidden" name="id" value={c.id} />
+                  <button type="submit" className="btn btn-sm btn-ghost w-full">Registrar visualização do paciente</button>
+                </form>
+
+                {/* Recebimento manual + webhook pago (fonte da verdade). */}
+                <form action={markPaid} className="space-y-2 border-t border-line pt-3">
+                  <input type="hidden" name="id" value={c.id} />
+                  <label htmlFor="pay-reason" className="label">Registrar recebimento</label>
+                  <input id="pay-reason" name="reason" type="text" placeholder="Observação (opcional)" className="input" />
+                  <button type="submit" className="btn btn-sm btn-primary w-full">Marcar como pago</button>
+                  {c.appointmentId && c.apptStatus === "pending_payment" ? <p className="text-[11px] text-faint">Isto confirma automaticamente a consulta vinculada.</p> : null}
+                </form>
+                <form action={simulatePaidWebhook}>
+                  <input type="hidden" name="id" value={c.id} />
+                  <button type="submit" className="btn btn-sm btn-outline w-full">Simular webhook pago (Asaas)</button>
+                </form>
+
+                {/* Pagamento parcial. */}
+                <form action={recordPartialPayment} className="space-y-2 border-t border-line pt-3">
+                  <input type="hidden" name="id" value={c.id} />
+                  <label htmlFor="partial-amount" className="label">Pagamento parcial</label>
+                  <input id="partial-amount" name="amount" type="text" inputMode="decimal" placeholder="Ex.: 50,00" className="input" />
+                  <button type="submit" className="btn btn-sm btn-outline w-full">Registrar pagamento parcial</button>
+                </form>
+
+                {/* Cartão recusado (razão específica). */}
+                <form action={simulateCardDeclined} className="space-y-2 border-t border-line pt-3">
+                  <input type="hidden" name="id" value={c.id} />
+                  <label className="label">Simular recusa de cartão</label>
+                  <select name="reason" className="select">
+                    <option value="declined_by_issuer">Recusado pelo emissor</option>
+                    <option value="insufficient_funds">Saldo/limite insuficiente</option>
+                    <option value="incorrect_data">Dados do cartão incorretos</option>
+                    <option value="expired_card">Cartão expirado</option>
+                  </select>
+                  <button type="submit" className="btn btn-sm btn-ghost w-full">Simular recusa</button>
+                </form>
+
+                {/* Expirar reserva + cancelar. */}
+                <form action={expireCharge} className="border-t border-line pt-3">
+                  <input type="hidden" name="id" value={c.id} />
+                  <button type="submit" className="btn btn-sm btn-ghost w-full">Expirar reserva (liberar horário)</button>
+                </form>
+                <form action={cancelCharge} className="space-y-2 border-t border-line pt-3">
+                  <input type="hidden" name="id" value={c.id} />
+                  <label htmlFor="cancel-reason" className="label">Cancelar cobrança</label>
+                  <input id="cancel-reason" name="reason" type="text" required placeholder="Motivo (obrigatório)" className="input" />
+                  <button type="submit" className="btn btn-sm btn-danger-ghost w-full">Cancelar cobrança</button>
+                </form>
+              </div>
+            ) : c.status === "paid" || c.status === "partially_refunded" ? (
+              isManagement ? (
+                <div className="space-y-3">
+                  <form action={refundCharge} className="space-y-2">
+                    <input type="hidden" name="id" value={c.id} />
+                    <label htmlFor="refund-reason" className="label">Estornar cobrança</label>
+                    <input id="refund-reason" name="reason" type="text" required placeholder="Motivo (obrigatório)" className="input" />
+                    <input name="amount" type="text" inputMode="decimal" placeholder="Valor (vazio = total restante)" className="input" />
+                    {c.appointmentId ? (
+                      <label className="flex items-center gap-2 text-sm text-muted">
+                        <input type="checkbox" name="cancelAppointment" value="1" className="h-4 w-4 rounded border-line-strong" />
+                        Cancelar também a consulta vinculada
+                      </label>
+                    ) : null}
+                    <button type="submit" className="btn btn-sm btn-danger-ghost w-full">Estornar</button>
+                  </form>
+                  {c.status === "paid" ? (
+                    <form action={openDispute} className="space-y-2 border-t border-line pt-3">
+                      <input type="hidden" name="id" value={c.id} />
+                      <label htmlFor="dispute-reason" className="label">Registrar disputa/chargeback</label>
+                      <input id="dispute-reason" name="reason" type="text" placeholder="Motivo do provedor (opcional)" className="input" />
+                      <button type="submit" className="btn btn-sm btn-ghost w-full">Abrir disputa</button>
+                    </form>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-sm text-muted">Esta cobrança está paga. O estorno é uma ação da gestão.</p>
+              )
+            ) : (
+              <p className="text-sm text-faint">Cobrança {(paymentStatusLabel[c.status] ?? c.status).toLowerCase()}. Nenhuma ação disponível.</p>
+            )}
+          </div>
+
+          <p className="rounded-xl border border-dashed border-line-strong bg-surface-2 px-4 py-3 text-xs text-muted">
+            O envio real do link (PIX/boleto/cartão) e a confirmação por webhook conectam ao Asaas na fase de pagamentos. Aqui os marcos são simulados e auditados; o webhook pago é a única coisa que confirma a consulta.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

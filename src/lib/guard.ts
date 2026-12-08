@@ -2,6 +2,8 @@ import "server-only";
 import { redirect } from "next/navigation";
 import { and, eq, type SQL } from "drizzle-orm";
 import { getCurrentUser, type CurrentUser } from "@/lib/auth";
+import { hasCap, CAPABILITY_LABELS, type Capability } from "@/lib/rbac";
+import { logAudit } from "@/lib/audit";
 import type { PgColumn } from "drizzle-orm/pg-core";
 
 // Garante um usuário autenticado em uma página/ação; se não houver, manda pro login.
@@ -18,6 +20,44 @@ export async function requireRole(
   const user = await requireUser();
   if (!roles.includes(user.role)) redirect("/dashboard");
   return user;
+}
+
+/**
+ * Exige que o usuário possua uma capacidade (RBAC). Se não tiver, manda para a
+ * tela de acesso negado (nunca um 404 em branco), conforme a especificação.
+ * Páginas chamam isto logo após obter o usuário.
+ */
+export async function requireCap(user: CurrentUser, cap: Capability): Promise<void> {
+  if (!hasCap(user.capabilities, cap)) {
+    const label = CAPABILITY_LABELS[cap]?.title ?? cap;
+    await logAudit(user, {
+      action: "access.denied",
+      targetType: "capability",
+      targetLabel: cap,
+      detail: `Tentou acessar "${label}" sem permissão.`,
+    });
+    redirect("/sem-permissao");
+  }
+}
+
+/**
+ * Enforce a capability inside a server action or route handler (a write path).
+ * Unlike requireCap, this throws instead of redirecting: a mutation reached by a
+ * role that lacks the capability is a forbidden request, not a navigation. The UI
+ * never offers these actions to a disallowed role, so this is defense in depth.
+ * Async so the denied attempt is reliably recorded before the throw unwinds.
+ */
+export async function assertCap(user: CurrentUser, cap: Capability): Promise<void> {
+  if (!hasCap(user.capabilities, cap)) {
+    const label = CAPABILITY_LABELS[cap]?.title ?? cap;
+    await logAudit(user, {
+      action: "access.denied",
+      targetType: "capability",
+      targetLabel: cap,
+      detail: `Tentou executar uma ação de "${label}" sem permissão.`,
+    });
+    throw new Error("Acesso negado para esta ação.");
+  }
 }
 
 /**

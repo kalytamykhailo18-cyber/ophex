@@ -1,0 +1,320 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { and, asc, desc, eq } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { db } from "@/db";
+import { tasks, taskChecklist, taskComments, taskActivity, taskWatchers, users, patients } from "@/db/schema";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import {
+  updateTask,
+  setTaskPriority,
+  setTaskDue,
+  assignTask,
+  completeTask,
+  reopenTask,
+  setTaskStatus,
+  snoozeTask,
+  addChecklistItem,
+  toggleChecklistItem,
+  deleteChecklistItem,
+  addComment,
+  toggleWatch,
+  deleteTask,
+} from "@/lib/actions/tasks";
+import {
+  taskStatusLabel,
+  taskStatusBadge,
+  taskPriorityLabel,
+  taskPriorityBadge,
+  taskTypeLabel,
+  taskSourceLabel,
+  taskRecurrenceLabel,
+  dueLabel,
+  isOverdue,
+  isSnoozed,
+  canManageTeamTasks,
+} from "@/lib/tasks";
+import PageHeader from "@/components/PageHeader";
+import { IconCheck, IconClock, IconX } from "@/components/icons";
+
+export const metadata = { title: "Tarefa" };
+
+const fmtDateTime = (d: Date | null) => (d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "medium", timeStyle: "short" }) : "—");
+// Valor para <input type="datetime-local"> no fuso local.
+function toLocalInput(d: Date | null): string {
+  if (!d) return "";
+  const x = new Date(d);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}T${pad(x.getHours())}:${pad(x.getMinutes())}`;
+}
+
+export default async function TarefaDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await requireUser();
+  await requireCap(user, "tasks.view");
+  const { id } = await params;
+  const manage = canManageTeamTasks(user.role);
+
+  const creator = alias(users, "creator");
+  const assignee = alias(users, "assignee");
+  const rows = await db
+    .select({
+      t: tasks,
+      assigneeName: assignee.name,
+      creatorName: creator.name,
+      contactName: patients.name,
+    })
+    .from(tasks)
+    .leftJoin(assignee, eq(tasks.assigneeId, assignee.id))
+    .leftJoin(creator, eq(tasks.createdBy, creator.id))
+    .leftJoin(patients, eq(tasks.linkContactId, patients.id))
+    .where(and(eq(tasks.id, id), tenantFilter(user, tasks.companyId, tasks.clinicId)))
+    .limit(1);
+  const row = rows[0];
+  if (!row) notFound();
+  const t = row.t;
+
+  // Visibilidade: gestão vê tudo em escopo; os demais só se forem responsável,
+  // criador ou observador. Fora disso, a tarefa não é exibida.
+  const watchRows = await db.select({ userId: taskWatchers.userId }).from(taskWatchers).where(eq(taskWatchers.taskId, id));
+  const watcherIds = new Set(watchRows.map((w) => w.userId));
+  const visible = manage || t.assigneeId === user.id || t.createdBy === user.id || watcherIds.has(user.id);
+  if (!visible) redirect("/sem-permissao");
+
+  const [checklist, comments, activity, watchers, teammates] = await Promise.all([
+    db.select().from(taskChecklist).where(eq(taskChecklist.taskId, id)).orderBy(asc(taskChecklist.position), asc(taskChecklist.createdAt)),
+    db.select().from(taskComments).where(eq(taskComments.taskId, id)).orderBy(asc(taskComments.createdAt)),
+    db.select().from(taskActivity).where(eq(taskActivity.taskId, id)).orderBy(desc(taskActivity.createdAt)).limit(50),
+    watcherIds.size
+      ? db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.companyId, user.companyId)))
+      : Promise.resolve([] as { id: string; name: string }[]),
+    manage
+      ? db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.companyId, user.companyId), eq(users.active, true))).orderBy(users.name)
+      : Promise.resolve([] as { id: string; name: string }[]),
+  ]);
+  const watcherNames = watchers.filter((w) => watcherIds.has(w.id));
+
+  const now = new Date();
+  const overdue = isOverdue(t.status, t.dueAt, now);
+  const snoozed = isSnoozed(t.snoozedUntil, now);
+  const done = t.status === "done";
+  const isWatching = watcherIds.has(user.id);
+  const checklistDone = checklist.filter((c) => c.done).length;
+
+  return (
+    <div className="mx-auto max-w-5xl">
+      <PageHeader title={t.title} subtitle={`${taskTypeLabel[t.type]} · criada por ${row.creatorName ?? t.sourceLabel ?? taskSourceLabel[t.source]}`}>
+        <Link href="/tarefas" className="btn btn-outline">Voltar</Link>
+      </PageHeader>
+
+      {/* Banner de estado */}
+      {overdue ? (
+        <div className="mb-4 rounded-xl border border-danger-50 bg-danger-50 px-4 py-3 text-sm text-danger">
+          Esta tarefa está atrasada ({dueLabel(t.dueAt, now)}). Nada vence em silêncio: conclua, reprograme ou adie com um motivo.
+        </div>
+      ) : done ? (
+        <div className="mb-4 rounded-xl border border-success-50 bg-success-50 px-4 py-3 text-sm text-success">
+          Concluída em {fmtDateTime(t.completedAt)}.{t.recurrence !== "none" ? " A próxima ocorrência foi gerada automaticamente." : ""}
+        </div>
+      ) : snoozed ? (
+        <div className="mb-4 rounded-xl border border-line bg-surface-2 px-4 py-3 text-sm text-muted">
+          Adiada (soneca) até {fmtDateTime(t.snoozedUntil)}. O prazo não mudou; ela volta às visões de hoje na data da soneca.
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        {/* Coluna principal */}
+        <div className="space-y-5 lg:col-span-2">
+          {/* Ações de estado */}
+          <div className="card card-pad flex flex-wrap items-center gap-2">
+            <span className={`badge ${taskStatusBadge[t.status]}`}>{taskStatusLabel[t.status]}</span>
+            {!done ? (
+              <>
+                <form action={completeTask}><input type="hidden" name="id" value={t.id} /><button className="btn btn-sm btn-primary"><IconCheck className="h-4 w-4" /> Concluir</button></form>
+                {t.status === "todo" ? (
+                  <form action={setTaskStatus}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="status" value="doing" /><button className="btn btn-sm btn-outline">Iniciar</button></form>
+                ) : (
+                  <form action={setTaskStatus}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="status" value="todo" /><button className="btn btn-sm btn-ghost">Voltar p/ a fazer</button></form>
+                )}
+              </>
+            ) : (
+              <form action={reopenTask}><input type="hidden" name="id" value={t.id} /><button className="btn btn-sm btn-outline">Reabrir</button></form>
+            )}
+            <form action={toggleWatch}><input type="hidden" name="taskId" value={t.id} /><button className="btn btn-sm btn-ghost">{isWatching ? "Deixar de acompanhar" : "Acompanhar"}</button></form>
+          </div>
+
+          {/* Editor */}
+          <form action={updateTask} className="card card-pad space-y-3">
+            <h2 className="section-title">Detalhes</h2>
+            <input type="hidden" name="id" value={t.id} />
+            <div><label className="label">Título</label><input name="title" required defaultValue={t.title} className="input" /></div>
+            <div><label className="label">Descrição</label><textarea name="description" rows={4} defaultValue={t.description ?? ""} className="input" placeholder="Contexto, o que precisa ser feito, o combinado..." /></div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="label">Tipo</label>
+                <select name="type" defaultValue={t.type} className="select">
+                  {Object.entries(taskTypeLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="label">Recorrência</label>
+                <select name="recurrence" defaultValue={t.recurrence} className="select">
+                  {Object.entries(taskRecurrenceLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+            </div>
+            <button type="submit" className="btn btn-sm btn-primary">Salvar detalhes</button>
+          </form>
+
+          {/* Checklist */}
+          <div className="card card-pad space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="section-title">Checklist</h2>
+              {checklist.length > 0 ? <span className="text-xs text-faint">{checklistDone}/{checklist.length} concluídos</span> : null}
+            </div>
+            {checklist.length > 0 ? (
+              <ul className="space-y-1">
+                {checklist.map((c) => (
+                  <li key={c.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
+                    <form action={toggleChecklistItem} className="flex items-center gap-2">
+                      <input type="hidden" name="itemId" value={c.id} />
+                      <button className={`flex h-5 w-5 items-center justify-center rounded border ${c.done ? "border-brand bg-brand-600 text-white" : "border-line"}`} aria-label="Alternar item">
+                        {c.done ? <IconCheck className="h-3 w-3" /> : null}
+                      </button>
+                      <span className={c.done ? "text-sm text-faint line-through" : "text-sm text-ink"}>{c.label}</span>
+                    </form>
+                    <form action={deleteChecklistItem}><input type="hidden" name="itemId" value={c.id} /><button className="text-faint hover:text-danger" aria-label="Remover item"><IconX className="h-4 w-4" /></button></form>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-sm text-faint">Sem itens. Quebre a tarefa em passos verificáveis.</p>}
+            <form action={addChecklistItem} className="flex items-center gap-2">
+              <input type="hidden" name="taskId" value={t.id} />
+              <input name="label" required className="input input-sm flex-1" placeholder="Novo item do checklist" />
+              <button className="btn btn-sm btn-outline">Adicionar</button>
+            </form>
+          </div>
+
+          {/* Comentários */}
+          <div className="card card-pad space-y-3">
+            <h2 className="section-title">Comentários</h2>
+            {comments.length > 0 ? (
+              <ul className="space-y-3">
+                {comments.map((c) => (
+                  <li key={c.id} className="border-l-2 border-line pl-3">
+                    <div className="text-xs text-faint">{c.authorName} · {fmtDateTime(c.createdAt)}</div>
+                    <div className="whitespace-pre-wrap text-sm text-ink">{c.body}</div>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-sm text-faint">Nenhum comentário ainda.</p>}
+            <form action={addComment} className="space-y-2">
+              <input type="hidden" name="taskId" value={t.id} />
+              <textarea name="body" required rows={2} className="input" placeholder="Escreva um comentário. Use @nome para marcar um colega como observador." />
+              <button className="btn btn-sm btn-primary">Comentar</button>
+            </form>
+          </div>
+        </div>
+
+        {/* Barra lateral */}
+        <div className="space-y-5">
+          {/* Prioridade */}
+          <form action={setTaskPriority} className="card card-pad space-y-2">
+            <label className="label">Prioridade</label>
+            <div className="flex items-center gap-2">
+              <input type="hidden" name="id" value={t.id} />
+              <select name="priority" defaultValue={t.priority} className="select">
+                {Object.entries(taskPriorityLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+              <button className="btn btn-sm btn-outline">Definir</button>
+            </div>
+            <span className={`badge ${taskPriorityBadge[t.priority]}`}>{taskPriorityLabel[t.priority]}</span>
+          </form>
+
+          {/* Prazo + soneca */}
+          <div className="card card-pad space-y-3">
+            <form action={setTaskDue} className="space-y-2">
+              <label className="label">Prazo</label>
+              <input type="hidden" name="id" value={t.id} />
+              <input name="dueAt" type="datetime-local" defaultValue={toLocalInput(t.dueAt)} className="input" />
+              <button className="btn btn-sm btn-outline w-full">Salvar prazo</button>
+              {t.dueAt ? <p className={`text-xs ${overdue ? "font-semibold text-danger" : "text-faint"}`}><IconClock className="mr-0.5 inline h-3 w-3" />{dueLabel(t.dueAt, now)}</p> : null}
+            </form>
+            {!done ? (
+              <form action={snoozeTask} className="space-y-2 border-t border-line pt-3">
+                <label className="label">Adiar (soneca)</label>
+                <input type="hidden" name="id" value={t.id} />
+                <input name="until" type="datetime-local" required className="input" />
+                <button className="btn btn-sm btn-ghost w-full">Adiar</button>
+              </form>
+            ) : null}
+          </div>
+
+          {/* Responsável */}
+          <div className="card card-pad space-y-2">
+            <label className="label">Responsável</label>
+            <div className="text-sm text-ink">{row.assigneeName ?? "Sem responsável"}</div>
+            {manage ? (
+              <form action={assignTask} className="flex items-center gap-2">
+                <input type="hidden" name="id" value={t.id} />
+                <select name="assigneeId" defaultValue={t.assigneeId ?? ""} className="select">
+                  <option value="">Sem responsável</option>
+                  {teammates.map((m) => <option key={m.id} value={m.id}>{m.id === user.id ? `${m.name} (eu)` : m.name}</option>)}
+                </select>
+                <button className="btn btn-sm btn-outline">Atribuir</button>
+              </form>
+            ) : (
+              t.assigneeId !== user.id ? (
+                <form action={assignTask}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="assigneeId" value={user.id} /><button className="btn btn-sm btn-ghost">Assumir</button></form>
+              ) : null
+            )}
+          </div>
+
+          {/* Registro de contexto */}
+          <div className="card card-pad space-y-2">
+            <label className="label">Vinculada a</label>
+            {row.contactName ? (
+              <Link href={`/pacientes/${t.linkContactId}`} className="text-sm text-brand hover:underline">{row.contactName}</Link>
+            ) : t.linkAppointmentId ? (
+              <span className="text-sm text-muted">Uma consulta da agenda</span>
+            ) : t.linkPaymentId ? (
+              <Link href={`/financeiro/${t.linkPaymentId}`} className="text-sm text-brand hover:underline">Uma cobrança</Link>
+            ) : (
+              <p className="text-sm text-faint">Sem registro vinculado.</p>
+            )}
+          </div>
+
+          {/* Observadores */}
+          <div className="card card-pad space-y-2">
+            <label className="label">Observadores</label>
+            {watcherNames.length > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {watcherNames.map((w) => <span key={w.id} className="badge badge-muted">{w.name}</span>)}
+              </div>
+            ) : <p className="text-sm text-faint">Ninguém acompanhando.</p>}
+          </div>
+
+          {/* Linha do tempo */}
+          <div className="card card-pad space-y-2">
+            <label className="label">Atividade</label>
+            <ul className="space-y-2 text-xs">
+              {activity.map((a) => (
+                <li key={a.id} className="flex flex-col">
+                  <span className="text-ink">{a.action === "created" ? "Criada" : a.detail ?? a.action}</span>
+                  <span className="text-faint">{a.actorName} · {fmtDateTime(a.createdAt)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Excluir (gestão ou criador) */}
+          {manage || t.createdBy === user.id ? (
+            <form action={deleteTask} className="card card-pad">
+              <input type="hidden" name="id" value={t.id} />
+              <button className="btn btn-sm btn-danger-ghost w-full">Excluir tarefa</button>
+            </form>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

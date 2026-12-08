@@ -1,0 +1,196 @@
+import Link from "next/link";
+import { and, eq, gte, lte } from "drizzle-orm";
+import { db } from "@/db";
+import { appointments, users as usersTable, clinics as clinicsTable } from "@/db/schema";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { recordRecent } from "@/lib/reports-server";
+import { rangeToDates, rangeLabel, isRange, reportHref } from "@/lib/reports";
+import { apptStatusLabel, apptStatusBadge } from "@/lib/stages";
+import type { ApptStatus } from "@/db/schema";
+import PageHeader from "@/components/PageHeader";
+import { IconArrowRight } from "@/components/icons";
+
+export const metadata = { title: "Agenda e ocupação" };
+const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
+const STATUSES: ApptStatus[] = ["scheduled", "pending_payment", "confirmed", "done", "canceled", "no_show"];
+
+type SP = { range?: string; clinic?: string };
+
+export default async function AgendaReportPage({ searchParams }: { searchParams: Promise<SP> }) {
+  const user = await requireUser();
+  await requireCap(user, "agenda.view");
+  await recordRecent(user, "agenda-operacao");
+  const { range: rangeP, clinic: clinicP } = await searchParams;
+  const range = isRange(rangeP) ? rangeP! : "30d";
+  const { start, end, partial } = rangeToDates(range);
+  const isDoctor = user.role === "doctor";
+
+  const clinicFilter = user.clinicId ? null : clinicP || null;
+  const conds = [tenantFilter(user, appointments.companyId, appointments.clinicId)];
+  if (clinicFilter) conds.push(eq(appointments.clinicId, clinicFilter));
+  if (start) conds.push(gte(appointments.startsAt, start));
+  conds.push(lte(appointments.startsAt, end));
+  if (isDoctor) conds.push(eq(appointments.doctorId, user.id)); // médico vê só a própria agenda
+
+  const rows = await db
+    .select({
+      status: appointments.status,
+      startsAt: appointments.startsAt,
+      endsAt: appointments.endsAt,
+      createdAt: appointments.createdAt,
+      doctorId: appointments.doctorId,
+      canceledReason: appointments.canceledReason,
+    })
+    .from(appointments)
+    .where(and(...conds));
+
+  const docs = await db.select({ id: usersTable.id, name: usersTable.name }).from(usersTable).where(eq(usersTable.companyId, user.companyId));
+  const docName = (id: string | null) => (id ? docs.find((d) => d.id === id)?.name ?? "Profissional" : "Sem profissional");
+
+  const total = rows.length;
+  const byStatus: Record<string, number> = {};
+  const reasons = new Map<string, number>();
+  let leadSum = 0, leadN = 0;
+  const perDoc = new Map<string, { total: number; done: number; noShow: number; canceled: number; hours: number }>();
+  for (const r of rows) {
+    byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
+    if (r.status === "canceled" && r.canceledReason) reasons.set(r.canceledReason, (reasons.get(r.canceledReason) ?? 0) + 1);
+    const lead = (new Date(r.startsAt).getTime() - new Date(r.createdAt).getTime()) / 86400000;
+    if (lead >= 0) { leadSum += lead; leadN += 1; }
+    const key = r.doctorId ?? "none";
+    const d = perDoc.get(key) ?? { total: 0, done: 0, noShow: 0, canceled: 0, hours: 0 };
+    d.total += 1;
+    if (r.status === "done") d.done += 1;
+    if (r.status === "no_show") d.noShow += 1;
+    if (r.status === "canceled") d.canceled += 1;
+    if (r.endsAt) d.hours += Math.max(0, (new Date(r.endsAt).getTime() - new Date(r.startsAt).getTime()) / 3600000);
+    perDoc.set(key, d);
+  }
+  const noShow = byStatus["no_show"] ?? 0;
+  const canceled = byStatus["canceled"] ?? 0;
+  const avgLead = leadN > 0 ? (leadSum / leadN) : 0;
+  const docRows = [...perDoc.entries()].map(([id, v]) => ({ id, name: docName(id === "none" ? null : id), ...v })).sort((a, b) => b.total - a.total);
+  const reasonRows = [...reasons.entries()].sort((a, b) => b[1] - a[1]);
+
+  const clinicList = user.clinicId ? [] : await db.select({ id: clinicsTable.id, name: clinicsTable.name }).from(clinicsTable).where(eq(clinicsTable.companyId, user.companyId));
+
+  return (
+    <div>
+      <PageHeader title="Agenda e ocupação" subtitle={isDoctor ? "Como a sua agenda roda: status, faltas e tempo até a consulta." : "Como a agenda roda: status, faltas, cancelamentos e carga por profissional."}>
+        <div className="flex items-center gap-2">
+          <a href={`/relatorios/agenda/export${buildQs({ range, clinic: clinicFilter })}`} className="btn btn-sm btn-outline">Exportar CSV</a>
+          <Link href="/relatorios" className="btn btn-sm btn-ghost">Relatórios</Link>
+        </div>
+      </PageHeader>
+
+      {/* Período + clínica */}
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+        <span className="opacity-50">Período:</span>
+        {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
+          <Link key={k} href={reportHref("/relatorios/agenda", k, clinicFilter)} className={`rounded px-2 py-0.5 ${range === k ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{rangeLabel(k)}</Link>
+        ))}
+        {!user.clinicId && clinicList.length > 0 && (
+          <>
+            <span className="ml-2 opacity-50">Clínica:</span>
+            <Link href={reportHref("/relatorios/agenda", range, null)} className={`rounded px-2 py-0.5 ${!clinicFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+            {clinicList.map((c) => (
+              <Link key={c.id} href={reportHref("/relatorios/agenda", range, c.id)} className={`rounded px-2 py-0.5 ${clinicFilter === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+            ))}
+          </>
+        )}
+      </div>
+
+      <p className="mb-4 text-xs opacity-60">
+        {rangeLabel(range)} · fuso de Brasília · consultas com início no período; remarcações contam uma vez.
+        {partial && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">período em curso (parcial)</span>}
+      </p>
+
+      {/* Destaques */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Consultas no período" value={total} />
+        <Stat label="Taxa de falta" value={`${pct(noShow, total)}%`} tone={pct(noShow, total) >= 15 ? "danger" : undefined} />
+        <Stat label="Taxa de cancelamento" value={`${pct(canceled, total)}%`} />
+        <Stat label="Tempo médio até a consulta" value={`${avgLead.toFixed(1)} dias`} />
+      </div>
+
+      {/* Por status */}
+      <div className="card mt-5 p-5">
+        <h2 className="text-sm font-medium">Consultas por status</h2>
+        <ul className="mt-3 space-y-3">
+          {STATUSES.map((st) => {
+            const n = byStatus[st] ?? 0;
+            return (
+              <li key={st}>
+                <div className="flex items-center justify-between text-sm">
+                  <span className={`badge ${apptStatusBadge[st]}`}>{apptStatusLabel[st]}</span>
+                  <span className="tabular-nums"><span className="font-semibold">{n}</span><span className="ml-2 text-xs opacity-60">{pct(n, total)}%</span></span>
+                </div>
+                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-black/5"><div className="h-full rounded-full bg-brand" style={{ width: `${pct(n, total)}%` }} /></div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      {/* Motivos de cancelamento */}
+      {reasonRows.length > 0 && (
+        <div className="card mt-4 p-5">
+          <h2 className="text-sm font-medium">Motivos de cancelamento</h2>
+          <ul className="mt-2 space-y-1 text-sm">
+            {reasonRows.map(([r, n]) => (
+              <li key={r} className="flex items-center justify-between"><span>{r}</span><span className="tabular-nums opacity-70">{n}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Por profissional */}
+      {!isDoctor && (
+        <div className="card mt-4 p-5">
+          <h2 className="text-sm font-medium">Por profissional</h2>
+          <table className="mt-3 w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs opacity-60">
+                <th className="pb-1 font-medium">Profissional</th>
+                <th className="pb-1 text-right font-medium">Consultas</th>
+                <th className="pb-1 text-right font-medium">Concluídas</th>
+                <th className="pb-1 text-right font-medium">Faltas</th>
+                <th className="pb-1 text-right font-medium">Horas em agenda</th>
+              </tr>
+            </thead>
+            <tbody>
+              {docRows.map((d) => (
+                <tr key={d.id} className="border-t border-black/5">
+                  <td className="py-1.5">{d.name}</td>
+                  <td className="py-1.5 text-right tabular-nums">{d.total}</td>
+                  <td className="py-1.5 text-right tabular-nums">{d.done}</td>
+                  <td className="py-1.5 text-right tabular-nums">{d.noShow}</td>
+                  <td className="py-1.5 text-right tabular-nums opacity-70">{d.hours.toFixed(1)}h</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-2 text-xs opacity-50">Horas em agenda = soma da duração das consultas marcadas. A ocupação contra as horas disponíveis das regras de agenda entra numa próxima evolução deste relatório.</p>
+        </div>
+      )}
+
+      <Link href="/agenda" className="mt-4 inline-flex items-center gap-1 text-sm text-brand hover:underline">Ver a agenda <IconArrowRight className="h-4 w-4" /></Link>
+    </div>
+  );
+}
+
+function Stat({ label, value, tone }: { label: string; value: number | string; tone?: "danger" }) {
+  return (
+    <div className="card p-4">
+      <p className="text-xs opacity-60">{label}</p>
+      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-red-700" : ""}`}>{value}</p>
+    </div>
+  );
+}
+function buildQs(o: { range: string; clinic: string | null }): string {
+  const p = new URLSearchParams();
+  if (o.range) p.set("range", o.range);
+  if (o.clinic) p.set("clinic", o.clinic);
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}

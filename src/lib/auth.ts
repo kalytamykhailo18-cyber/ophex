@@ -2,10 +2,16 @@ import "server-only";
 import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { users, companies } from "@/db/schema";
+import { users, companies, roles } from "@/db/schema";
 import type { Role } from "@/db/schema";
+import {
+  ALL_CAPABILITIES,
+  defaultCapabilitiesFor,
+  sanitizeCapabilities,
+  type Capability,
+} from "@/lib/rbac";
 
 const COOKIE = "mf_session";
 const MAX_AGE = 60 * 60 * 24 * 7; // 7 dias
@@ -24,8 +30,8 @@ export async function verifyPassword(pw: string, hash: string): Promise<boolean>
   return bcrypt.compare(pw, hash);
 }
 
-export async function createSession(userId: string): Promise<void> {
-  const token = await new SignJWT({ sub: userId })
+export async function createSession(userId: string, tokenVersion: number): Promise<void> {
+  const token = await new SignJWT({ sub: userId, ver: tokenVersion })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime("7d")
@@ -46,13 +52,28 @@ export async function destroySession(): Promise<void> {
   c.delete(COOKIE);
 }
 
-async function getSessionUserId(): Promise<string | null> {
+// Revoga todas as sessões existentes de um usuário incrementando sua versão de
+// token. Devolve a nova versão (útil para reemitir o cookie da sessão atual).
+export async function revokeSessions(userId: string): Promise<number> {
+  const rows = await db
+    .update(users)
+    .set({ tokenVersion: sql`${users.tokenVersion} + 1` })
+    .where(eq(users.id, userId))
+    .returning({ tokenVersion: users.tokenVersion });
+  return rows[0]?.tokenVersion ?? 0;
+}
+
+async function getSessionClaims(): Promise<{ sub: string; ver: number } | null> {
   const c = await cookies();
   const token = c.get(COOKIE)?.value;
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, getSecret());
-    return typeof payload.sub === "string" ? payload.sub : null;
+    if (typeof payload.sub !== "string") return null;
+    // Tokens antigos (anteriores à revogação) não têm "ver": tratamos como 0,
+    // que casa com o padrão do banco, para não deslogar todo mundo no deploy.
+    const ver = typeof payload.ver === "number" ? payload.ver : 0;
+    return { sub: payload.sub, ver };
   } catch {
     return null;
   }
@@ -66,11 +87,30 @@ export type CurrentUser = {
   companyId: string;
   companyName: string;
   clinicId: string | null;
+  customRoleId: string | null;
+  customRoleName: string | null;
+  // The effective, resolved capability set this user may act on. Guards check
+  // this, never the raw base role. See resolveCapabilities below.
+  capabilities: Capability[];
 };
 
+// Resolve the effective capabilities for a user:
+//  - owner: always the full set, so an account can never be locked out of its
+//    own administration, whatever custom role might be attached.
+//  - a user with a custom role: exactly that role's (sanitized) capability list.
+//  - otherwise: the default set for the base role.
+function resolveCapabilities(
+  role: Role,
+  customRoleCaps: string[] | null,
+): Capability[] {
+  if (role === "owner") return [...ALL_CAPABILITIES];
+  if (customRoleCaps) return sanitizeCapabilities(customRoleCaps);
+  return defaultCapabilitiesFor(role);
+}
+
 export async function getCurrentUser(): Promise<CurrentUser | null> {
-  const uid = await getSessionUserId();
-  if (!uid) return null;
+  const claims = await getSessionClaims();
+  if (!claims) return null;
 
   const rows = await db
     .select({
@@ -79,17 +119,28 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       email: users.email,
       role: users.role,
       active: users.active,
+      tokenVersion: users.tokenVersion,
       companyId: users.companyId,
       companyName: companies.name,
       clinicId: users.clinicId,
+      customRoleId: users.customRoleId,
+      customRoleName: roles.name,
+      customRoleCaps: roles.capabilities,
     })
     .from(users)
     .innerJoin(companies, eq(users.companyId, companies.id))
-    .where(eq(users.id, uid))
+    .leftJoin(roles, eq(users.customRoleId, roles.id))
+    .where(eq(users.id, claims.sub))
     .limit(1);
 
   const u = rows[0];
   if (!u || !u.active) return null;
+  // Sessão revogada: o token foi emitido antes de uma troca de senha.
+  if (u.tokenVersion !== claims.ver) return null;
+
+  // A customRoleId could dangle (role deleted via a race); only honor the custom
+  // set when the joined role actually resolved.
+  const customCaps = u.customRoleId && u.customRoleCaps ? u.customRoleCaps : null;
 
   return {
     id: u.id,
@@ -99,5 +150,8 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     companyId: u.companyId,
     companyName: u.companyName,
     clinicId: u.clinicId,
+    customRoleId: u.customRoleId ?? null,
+    customRoleName: u.customRoleId ? u.customRoleName ?? null : null,
+    capabilities: resolveCapabilities(u.role, customCaps),
   };
 }

@@ -2,7 +2,8 @@ import Link from "next/link";
 import { and, count, eq, gte, lt, asc, sum } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, patients, payments } from "@/db/schema";
-import { requireUser, tenantFilter } from "@/lib/guard";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { setAppointmentStatus } from "@/lib/actions/appointments";
 import {
   STAGE_ORDER,
   stageLabel,
@@ -11,7 +12,9 @@ import {
   apptStatusBadge,
   type Stage,
 } from "@/lib/stages";
+import type { ApptStatus } from "@/db/schema";
 import { brl } from "@/lib/format";
+import { getClinicalAlerts, alertCounts } from "@/lib/clinical-alerts";
 import PageHeader from "@/components/PageHeader";
 import {
   IconCalendar,
@@ -20,6 +23,8 @@ import {
   IconWallet,
   IconPlus,
   IconChevron,
+  IconCheck,
+  IconActivity,
 } from "@/components/icons";
 
 function dayBounds(d = new Date()) {
@@ -36,17 +41,22 @@ function initials(name: string) {
   const p = name.trim().split(/\s+/);
   return ((p[0]?.[0] ?? "") + (p[p.length - 1]?.[0] ?? "")).toUpperCase();
 }
+const hhmm = (d: Date) => d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
 export default async function DashboardPage() {
   const user = await requireUser();
-  const { start, end } = dayBounds();
+  await requireCap(user, "dashboard.view");
+  const now = new Date();
+  const { start, end } = dayBounds(now);
 
   const [todayList, patientRows, pendingRows, stageRows, revenueRows] = await Promise.all([
     db
       .select({
         id: appointments.id,
         startsAt: appointments.startsAt,
+        endsAt: appointments.endsAt,
         status: appointments.status,
+        reason: appointments.reason,
         patientId: appointments.patientId,
         patientName: patients.name,
       })
@@ -87,6 +97,19 @@ export default async function DashboardPage() {
   const maxStage = Math.max(1, ...STAGE_ORDER.map((s) => stageCount(s)));
   const revenue = Number(revenueRows[0]?.total ?? 0);
 
+  // Context for the stat tiles (keeps the dashboard dense and scannable).
+  const confirmedToday = todayList.filter((a) => a.status === "confirmed" || a.status === "done").length;
+  const toConfirm = todayList.filter((a) => a.status === "scheduled").length;
+  const newLeads = stageCount("lead");
+  // The first appointment that still lies ahead today, to mark "next" in the list.
+  const nextId =
+    todayList.find((a) => (a.endsAt ?? a.startsAt) >= now && a.status !== "canceled" && a.status !== "no_show")?.id ?? null;
+
+  // Nudge de alertas clínicos (spec 8.7 / 4.2): só para o time clínico.
+  const isClinical = user.role === "doctor" || user.role === "admin" || user.role === "owner";
+  const clinicalAlerts = isClinical ? await getClinicalAlerts(user) : [];
+  const clinicalCounts = alertCounts(clinicalAlerts);
+
   return (
     <div>
       <PageHeader title={`Olá, ${user.name.split(" ")[0]}`} subtitle="Resumo do dia e do funil da clínica.">
@@ -98,18 +121,69 @@ export default async function DashboardPage() {
         </Link>
       </PageHeader>
 
-      <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Consultas hoje" value={todayList.length} tone="brand" Icon={IconCalendar} />
-        <Stat label="Aguardando confirmação" value={pendingRows[0]?.n ?? 0} tone="warn" Icon={IconClock} />
-        <Stat label="Pacientes" value={totalPatients} tone="accent" Icon={IconUsers} />
-        <Stat label="Receita no mês" value={brl(revenue)} tone="success" Icon={IconWallet} />
+      {isClinical && clinicalCounts.actionNeeded > 0 ? (
+        <Link
+          href="/alertas"
+          className={`mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 ${clinicalCounts.critical > 0 ? "border-danger-50 bg-danger-50" : "border-warn-50 bg-warn-50"}`}
+        >
+          <span className="flex items-center gap-2 text-sm">
+            <IconActivity className={`h-5 w-5 ${clinicalCounts.critical > 0 ? "text-danger" : "text-warn"}`} />
+            <span className={`font-semibold ${clinicalCounts.critical > 0 ? "text-danger" : "text-warn"}`}>
+              {clinicalCounts.actionNeeded} {clinicalCounts.actionNeeded === 1 ? "alerta clínico precisa" : "alertas clínicos precisam"} de ação
+              {clinicalCounts.critical > 0 ? ` · ${clinicalCounts.critical} crítico${clinicalCounts.critical > 1 ? "s" : ""}` : ""}
+            </span>
+          </span>
+          <span className="shrink-0 text-xs font-medium text-brand">Ver alertas →</span>
+        </Link>
+      ) : null}
+
+      <div className="stagger grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <Stat
+          label="Consultas hoje"
+          value={todayList.length}
+          hint={todayList.length ? `${confirmedToday} confirmadas` : "nada agendado"}
+          tone="brand"
+          Icon={IconCalendar}
+          href="/agenda"
+        />
+        <Stat
+          label="Aguardando confirmação"
+          value={pendingRows[0]?.n ?? 0}
+          hint={toConfirm ? `${toConfirm} são de hoje` : "em dia"}
+          tone="warn"
+          Icon={IconClock}
+          href="/agenda"
+        />
+        <Stat
+          label="Pacientes"
+          value={totalPatients}
+          hint={newLeads ? `${newLeads} novos leads` : "sem novos leads"}
+          tone="accent"
+          Icon={IconUsers}
+          href="/pacientes"
+        />
+        <Stat
+          label="Receita no mês"
+          value={brl(revenue)}
+          hint="pagamentos recebidos"
+          tone="success"
+          Icon={IconWallet}
+          href="/financeiro"
+        />
       </div>
 
-      <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-5">
+      <div className="mt-5 grid grid-cols-1 gap-4 lg:mt-6 lg:grid-cols-5 lg:gap-5">
         {/* Agenda de hoje */}
         <div className="card lg:col-span-3">
           <div className="flex items-center justify-between border-b border-line px-5 py-4">
-            <h2 className="text-sm font-semibold text-ink">Agenda de hoje</h2>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
+              Agenda de hoje
+              {todayList.length ? (
+                <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold text-muted">
+                  {todayList.length}
+                </span>
+              ) : null}
+            </h2>
             <Link href="/agenda" className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:gap-1.5">
               Ver agenda <IconChevron className="h-3.5 w-3.5" />
             </Link>
@@ -120,29 +194,53 @@ export default async function DashboardPage() {
                 <IconCalendar className="mb-2 h-6 w-6 text-faint" />
                 <p className="text-sm font-medium text-ink">Nenhuma consulta para hoje</p>
                 <p className="mt-1 text-xs text-muted">As consultas do dia aparecem aqui assim que forem agendadas.</p>
+                <Link href="/agenda" className="btn btn-sm btn-outline mt-3">
+                  <IconPlus className="h-4 w-4" /> Agendar consulta
+                </Link>
               </div>
             </div>
           ) : (
             <ul className="divide-y divide-line">
-              {todayList.map((a) => (
-                <li key={a.id} className="flex items-center gap-3 px-5 py-3">
-                  <div className="flex w-14 shrink-0 flex-col items-center">
-                    <span className="text-sm font-bold text-ink">
-                      {a.startsAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
-                    </span>
-                  </div>
-                  <span className="avatar">{initials(a.patientName)}</span>
-                  <Link
-                    href={`/pacientes/${a.patientId}`}
-                    className="min-w-0 flex-1 truncate text-sm font-medium text-ink hover:text-brand"
+              {todayList.map((a) => {
+                const isNext = a.id === nextId;
+                return (
+                  <li
+                    key={a.id}
+                    className={`group flex items-center gap-3 px-5 py-3 transition-colors hover:bg-surface-2 ${
+                      isNext ? "bg-brand-50/40" : ""
+                    }`}
                   >
-                    {a.patientName}
-                  </Link>
-                  <span className={`badge ${apptStatusBadge[a.status]}`}>
-                    <span className="dot" /> {apptStatusLabel[a.status]}
-                  </span>
-                </li>
-              ))}
+                    <Link
+                      href={`/pacientes/${a.patientId}`}
+                      aria-label={`Abrir ficha de ${a.patientName}`}
+                      className="flex min-w-0 flex-1 items-center gap-3"
+                    >
+                      <div className="flex w-12 shrink-0 flex-col items-center">
+                        <span className="text-sm font-bold leading-tight text-ink">{hhmm(a.startsAt)}</span>
+                        {a.endsAt ? <span className="text-[11px] leading-tight text-faint">{hhmm(a.endsAt)}</span> : null}
+                      </div>
+                      <span className="avatar shrink-0">{initials(a.patientName)}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-medium text-ink group-hover:text-brand">{a.patientName}</span>
+                          {isNext ? (
+                            <span className="shrink-0 rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+                              Agora
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="truncate text-xs text-muted">{a.reason?.trim() || "Consulta"}</div>
+                      </div>
+                    </Link>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <QuickAction status={a.status} id={a.id} />
+                      <span className={`badge ${apptStatusBadge[a.status]} hidden sm:inline-flex`}>
+                        <span className="dot" /> {apptStatusLabel[a.status]}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -161,13 +259,15 @@ export default async function DashboardPage() {
               const pct = Math.round((n / maxStage) * 100);
               return (
                 <li key={s}>
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <span className="font-medium text-ink">{stageLabel[s]}</span>
-                    <span className="font-semibold text-muted">{n}</span>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-brand-50">
-                    <div className={`h-2 rounded-full ${stageBar[s]}`} style={{ width: `${Math.max(pct, n > 0 ? 8 : 0)}%` }} />
-                  </div>
+                  <Link href={`/funil`} className="group block">
+                    <div className="mb-1.5 flex items-center justify-between text-xs">
+                      <span className="font-medium text-ink group-hover:text-brand">{stageLabel[s]}</span>
+                      <span className="font-semibold text-muted">{n}</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-brand-50">
+                      <div className={`h-2 rounded-full ${stageBar[s]}`} style={{ width: `${Math.max(pct, n > 0 ? 8 : 0)}%` }} />
+                    </div>
+                  </Link>
                 </li>
               );
             })}
@@ -175,6 +275,28 @@ export default async function DashboardPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+// Inline, one-tap advance for the most likely next step on a row. Reuses the same
+// server action as the agenda, so it persists and revalidates without a client island.
+function QuickAction({ status, id }: { status: ApptStatus; id: string }) {
+  const next: { status: ApptStatus; label: string } | null =
+    status === "scheduled"
+      ? { status: "confirmed", label: "Confirmar" }
+      : status === "confirmed"
+        ? { status: "done", label: "Concluir" }
+        : null;
+  if (!next) return null;
+  return (
+    <form action={setAppointmentStatus}>
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="status" value={next.status} />
+      <button type="submit" className="btn btn-sm btn-outline">
+        <IconCheck className="h-4 w-4" />
+        <span className="hidden sm:inline">{next.label}</span>
+      </button>
+    </form>
   );
 }
 
@@ -188,23 +310,36 @@ const toneMap = {
 function Stat({
   label,
   value,
+  hint,
   tone,
   Icon,
+  href,
 }: {
   label: string;
   value: number | string;
+  hint?: string;
   tone: keyof typeof toneMap;
   Icon: (p: { className?: string }) => React.ReactNode;
+  href?: string;
 }) {
-  return (
-    <div className="card card-hover card-pad">
+  const body = (
+    <>
       <div className="flex items-start justify-between">
         <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${toneMap[tone]}`}>
           <Icon className="h-5 w-5" />
         </span>
       </div>
-      <div className="mt-3 font-display text-[28px] font-bold leading-none tracking-tight text-ink">{value}</div>
+      <div className="mt-3 font-display text-2xl font-bold leading-none tracking-tight text-ink sm:text-[28px]">{value}</div>
       <div className="mt-1.5 text-sm text-muted">{label}</div>
-    </div>
+      {hint ? <div className="mt-0.5 text-xs text-faint">{hint}</div> : null}
+    </>
   );
+  if (href) {
+    return (
+      <Link href={href} className="card card-hover card-pad block">
+        {body}
+      </Link>
+    );
+  }
+  return <div className="card card-hover card-pad">{body}</div>;
 }

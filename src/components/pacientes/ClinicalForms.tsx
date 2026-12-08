@@ -1,0 +1,161 @@
+"use client";
+
+import { useActionState, useEffect, useRef, useState } from "react";
+import { addProblem, addMedication, updateSafety } from "@/lib/actions/clinical";
+import { IconPlus } from "@/components/icons";
+
+// Formulário para adicionar um problema/condição à lista de problemas (spec 8.1).
+export function ProblemForm({ patientId }: { patientId: string }) {
+  const [state, action, pending] = useActionState(addProblem, undefined);
+  const [open, setOpen] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (state?.ok) {
+      formRef.current?.reset();
+      setOpen(false);
+    }
+  }, [state]);
+
+  if (!open) {
+    return (
+      <button onClick={() => setOpen(true)} className="btn btn-sm btn-outline w-full">
+        <IconPlus className="h-4 w-4" /> Adicionar problema
+      </button>
+    );
+  }
+
+  return (
+    <form ref={formRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+      <input type="hidden" name="patientId" value={patientId} />
+      <div>
+        <label className="label">Problema / condição</label>
+        <input name="label" required placeholder="Ex.: Lombalgia crônica" className="input" />
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className="label">CID-10</label>
+          <input name="code" placeholder="Opcional (M54.5)" className="input" />
+        </div>
+        <div>
+          <label className="label">Início</label>
+          <input name="onsetDate" type="date" className="input" />
+        </div>
+      </div>
+      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      <div className="flex gap-2">
+        <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
+          {pending ? "Salvando..." : "Salvar"}
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>
+      </div>
+    </form>
+  );
+}
+
+// Formulário para adicionar/reconciliar uma medicação (spec 8.1).
+export function MedicationForm({ patientId }: { patientId: string }) {
+  const [state, action, pending] = useActionState(addMedication, undefined);
+  const [open, setOpen] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (state?.ok) {
+      formRef.current?.reset();
+      setOpen(false);
+    }
+  }, [state]);
+
+  if (!open) {
+    return (
+      <button onClick={() => setOpen(true)} className="btn btn-sm btn-outline w-full">
+        <IconPlus className="h-4 w-4" /> Adicionar medicação
+      </button>
+    );
+  }
+
+  return (
+    <form ref={formRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+      <input type="hidden" name="patientId" value={patientId} />
+      <div>
+        <label className="label">Medicação</label>
+        <input name="name" required placeholder="Ex.: Ibuprofeno" className="input" />
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className="label">Dose</label>
+          <input name="dose" placeholder="600 mg" className="input" />
+        </div>
+        <div>
+          <label className="label">Frequência</label>
+          <input name="frequency" placeholder="8/8h" className="input" />
+        </div>
+      </div>
+      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      <div className="flex gap-2">
+        <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
+          {pending ? "Salvando..." : "Salvar"}
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>
+      </div>
+    </form>
+  );
+}
+
+// Editor do cabeçalho de segurança clínica: alergias, risco e sexo (spec 8.0).
+export function SafetyForm({
+  patientId,
+  allergies,
+  riskFlags,
+  sex,
+}: {
+  patientId: string;
+  allergies: string | null;
+  riskFlags: string | null;
+  sex: string;
+}) {
+  const [state, action, pending] = useActionState(updateSafety, undefined);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (state?.ok) setOpen(false);
+  }, [state]);
+
+  if (!open) {
+    return (
+      <button onClick={() => setOpen(true)} className="btn btn-sm btn-outline">
+        Editar alergias e risco
+      </button>
+    );
+  }
+
+  return (
+    <form action={action} className="mt-3 space-y-2 rounded-xl border border-line bg-surface p-3">
+      <input type="hidden" name="patientId" value={patientId} />
+      <div>
+        <label className="label">Alergias conhecidas</label>
+        <input name="allergies" defaultValue={allergies ?? ""} placeholder="Ex.: Dipirona, Penicilina" className="input" />
+      </div>
+      <div>
+        <label className="label">Sinalizadores de risco</label>
+        <input name="riskFlags" defaultValue={riskFlags ?? ""} placeholder="Ex.: Anticoagulado, gestante" className="input" />
+      </div>
+      <div>
+        <label className="label">Sexo biológico</label>
+        <select name="sex" defaultValue={sex} className="select max-w-[200px]">
+          <option value="unspecified">Não informado</option>
+          <option value="female">Feminino</option>
+          <option value="male">Masculino</option>
+          <option value="other">Outro</option>
+        </select>
+      </div>
+      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      <div className="flex gap-2">
+        <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
+          {pending ? "Salvando..." : "Salvar"}
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>
+      </div>
+    </form>
+  );
+}

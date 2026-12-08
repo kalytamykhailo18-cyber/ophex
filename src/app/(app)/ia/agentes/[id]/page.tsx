@@ -1,0 +1,346 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { and, desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { aiAgents, aiAgentVersions, subscriptions, knowledgeCollections, knowledgeCollectionAgents } from "@/db/schema";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import {
+  updateAgentConfig,
+  toggleTool,
+  publishAgent,
+  pauseAgent,
+  resumeAgent,
+  rollbackAgent,
+  renameAgent,
+  deleteAgent,
+} from "@/lib/actions/ai-agents";
+import {
+  agentStatusLabel,
+  agentStatusBadge,
+  agentRoleLabel,
+  TONE_PRESETS,
+  MODEL_TIERS,
+  modelTierLabel,
+  TOOL_CATALOG,
+  toolRiskLabel,
+  toolRiskBadge,
+  FLOW_KEYS,
+  flowLabel,
+  CHANNEL_OPTIONS,
+  channelLabel,
+  validateForPublish,
+  planAllowsTool,
+  planAllowsTier,
+  PLANS_HINT,
+} from "@/lib/ai-agents";
+import SandboxChat from "@/components/ia/SandboxChat";
+import PageHeader from "@/components/PageHeader";
+import { IconX, IconSparkles } from "@/components/icons";
+import type { PlanId } from "@/lib/billing";
+
+export const metadata = { title: "Editor de agente" };
+
+const STEPS = [
+  { id: "identidade", label: "Identidade" },
+  { id: "instrucoes", label: "Instruções e objetivos" },
+  { id: "restricoes", label: "Restrições e aviso" },
+  { id: "vendas", label: "Vendas" },
+  { id: "flows", label: "Situações" },
+  { id: "ferramentas", label: "Ferramentas" },
+  { id: "conhecimento", label: "Conhecimento" },
+  { id: "handoff", label: "Passagem para humano" },
+  { id: "canais", label: "Canais" },
+  { id: "custo", label: "Modelo e custo" },
+];
+
+export default async function AgentBuilderPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await requireUser();
+  await requireCap(user, "ai.view");
+  const { id } = await params;
+
+  const rows = await db.select().from(aiAgents).where(and(eq(aiAgents.id, id), tenantFilter(user, aiAgents.companyId, aiAgents.clinicId))).limit(1);
+  const a = rows[0];
+  if (!a) notFound();
+
+  const planRows = await db.select({ plan: subscriptions.plan }).from(subscriptions).where(eq(subscriptions.companyId, user.companyId)).limit(1);
+  const plan: PlanId = (planRows[0]?.plan as PlanId) ?? "profissional";
+
+  const versions = await db.select().from(aiAgentVersions).where(eq(aiAgentVersions.agentId, id)).orderBy(desc(aiAgentVersions.version));
+
+  // Coleções de conhecimento que este agente pode usar (atribuídas ou de toda a empresa).
+  const kbCollections = await db
+    .select({ id: knowledgeCollections.id, name: knowledgeCollections.name, scope: knowledgeCollections.scope, assignedAgent: knowledgeCollectionAgents.agentId })
+    .from(knowledgeCollections)
+    .leftJoin(knowledgeCollectionAgents, and(eq(knowledgeCollectionAgents.collectionId, knowledgeCollections.id), eq(knowledgeCollectionAgents.agentId, id)))
+    .where(eq(knowledgeCollections.companyId, user.companyId));
+  const attachedCollections = kbCollections.filter((k) => k.scope === "tenant" || k.assignedAgent === id);
+
+  const issues = validateForPublish({ role: a.role, instructions: a.instructions, disclaimer: a.disclaimer, handoffWhen: a.handoffWhen, tools: a.tools, knowledgeNote: a.knowledgeNote });
+  const canPublish = issues.length === 0;
+  const flowsByKey = Object.fromEntries((a.flows ?? []).map((f) => [f.key, f]));
+
+  return (
+    <div>
+      <PageHeader title={a.name} subtitle={`${agentRoleLabel[a.role]} · ${a.publishedVersion > 0 ? `v${a.publishedVersion} publicada` : "nunca publicado"}`}>
+        <Link href="/ia/agentes" className="btn btn-outline">Voltar</Link>
+      </PageHeader>
+
+      {/* Barra de estado + publicar */}
+      <div className="card card-pad mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`badge ${agentStatusBadge[a.status]}`}>{agentStatusLabel[a.status]}</span>
+          {a.hasUnpublishedChanges ? <span className="badge badge-warn">Rascunho com alterações não publicadas</span> : <span className="badge badge-muted">Sem alterações pendentes</span>}
+          <form action={renameAgent} className="flex items-center gap-1">
+            <input type="hidden" name="id" value={a.id} />
+            <input name="name" defaultValue={a.name} className="input input-sm w-44" />
+            <button className="btn btn-sm btn-ghost">Renomear</button>
+          </form>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {a.status === "published" ? (
+            <form action={pauseAgent}><input type="hidden" name="id" value={a.id} /><button className="btn btn-sm btn-outline">Pausar</button></form>
+          ) : a.publishedVersion > 0 ? (
+            <form action={resumeAgent}><input type="hidden" name="id" value={a.id} /><button className="btn btn-sm btn-outline">Retomar</button></form>
+          ) : null}
+          <form action={publishAgent}>
+            <input type="hidden" name="id" value={a.id} />
+            <button className="btn btn-sm btn-primary" disabled={!canPublish} title={canPublish ? "" : "Resolva os itens de validação antes de publicar"}>
+              {a.publishedVersion > 0 ? "Publicar alterações" : "Publicar"}
+            </button>
+          </form>
+        </div>
+      </div>
+
+      {/* Validação antes de publicar */}
+      {issues.length > 0 ? (
+        <div className="mb-5 rounded-xl border border-warn-50 bg-warn-50 px-4 py-3">
+          <p className="text-sm font-semibold text-warn">Antes de publicar, resolva:</p>
+          <ul className="mt-2 space-y-1 text-sm text-warn">
+            {issues.map((i) => (
+              <li key={i.code} className="flex items-start gap-2">
+                <IconX className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{i.message} <a href={`#${i.step}`} className="underline">Ir para o passo</a></span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <div className="mb-5 rounded-xl border border-success-50 bg-success-50 px-4 py-3 text-sm text-success">
+          Tudo pronto para publicar. Teste à direita antes, se quiser: o teste não tem efeito real.
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Nav de passos */}
+        <nav className="hidden lg:col-span-2 lg:block">
+          <ul className="sticky top-4 space-y-1 text-sm">
+            {STEPS.map((s) => <li key={s.id}><a href={`#${s.id}`} className="block rounded px-2 py-1 text-muted hover:bg-surface-2 hover:text-ink">{s.label}</a></li>)}
+          </ul>
+        </nav>
+
+        {/* Editor */}
+        <div className="lg:col-span-6">
+          <form action={updateAgentConfig} className="space-y-5">
+            <input type="hidden" name="id" value={a.id} />
+
+            <section id="identidade" className="card card-pad space-y-3">
+              <h2 className="section-title">Identidade</h2>
+              <div><label className="label">Papel</label>
+                <select name="role" defaultValue={a.role} className="select">
+                  {Object.entries(agentRoleLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+              <div><label className="label">Tom</label>
+                <input name="tone" list="tones" defaultValue={a.tone} className="input" />
+                <datalist id="tones">{TONE_PRESETS.map((t) => <option key={t} value={t} />)}</datalist>
+              </div>
+            </section>
+
+            <section id="instrucoes" className="card card-pad space-y-3">
+              <h2 className="section-title">Instruções e objetivos</h2>
+              <p className="text-xs text-faint">Em linguagem simples: para que serve este agente e o que ele deve priorizar.</p>
+              <textarea name="instructions" rows={5} defaultValue={a.instructions} className="input" placeholder="Ex.: Receber o paciente, entender o que precisa e ajudar a marcar a consulta. Não dar orientação clínica." />
+            </section>
+
+            <section id="restricoes" className="card card-pad space-y-3">
+              <h2 className="section-title">Restrições e aviso obrigatório</h2>
+              <div><label className="label">O que o agente nunca deve fazer ou dizer</label>
+                <textarea name="guardrails" rows={3} defaultValue={a.guardrails} className="input" placeholder="Ex.: Nunca dar diagnóstico. Nunca prometer resultado. Não informar preço fora do conhecimento." />
+              </div>
+              <div><label className="label">Aviso obrigatório (disclaimer)</label>
+                <textarea name="disclaimer" rows={2} defaultValue={a.disclaimer} className="input" placeholder="Ex.: Sou um assistente virtual da clínica e não substituo uma avaliação médica." />
+              </div>
+            </section>
+
+            <section id="vendas" className="card card-pad space-y-3">
+              <h2 className="section-title">Comportamento de vendas</h2>
+              <p className="text-xs text-faint">Como apresentar serviços e conduzir objeções e o agendamento. (Mais importante para o papel de Vendas.)</p>
+              <textarea name="salesBehavior" rows={3} defaultValue={a.salesBehavior} className="input" placeholder="Ex.: Apresentar pelo benefício. Diante de objeção de preço, reforçar valor e oferecer opção. Nunca pressionar." />
+            </section>
+
+            <section id="flows" className="card card-pad space-y-3">
+              <h2 className="section-title">Situações</h2>
+              <p className="text-xs text-faint">Ligue as situações que este agente cobre e dê uma instrução por situação.</p>
+              {FLOW_KEYS.map((key) => {
+                const f = flowsByKey[key];
+                return (
+                  <div key={key} className="rounded-lg border border-line p-3">
+                    <label className="flex items-center gap-2 text-sm font-medium text-ink">
+                      <input type="checkbox" name="flowEnabled" value={key} defaultChecked={f?.enabled ?? false} className="h-4 w-4" />
+                      {flowLabel[key]}
+                    </label>
+                    <textarea name={`flow_${key}`} rows={2} defaultValue={f?.instructions ?? ""} className="input mt-2" placeholder={`Como agir em "${flowLabel[key]}"...`} />
+                  </div>
+                );
+              })}
+            </section>
+
+            <section id="conhecimento" className="card card-pad space-y-3">
+              <h2 className="section-title">Conhecimento</h2>
+              <p className="text-xs text-faint">O que o agente pode usar para responder (serviços, preços, horários).</p>
+              <div className="rounded-lg border border-line p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-ink">Coleções disponíveis</span>
+                  <Link href="/ia/conhecimento" className="text-xs text-brand hover:underline">Gerenciar base de conhecimento</Link>
+                </div>
+                {attachedCollections.length === 0 ? (
+                  <p className="mt-1 text-xs text-faint">Nenhuma coleção disponível para este agente ainda. Crie e atribua coleções na base de conhecimento.</p>
+                ) : (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {attachedCollections.map((k) => <span key={k.id} className="badge badge-muted">{k.name}{k.scope === "tenant" ? " (empresa)" : ""}</span>)}
+                  </div>
+                )}
+              </div>
+              <label className="label">Nota rápida (complementa as coleções)</label>
+              <textarea name="knowledgeNote" rows={3} defaultValue={a.knowledgeNote} className="input" placeholder="Ex.: Consulta ortopédica R$ 350. Atendemos de seg a sex, 8h-18h. Endereço: ..." />
+            </section>
+
+            <section id="canais" className="card card-pad space-y-3">
+              <h2 className="section-title">Canais</h2>
+              <p className="text-xs text-faint">Onde este agente responde. (A grade completa de cobertura por horário chega em breve.)</p>
+              <div className="flex flex-wrap gap-3">
+                {CHANNEL_OPTIONS.map((c) => (
+                  <label key={c} className="flex items-center gap-2 text-sm text-ink">
+                    <input type="checkbox" name="channels" value={c} defaultChecked={(a.channels ?? []).includes(c)} className="h-4 w-4" />
+                    {channelLabel[c]}
+                  </label>
+                ))}
+              </div>
+            </section>
+
+            <section id="handoff" className="card card-pad space-y-3">
+              <h2 className="section-title">Passagem para humano (handoff)</h2>
+              <div><label className="label">Quando passar para um humano</label>
+                <textarea name="handoffWhen" rows={2} defaultValue={a.handoffWhen} className="input" placeholder="Ex.: Dúvida clínica, reclamação, pedido fora do script, ou a pedido do paciente." />
+              </div>
+              <div><label className="label">Para quem / qual fila</label>
+                <input name="handoffTarget" defaultValue={a.handoffTarget} className="input" placeholder="Ex.: Fila de atendimento / recepção" />
+              </div>
+              <div><label className="label">Fora do horário</label>
+                <input name="afterHours" defaultValue={a.afterHours} className="input" placeholder="Ex.: Responder que retornamos no próximo dia útil e abrir tarefa." />
+              </div>
+            </section>
+
+            <section id="custo" className="card card-pad space-y-3">
+              <h2 className="section-title">Modelo e custo</h2>
+              <p className="text-xs text-faint">Uma escolha simples de qualidade vs. custo; nós cuidamos do resto por baixo dos panos.</p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {MODEL_TIERS.map((m) => {
+                  const locked = !planAllowsTier(plan, m.key);
+                  return (
+                    <label key={m.key} className={`rounded-lg border p-3 ${locked ? "border-line opacity-60" : "border-line"} `}>
+                      <span className="flex items-center gap-2 text-sm font-medium text-ink">
+                        <input type="radio" name="modelTier" value={m.key} defaultChecked={a.modelTier === m.key} disabled={locked} />
+                        {m.label}
+                      </span>
+                      <span className="mt-1 block text-[11px] text-faint">{m.hint}</span>
+                      {locked ? <span className="mt-1 block text-[11px] text-warn">Disponível no plano Profissional+</span> : null}
+                    </label>
+                  );
+                })}
+              </div>
+              <div><label className="label">Limite de mensagens por conversa</label>
+                <input name="perConversationLimit" type="number" min={1} max={200} defaultValue={a.perConversationLimit} className="input w-32" />
+              </div>
+            </section>
+
+            <div className="sticky bottom-3 flex justify-end">
+              <button type="submit" className="btn btn-primary shadow-lg">Salvar rascunho</button>
+            </div>
+          </form>
+
+          {/* Ferramentas: concessão individual (plano + least privilege + auditoria) */}
+          <section id="ferramentas" className="card card-pad mt-5 space-y-2">
+            <h2 className="section-title">Ferramentas (ações)</h2>
+            <p className="text-xs text-faint">O que o agente pode fazer. A IA nunca grava a partir de texto livre: ela pede uma destas ações e o backend valida. Ações de dinheiro e sensíveis vêm desligadas.</p>
+            <ul className="space-y-2">
+              {TOOL_CATALOG.map((t) => {
+                const on = a.tools.includes(t.key);
+                const allowed = planAllowsTool(plan, t.key);
+                return (
+                  <li key={t.key} className="flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-ink">{t.label}</span>
+                        <span className={`badge ${toolRiskBadge[t.risk]}`}>{toolRiskLabel[t.risk]}</span>
+                      </div>
+                      <div className="text-xs text-faint">{t.desc}</div>
+                      {!allowed ? <div className="text-[11px] text-warn">Bloqueada neste plano ({PLANS_HINT[t.minPlan]}).</div> : null}
+                    </div>
+                    {allowed ? (
+                      <form action={toggleTool}>
+                        <input type="hidden" name="id" value={a.id} />
+                        <input type="hidden" name="tool" value={t.key} />
+                        <button className={`btn btn-sm ${on ? "btn-outline" : "btn-ghost"}`}>{on ? "Desligar" : "Ligar"}</button>
+                      </form>
+                    ) : (
+                      <span className="badge badge-muted">Bloqueada</span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          {/* Histórico de versões + rollback */}
+          <section className="card card-pad mt-5 space-y-2">
+            <h2 className="section-title">Versões</h2>
+            {versions.length === 0 ? (
+              <p className="text-sm text-faint">Nenhuma versão publicada ainda.</p>
+            ) : (
+              <ul className="space-y-2">
+                {versions.map((v) => (
+                  <li key={v.id} className="flex items-center justify-between gap-2 border-b border-line pb-2 text-sm last:border-0">
+                    <div>
+                      <span className="font-medium text-ink">v{v.version}</span>
+                      {v.version === a.publishedVersion ? <span className="ml-2 badge badge-success">Em produção</span> : null}
+                      <div className="text-xs text-faint">{v.note} · {v.publishedByName ?? "—"} · {new Date(v.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</div>
+                    </div>
+                    {v.version !== a.publishedVersion ? (
+                      <form action={rollbackAgent}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="version" value={v.version} /><button className="btn btn-sm btn-ghost">Reverter para esta</button></form>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Excluir */}
+          <form action={deleteAgent} className="mt-5">
+            <input type="hidden" name="id" value={a.id} />
+            <button className="btn btn-sm btn-danger-ghost">Excluir agente</button>
+          </form>
+        </div>
+
+        {/* Sandbox ao vivo */}
+        <div className="lg:col-span-4">
+          <div className="card card-pad sticky top-4">
+            <h2 className="flex items-center gap-2 section-title"><IconSparkles className="h-4 w-4 text-accent" /> Teste ao vivo</h2>
+            <p className="mb-3 text-xs text-faint">Usa o rascunho atual. Salve para testar as últimas mudanças. Nenhuma ação é real.</p>
+            <SandboxChat agentId={a.id} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

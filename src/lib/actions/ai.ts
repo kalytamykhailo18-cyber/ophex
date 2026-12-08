@@ -3,7 +3,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { waConversations, waMessages, patients } from "@/db/schema";
-import { requireUser, tenantFilter } from "@/lib/guard";
+import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { chat, transcribe, aiConfigured, parseJsonLoose, AiNotConfigured } from "@/lib/ai";
 
 export type SuggestResult = {
@@ -16,6 +16,7 @@ export type SuggestResult = {
 // IA de atendimento/qualificação/agendamento: lê a conversa e sugere resposta.
 export async function suggestReply(conversationId: string): Promise<SuggestResult> {
   const user = await requireUser();
+  await assertCap(user, "inbox.view");
   if (!aiConfigured()) return { configured: false };
 
   const conv = await db
@@ -82,6 +83,7 @@ export async function summarizeTranscript(
   transcriptText: string,
 ): Promise<SummaryResult> {
   const user = await requireUser();
+  await assertCap(user, "patients.view");
   if (!aiConfigured()) return { configured: false };
   if (!transcriptText.trim()) return { configured: true, error: "Sem transcrição." };
 

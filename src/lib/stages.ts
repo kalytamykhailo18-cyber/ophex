@@ -28,6 +28,7 @@ export const stageColor: Record<Stage, string> = {
 
 export const apptStatusLabel: Record<ApptStatus, string> = {
   scheduled: "Agendada",
+  pending_payment: "Aguardando pagamento",
   confirmed: "Confirmada",
   done: "Concluída",
   canceled: "Cancelada",
@@ -37,6 +38,7 @@ export const apptStatusLabel: Record<ApptStatus, string> = {
 // Maps to the design-system .badge-* variants.
 export const apptStatusBadge: Record<ApptStatus, string> = {
   scheduled: "badge-warn",
+  pending_payment: "badge-warn",
   confirmed: "badge-success",
   done: "badge-info",
   canceled: "badge-danger",

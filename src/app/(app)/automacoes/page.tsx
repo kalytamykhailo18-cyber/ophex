@@ -1,88 +1,186 @@
-import { asc, eq } from "drizzle-orm";
+import Link from "next/link";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { automations } from "@/db/schema";
-import { requireUser } from "@/lib/guard";
-import { triggerLabel } from "@/lib/format";
-import { toggleAutomation } from "@/lib/actions/automations";
-import AutomationForm from "@/components/AutomationForm";
+import { automations, automationRuns } from "@/db/schema";
+import { requireUser, requireCap } from "@/lib/guard";
+import {
+  statusLabel,
+  statusBadge,
+  triggerLabel,
+  actionsSummary,
+  conditionsSummary,
+  runHealth,
+  AUTOMATION_TEMPLATES,
+  isStatus,
+  type RunLite,
+} from "@/lib/automations";
+import {
+  createFromTemplate,
+  createBlankAutomation,
+  duplicateAutomation,
+  setAutomationStatus,
+  archiveAutomation,
+} from "@/lib/actions/automations";
 import PageHeader from "@/components/PageHeader";
-import { IconBolt, IconClock } from "@/components/icons";
+import { IconBolt, IconClock, IconArrowRight } from "@/components/icons";
 
-export default async function AutomacoesPage() {
+export const metadata = { title: "Automações" };
+const fmtWhen = (d: Date | null) => (d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "nunca");
+
+export default async function AutomacoesPage({ searchParams }: { searchParams: Promise<{ status?: string; errors?: string }> }) {
   const user = await requireUser();
-  const canManage = user.role === "owner" || user.role === "admin";
+  await requireCap(user, "automations.view");
+  const { status: statusP, errors: errorsP } = await searchParams;
+  const statusF = isStatus(statusP) ? statusP : undefined;
+  const onlyErrors = errorsP === "1";
 
-  const list = await db
-    .select({
-      id: automations.id,
-      name: automations.name,
-      trigger: automations.trigger,
-      delayHours: automations.delayHours,
-      message: automations.message,
-      active: automations.active,
-    })
-    .from(automations)
-    .where(eq(automations.companyId, user.companyId))
-    .orderBy(asc(automations.name));
+  // Lista: por padrão esconde arquivadas; um filtro de status mostra o estado pedido.
+  const conds = [eq(automations.companyId, user.companyId)];
+  if (statusF) conds.push(eq(automations.status, statusF));
+  else conds.push(ne(automations.status, "archived"));
+  const list = await db.select().from(automations).where(and(...conds)).orderBy(desc(automations.updatedAt));
+
+  // Saúde recente por automação.
+  const ids = list.map((a) => a.id);
+  const runs = ids.length
+    ? await db.select().from(automationRuns).where(inArray(automationRuns.automationId, ids)).orderBy(desc(automationRuns.createdAt))
+    : [];
+  const runsByAuto = new Map<string, RunLite[]>();
+  for (const r of runs) {
+    const arr = runsByAuto.get(r.automationId) ?? [];
+    arr.push({ status: r.status, reason: r.reason, createdAt: r.createdAt });
+    runsByAuto.set(r.automationId, arr);
+  }
+
+  const withHealth = list.map((a) => ({ a, health: runHealth(runsByAuto.get(a.id) ?? []) }));
+  const errored = withHealth.filter((x) => x.health.hasErrors);
+  const visible = onlyErrors ? errored : withHealth;
+
+  const counts = { all: list.length };
+
+  const filterLink = (key: string, label: string) => (
+    <Link
+      href={key === "errors" ? "/automacoes?errors=1" : key ? `/automacoes?status=${key}` : "/automacoes"}
+      className={`btn btn-sm ${(key === "errors" && onlyErrors) || (key !== "errors" && statusF === (key || undefined) && !onlyErrors) || (!key && !statusF && !onlyErrors) ? "btn-primary" : "btn-ghost"}`}
+    >
+      {label}
+    </Link>
+  );
 
   return (
     <div>
-      <PageHeader title="Automações" subtitle="Lembretes e follow-up automáticos por WhatsApp." />
+      <PageHeader title="Automações" subtitle="Fluxos automáticos em linguagem de clínica: um gatilho, condições opcionais e ações. Monte como rascunho, teste e ative.">
+        <Link href="/automacoes/execucoes" className="btn btn-sm btn-outline">Execuções</Link>
+        <span className="text-sm opacity-60">{counts.all} automação(ões)</span>
+      </PageHeader>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-3">
-          {list.length === 0 ? (
-            <div className="empty">
-              <IconBolt className="mb-2 h-6 w-6 text-faint" />
-              <p className="text-sm font-medium text-ink">Nenhuma automação configurada</p>
-              <p className="mt-1 text-xs text-muted">Crie a primeira regra no formulário ao lado.</p>
-            </div>
-          ) : (
-            list.map((a) => (
-              <div key={a.id} className="card card-pad">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand"><IconBolt className="h-4 w-4" /></span>
-                      <span className="font-semibold text-ink">{a.name}</span>
-                      <span className="badge badge-info">{triggerLabel[a.trigger]}</span>
-                    </div>
-                    {a.delayHours != null ? (
-                      <div className="mt-2 flex items-center gap-1.5 text-xs text-faint"><IconClock className="h-3.5 w-3.5" /> Dispara após {a.delayHours}h</div>
-                    ) : null}
-                    {a.message ? <p className="mt-2 border-l-2 border-line pl-3 text-sm italic text-muted">&ldquo;{a.message}&rdquo;</p> : null}
+      {/* Criar a partir de modelo */}
+      <div className="card p-5">
+        <h2 className="font-medium">Começar de um modelo</h2>
+        <p className="mt-1 text-sm opacity-70">Modelos prontos das rotinas mais comuns. Abrem como rascunho para você revisar antes de ativar.</p>
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {AUTOMATION_TEMPLATES.map((t) => (
+            <form key={t.key} action={createFromTemplate} className="rounded-xl border border-black/10 p-3">
+              <input type="hidden" name="template" value={t.key} />
+              <p className="text-sm font-semibold">{t.name}</p>
+              <p className="mt-1 text-xs opacity-70">{t.description}</p>
+              <button type="submit" className="btn btn-sm btn-outline mt-2">Usar este modelo</button>
+            </form>
+          ))}
+        </div>
+        <form action={createBlankAutomation} className="mt-4 flex flex-wrap items-end gap-2 border-t border-black/10 pt-4">
+          <input name="name" placeholder="Nome da automação em branco" className="input input-sm w-64" />
+          <button type="submit" className="btn btn-sm btn-ghost">Criar em branco</button>
+        </form>
+      </div>
+
+      {/* Lembretes (presets simples, separados dos fluxos) */}
+      <Link href="/automacoes/lembretes" className="card mt-4 flex items-center justify-between gap-3 p-4 hover:bg-black/[0.02]">
+        <div className="flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-50 text-brand"><IconClock className="h-5 w-5" /></span>
+          <div>
+            <p className="text-sm font-semibold">Lembretes</p>
+            <p className="text-xs opacity-70">Consulta, retorno e aniversário. Horário, canal e mensagem, com confirmação por um toque.</p>
+          </div>
+        </div>
+        <IconArrowRight className="h-4 w-4 opacity-50" />
+      </Link>
+
+      {/* Filtros */}
+      <div className="mt-5 flex flex-wrap items-center gap-2">
+        {filterLink("", "Todas")}
+        {filterLink("active", "Ativas")}
+        {filterLink("draft", "Rascunhos")}
+        {filterLink("paused", "Pausadas")}
+        {filterLink("archived", "Arquivadas")}
+        <span className="mx-1 opacity-30">|</span>
+        {filterLink("errors", "Com erro")}
+      </div>
+
+      {/* Erros em destaque */}
+      {!onlyErrors && errored.length > 0 && (
+        <div className="mt-4 rounded-lg border border-red-300 bg-red-50 p-4">
+          <h2 className="text-sm font-semibold text-red-800">Automações com erros recentes</h2>
+          <ul className="mt-2 space-y-1 text-sm text-red-800">
+            {errored.map(({ a, health }) => (
+              <li key={a.id}>
+                • <Link href={`/automacoes/${a.id}`} className="underline">{a.name}</Link>: {health.failures} falha(s){health.lastReason ? ` — ${health.lastReason}` : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Lista */}
+      <div className="mt-4 space-y-3">
+        {visible.length === 0 ? (
+          <div className="card p-8 text-center">
+            <IconBolt className="mx-auto mb-2 h-6 w-6 opacity-40" />
+            <p className="text-sm font-medium">Nenhuma automação {onlyErrors ? "com erro" : statusF ? statusLabel[statusF].toLowerCase() : "ainda"}.</p>
+            <p className="mt-1 text-xs opacity-60">Comece por um modelo acima.</p>
+          </div>
+        ) : (
+          visible.map(({ a, health }) => (
+            <div key={a.id} className="card p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-50 text-brand"><IconBolt className="h-4 w-4" /></span>
+                    <Link href={`/automacoes/${a.id}`} className="font-semibold hover:underline">{a.name}</Link>
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusBadge[a.status]}`}>{statusLabel[a.status]}</span>
+                    {health.hasErrors && <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs text-red-800">{health.failures} erro(s)</span>}
                   </div>
-                  <div className="flex shrink-0 flex-col items-end gap-2">
-                    <span className={`badge ${a.active ? "badge-success" : "badge-muted"}`}><span className="dot" /> {a.active ? "Ativa" : "Pausada"}</span>
-                    {canManage ? (
-                      <form action={toggleAutomation}>
-                        <input type="hidden" name="id" value={a.id} />
-                        <button
-                          className={`flex h-6 w-11 rounded-full p-0.5 transition-colors ${a.active ? "bg-success" : "bg-line-strong"}`}
-                          title={a.active ? "Pausar" : "Ativar"}
-                        >
-                          <span className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${a.active ? "translate-x-5" : "translate-x-0"}`} />
-                        </button>
-                      </form>
-                    ) : null}
+                  <p className="mt-2 text-xs opacity-70"><span className="font-medium">Quando:</span> {triggerLabel[a.trigger]} · <span className="font-medium">Somente se:</span> {conditionsSummary(a.conditions)}</p>
+                  <p className="mt-1 text-xs opacity-70"><span className="font-medium">Então:</span> {actionsSummary(a.actions)}</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs opacity-60">
+                    <span>{a.enrolledCount} em andamento</span>
+                    <span className="flex items-center gap-1"><IconClock className="h-3.5 w-3.5" /> última execução: {fmtWhen(a.lastRunAt)}</span>
                   </div>
                 </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {a.status !== "archived" && (
+                    <form action={setAutomationStatus}>
+                      <input type="hidden" name="id" value={a.id} />
+                      <input type="hidden" name="status" value={a.status === "active" ? "paused" : "active"} />
+                      <button type="submit" className="btn btn-sm btn-ghost">{a.status === "active" ? "Pausar" : "Ativar"}</button>
+                    </form>
+                  )}
+                  <form action={duplicateAutomation}>
+                    <input type="hidden" name="id" value={a.id} />
+                    <button type="submit" className="btn btn-sm btn-ghost">Duplicar</button>
+                  </form>
+                  {a.status !== "archived" && (
+                    <form action={archiveAutomation}>
+                      <input type="hidden" name="id" value={a.id} />
+                      <button type="submit" className="btn btn-sm btn-ghost">Arquivar</button>
+                    </form>
+                  )}
+                  <Link href={`/automacoes/${a.id}`} className="btn btn-sm btn-outline">Abrir <IconArrowRight className="h-4 w-4" /></Link>
+                </div>
               </div>
-            ))
-          )}
-        </div>
-
-        <div className="space-y-3">
-          {canManage ? (
-            <AutomationForm />
-          ) : (
-            <div className="card card-pad text-sm text-muted">Somente dono e administrador gerenciam automações.</div>
-          )}
-          <p className="rounded-xl border border-dashed border-line-strong bg-surface-2 px-4 py-3 text-xs text-muted">
-            As automações rodam em fila em segundo plano e enviam pelo WhatsApp oficial quando a
-            integração estiver conectada.
-          </p>
-        </div>
+            </div>
+          ))
+        )}
       </div>
     </div>
   );

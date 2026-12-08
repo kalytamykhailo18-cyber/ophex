@@ -1,0 +1,46 @@
+import { requireUser } from "@/lib/guard";
+import PageHeader from "@/components/PageHeader";
+import ChangePasswordForm from "@/components/ChangePasswordForm";
+import SignOutOthersForm from "@/components/SignOutOthersForm";
+
+export const metadata = { title: "Minha conta" };
+
+const roleLabel: Record<string, string> = {
+  owner: "Dono",
+  admin: "Administrador",
+  manager: "Gerente",
+  doctor: "Médico",
+  secretary: "Secretária",
+};
+
+export default async function ContaPage() {
+  const user = await requireUser();
+
+  return (
+    <div>
+      <PageHeader title="Minha conta" subtitle="Seus dados de acesso." />
+
+      <div className="card card-pad mb-4 max-w-md space-y-1.5">
+        <div className="flex justify-between gap-4">
+          <span className="text-sm text-muted">Nome</span>
+          <span className="text-sm font-medium text-ink">{user.name}</span>
+        </div>
+        <div className="flex justify-between gap-4">
+          <span className="text-sm text-muted">E-mail</span>
+          <span className="text-sm font-medium text-ink">{user.email}</span>
+        </div>
+        <div className="flex justify-between gap-4">
+          <span className="text-sm text-muted">Cargo</span>
+          <span className="text-sm font-medium text-ink">
+            {user.customRoleName || roleLabel[user.role] || user.role}
+          </span>
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        <ChangePasswordForm />
+        <SignOutOthersForm />
+      </div>
+    </div>
+  );
+}

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { users } from "@/db/schema";
+import { users, companies } from "@/db/schema";
 import { verifyPassword, createSession, destroySession, getCurrentUser } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
 
@@ -68,6 +68,18 @@ export async function loginAction(
     targetLabel: email,
     detail: "Entrou no sistema.",
   });
+
+  // Onboarding incompleto: o dono/admin vai direto ao assistente de configuração;
+  // os demais papéis seguem para o painel (não têm acesso ao assistente).
+  const cRows = await db
+    .select({ done: companies.onboardingCompletedAt })
+    .from(companies)
+    .where(eq(companies.id, u.companyId))
+    .limit(1);
+  const onboardingDone = cRows[0]?.done != null;
+  if (!onboardingDone && (u.role === "owner" || u.role === "admin")) {
+    redirect("/onboarding");
+  }
   redirect("/dashboard");
 }
 

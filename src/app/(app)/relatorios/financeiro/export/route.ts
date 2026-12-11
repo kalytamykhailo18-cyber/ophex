@@ -1,10 +1,10 @@
-import { and, eq, gte } from "drizzle-orm";
+import { and, eq, gte, ne } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
 import { tenantFilter } from "@/lib/guard";
 import { db } from "@/db";
-import { payments } from "@/db/schema";
+import { payments, appointments, tissGuides } from "@/db/schema";
 import { rangeToDates, rangeLabel, isRange } from "@/lib/reports";
 import { brl, paymentMethodLabel } from "@/lib/format";
 
@@ -32,24 +32,41 @@ export async function GET(req: Request) {
   if (start) conds.push(gte(payments.createdAt, start));
 
   const rows = await db
-    .select({ amount: payments.amountCents, paid: payments.amountPaidCents, refunded: payments.amountRefundedCents, method: payments.method, status: payments.status, dueDate: payments.dueDate, settlementId: payments.settlementId })
+    .select({ amount: payments.amountCents, paid: payments.amountPaidCents, refunded: payments.amountRefundedCents, method: payments.method, status: payments.status, dueDate: payments.dueDate, settlementId: payments.settlementId, payerType: appointments.payerType })
     .from(payments)
+    .leftJoin(appointments, eq(payments.appointmentId, appointments.id))
     .where(and(...conds));
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   let received = 0, refunded = 0, open = 0, overdue = 0, reconciled = 0;
   const byMethod = new Map<string, number>();
+  // §2.5: receita particular x convênio pela consulta vinculada.
+  const payer = { private: { received: 0, open: 0 }, insurance: { received: 0, open: 0 } };
   for (const r of rows) {
     received += r.paid;
     refunded += r.refunded;
     if (r.paid > 0) byMethod.set(r.method, (byMethod.get(r.method) ?? 0) + r.paid);
     if (r.paid > 0 && r.settlementId) reconciled += r.paid;
+    const bucket = r.payerType === "insurance" ? payer.insurance : payer.private;
+    bucket.received += r.paid;
     if (OPEN_STATUS.includes(r.status)) {
       const bal = Math.max(0, r.amount - r.paid);
       open += bal;
+      bucket.open += bal;
       if (r.dueDate && new Date(`${r.dueDate}T00:00:00`) < today) overdue += bal;
     }
+  }
+
+  // §2.5: realização do convênio pelas guias TISS.
+  const tissConds = [tenantFilter(user, tissGuides.companyId, tissGuides.clinicId), ne(tissGuides.status, "cancelled")];
+  if (clinicFilter) tissConds.push(eq(tissGuides.clinicId, clinicFilter));
+  if (start) tissConds.push(gte(tissGuides.createdAt, start));
+  const tissRows = await db.select({ totalCents: tissGuides.totalCents, settledCents: tissGuides.settledCents }).from(tissGuides).where(and(...tissConds));
+  let tissBilled = 0, tissPaid = 0, tissGlossed = 0;
+  for (const g of tissRows) {
+    tissBilled += g.totalCents;
+    if (g.settledCents != null) { tissPaid += g.settledCents; tissGlossed += Math.max(0, g.totalCents - g.settledCents); }
   }
 
   const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
@@ -61,6 +78,13 @@ export async function GET(req: Request) {
   lines.push(["Resumo", "Estornos", brl(refunded)].map(csvCell).join(";"));
   lines.push(["Conciliação", "Conciliado", brl(reconciled)].map(csvCell).join(";"));
   lines.push(["Conciliação", "A conciliar", brl(received - reconciled)].map(csvCell).join(";"));
+  lines.push(["Pagador", "Particular - recebido", brl(payer.private.received)].map(csvCell).join(";"));
+  lines.push(["Pagador", "Particular - a receber", brl(payer.private.open)].map(csvCell).join(";"));
+  lines.push(["Pagador", "Convênio - recebido", brl(payer.insurance.received)].map(csvCell).join(";"));
+  lines.push(["Pagador", "Convênio - a receber", brl(payer.insurance.open)].map(csvCell).join(";"));
+  lines.push(["Convênio (TISS)", "Faturado", brl(tissBilled)].map(csvCell).join(";"));
+  lines.push(["Convênio (TISS)", "Pago pela operadora", brl(tissPaid)].map(csvCell).join(";"));
+  lines.push(["Convênio (TISS)", "Glosa", brl(tissGlossed)].map(csvCell).join(";"));
   [...byMethod.entries()].sort((a, b) => b[1] - a[1]).forEach(([m, v]) => lines.push(["Meios de pagamento", paymentMethodLabel[m] ?? m, brl(v)].map(csvCell).join(";")));
 
   await logAudit(user, { action: "report.export", targetType: "report", targetLabel: "financeiro-receita", detail: `Exportou o relatório financeiro (CSV, ${rangeLabel(range)})` });

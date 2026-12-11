@@ -13,6 +13,11 @@ import {
   isOverLimit,
   subStatusLabel,
   subStatusBadge,
+  PLAN_FEATURES,
+  ALL_FEATURES,
+  FEATURE_LABEL,
+  minPlanForFeature,
+  isFeatureKey,
   type MeterKey,
   type PlanId,
 } from "@/lib/billing";
@@ -34,10 +39,11 @@ const METERS: MeterKey[] = ["users", "messages", "ai", "files"];
 const dt = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" });
 const invStatus: Record<string, string> = { open: "Em aberto", paid: "Paga", failed: "Falhou", void: "Anulada" };
 
-export default async function AssinaturaPage() {
+export default async function AssinaturaPage({ searchParams }: { searchParams: Promise<{ bloqueado?: string }> }) {
   const user = await requireUser();
   // Assinatura do Ophex é do dono (spec 9.3); admin só com concessão explícita.
   await requireCap(user, "billing.manage");
+  const sp = await searchParams;
 
   const sub = await getOrCreateSubscription();
   const [usage, invRows] = await Promise.all([
@@ -47,6 +53,7 @@ export default async function AssinaturaPage() {
 
   const plan = PLANS[sub.plan as PlanId];
   const limits = plan.limits;
+  const planFeatures = new Set(PLAN_FEATURES[sub.plan as PlanId]);
   const now = new Date();
   const trialDaysLeft = sub.trialEndsAt ? Math.ceil((sub.trialEndsAt.getTime() - now.getTime()) / 86400000) : 0;
 
@@ -55,6 +62,12 @@ export default async function AssinaturaPage() {
       <PageHeader title="Assinatura Ophex" subtitle="O plano da sua clínica no Ophex (cobrado via Stripe). Separado das cobranças de pacientes.">
         <Link href="/configuracoes" className="btn btn-outline">Administração</Link>
       </PageHeader>
+
+      {sp.bloqueado && isFeatureKey(sp.bloqueado) ? (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-feature-blocked={sp.bloqueado}>
+          {FEATURE_LABEL[sp.bloqueado]} faz parte do plano {PLANS[minPlanForFeature(sp.bloqueado)].name}. Faça upgrade abaixo para liberar.
+        </div>
+      ) : null}
 
       {/* Avisos de estado (spec 9.3) */}
       {sub.status === "past_due" ? (
@@ -85,6 +98,26 @@ export default async function AssinaturaPage() {
               <span className={`badge ${subStatusBadge[sub.status]}`}>{subStatusLabel[sub.status]}</span>
             </div>
             {sub.currentPeriodEnd ? <p className="mt-2 text-xs text-faint">Período atual até {dt(sub.currentPeriodEnd)}.</p> : null}
+          </div>
+
+          {/* Recursos liberados pelo plano (Fase 7 §6.1) */}
+          <div className="card card-pad" data-plan-features>
+            <h2 className="section-title mb-3">Recursos do plano</h2>
+            <ul className="grid gap-1.5 sm:grid-cols-2">
+              {ALL_FEATURES.map((f) => {
+                const on = planFeatures.has(f);
+                return (
+                  <li key={f} className="flex items-center justify-between gap-2 text-sm" data-feature={f} data-feature-on={on ? "yes" : "no"}>
+                    <span className={on ? "text-ink" : "text-faint"}>{FEATURE_LABEL[f]}</span>
+                    {on ? (
+                      <span className="badge badge-success">incluído</span>
+                    ) : (
+                      <span className="badge badge-muted">{PLANS[minPlanForFeature(f)].name}</span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
 
           {/* Uso vs limites */}

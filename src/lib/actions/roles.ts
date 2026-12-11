@@ -8,6 +8,7 @@ import { roles, users, clinics, roleEnum } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { hashPassword, revokeSessions } from "@/lib/auth";
 import { sanitizeCapabilities } from "@/lib/rbac";
+import { seatCheck } from "@/lib/entitlements";
 import { logAudit } from "@/lib/audit";
 
 export type RoleState = { error?: string; ok?: boolean } | undefined;
@@ -178,6 +179,14 @@ export async function createUser(_prev: RoleState, formData: FormData): Promise<
   const clinic = await resolveClinic(user.companyId, formData.get("clinicId"));
   if (!clinic.ok) return { error: "Clínica inválida." };
 
+  // Limite de assentos do plano (Fase 7 §6.2): barra criar além do teto de
+  // usuários ativos, com mensagem clara e registro em auditoria.
+  const seat = await seatCheck(user.companyId);
+  if (!seat.ok) {
+    await logAudit(user, { action: "plan.seat_blocked", targetType: "subscription", targetLabel: "usuarios", detail: `Tentou adicionar usuário acima do limite do plano (${seat.used}/${seat.limit}).` });
+    return { error: seat.message };
+  }
+
   const passwordHash = await hashPassword(parsed.data.password);
 
   try {
@@ -221,7 +230,7 @@ export async function updateUser(_prev: RoleState, formData: FormData): Promise<
 
   // O alvo precisa ser da mesma empresa.
   const targetRows = await db
-    .select({ id: users.id, role: users.role, name: users.name, email: users.email })
+    .select({ id: users.id, role: users.role, name: users.name, email: users.email, active: users.active })
     .from(users)
     .where(and(eq(users.id, id), eq(users.companyId, user.companyId)))
     .limit(1);
@@ -241,6 +250,16 @@ export async function updateUser(_prev: RoleState, formData: FormData): Promise<
   const clinic = await resolveClinic(user.companyId, formData.get("clinicId"));
   if (!clinic.ok) return { error: "Clínica inválida." };
   const active = String(formData.get("active") ?? "") === "on";
+
+  // Reativar uma conta (inativa -> ativa) também consome um assento: barra se o
+  // plano já está no teto (Fase 7 §6.2).
+  if (active && !target.active) {
+    const seat = await seatCheck(user.companyId);
+    if (!seat.ok) {
+      await logAudit(user, { action: "plan.seat_blocked", targetType: "user", targetLabel: target.email, detail: `Tentou reativar ${target.name} acima do limite do plano (${seat.used}/${seat.limit}).` });
+      return { error: seat.message };
+    }
+  }
 
   // Redefinição de senha opcional: só mexe na senha se um valor for informado.
   const rawPassword = String(formData.get("password") ?? "");

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireUser, requireCap } from "@/lib/guard";
 import PageHeader from "@/components/PageHeader";
-import { IconShield, IconUsers, IconActivity, IconArrowRight, IconCalendar, IconWallet, IconHeart, IconGlobe, IconGrid } from "@/components/icons";
+import { IconShield, IconUsers, IconActivity, IconArrowRight, IconCalendar, IconWallet, IconHeart, IconGlobe, IconGrid, IconFunnel, IconMessage, IconBolt, IconLock } from "@/components/icons";
 
 export const metadata = { title: "Administração" };
 
@@ -23,15 +23,33 @@ export default async function ConfiguracoesPage() {
       Icon: IconUsers,
     },
     {
+      href: "/configuracoes/equipes",
+      title: "Equipes e setores",
+      desc: "Agrupe pessoas por setor para organizar o atendimento e a distribuição.",
+      Icon: IconUsers,
+    },
+    {
       href: "/configuracoes/campos",
       title: "Campos personalizados",
       desc: "Adicione campos do seu jeito ao cadastro do contato, sem programar.",
       Icon: IconGrid,
     },
     {
+      href: "/configuracoes/funil",
+      title: "Funis e etapas",
+      desc: "Modele o funil do CRM: etapas, cores, tipos de ganho e perda, ordem e regras.",
+      Icon: IconFunnel,
+    },
+    {
       href: "/configuracoes/papeis",
       title: "Papéis e permissões",
       desc: "Crie papéis personalizados e escolha exatamente o que cada um acessa.",
+      Icon: IconShield,
+    },
+    {
+      href: "/configuracoes/permissoes",
+      title: "Matriz de permissões",
+      desc: "Referência do que cada papel padrão acessa, módulo a módulo.",
       Icon: IconShield,
     },
     {
@@ -47,6 +65,48 @@ export default async function ConfiguracoesPage() {
       Icon: IconWallet,
     },
     {
+      href: "/configuracoes/convenios",
+      title: "Convênios",
+      desc: "Operadoras de saúde e planos aceitos pela clínica, para cobrança por convênio.",
+      Icon: IconWallet,
+    },
+    {
+      href: "/configuracoes/modelos-documentos",
+      title: "Modelos de documentos",
+      desc: "Modelos editáveis de atestados, declarações e relatórios para o prontuário.",
+      Icon: IconShield,
+    },
+    {
+      href: "/configuracoes/estoque",
+      title: "Estoque e materiais",
+      desc: "Saldo dos materiais, entradas e saídas, alertas de nível mínimo e consumo dos procedimentos.",
+      Icon: IconGrid,
+    },
+    {
+      href: "/configuracoes/distribuicao",
+      title: "Distribuição de leads",
+      desc: "Defina como cada novo contato do inbox é atribuído: manual, rodízio ou pessoa fixa.",
+      Icon: IconMessage,
+    },
+    {
+      href: "/configuracoes/respostas",
+      title: "Respostas rápidas",
+      desc: "Mensagens prontas para o inbox, com variáveis e atalhos, compartilhadas ou pessoais.",
+      Icon: IconMessage,
+    },
+    {
+      href: "/configuracoes/integracoes",
+      title: "Canais e integrações",
+      desc: "Conecte WhatsApp, Instagram, e-mail, Google Agenda, Meta, Asaas e Stripe, com status honesto de cada um.",
+      Icon: IconBolt,
+    },
+    {
+      href: "/configuracoes/asaas",
+      title: "Pagamentos (Asaas)",
+      desc: "Conecte a conta Asaas da clínica para cobrar pacientes por Pix, boleto e cartão. Teste em sandbox antes de ir para produção.",
+      Icon: IconWallet,
+    },
+    {
       href: "/configuracoes/disponibilidade",
       title: "Disponibilidade",
       desc: "Defina os horários de atendimento e bloqueios de cada profissional.",
@@ -59,10 +119,22 @@ export default async function ConfiguracoesPage() {
       Icon: IconActivity,
     },
     {
+      href: "/configuracoes/importar",
+      title: "Importar dados",
+      desc: "Traga pacientes, serviços e profissionais de uma planilha CSV, com mapeamento e deduplicação.",
+      Icon: IconGrid,
+    },
+    {
       href: "/configuracoes/auditoria",
       title: "Auditoria",
       desc: "Veja mudanças de acesso e tentativas de acesso negadas.",
       Icon: IconActivity,
+    },
+    {
+      href: "/configuracoes/lgpd",
+      title: "LGPD e dados do titular",
+      desc: "Consentimento, exportação dos dados de uma pessoa, anonimização e retenção por tipo de dado.",
+      Icon: IconLock,
     },
   ];
 

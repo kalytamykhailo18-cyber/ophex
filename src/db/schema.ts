@@ -45,6 +45,9 @@ export const waDirectionEnum = pgEnum("wa_direction", ["in", "out"]);
 // Particular x convênio, e estado de consentimento LGPD do contato.
 export const payerTypeEnum = pgEnum("payer_type", ["private", "insurance"]);
 export const consentStatusEnum = pgEnum("consent_status", ["unknown", "granted", "withdrawn"]);
+// Estado LGPD do contato: ativo, ou anonimizado por um pedido do titular
+// (dados pessoais removidos, retenção legal preservada — spec 14.14).
+export const lgpdStatusEnum = pgEnum("lgpd_status", ["active", "anonymized"]);
 
 // Forma e estado de uma cobrança.
 export const paymentMethodEnum = pgEnum("payment_method", ["pix", "card", "boleto"]);
@@ -72,6 +75,10 @@ export const payableRecurrenceEnum = pgEnum("payable_recurrence", ["none", "week
 export const subscriptionPlanEnum = pgEnum("subscription_plan", ["essencial", "profissional", "premium"]);
 export const subscriptionStatusEnum = pgEnum("subscription_status", ["trialing", "active", "past_due", "canceled", "suspended"]);
 export const invoiceStatusEnum = pgEnum("invoice_status", ["open", "paid", "failed", "void"]);
+
+// Back-office da plataforma (spec 15): operadores do Ophex, separados de todo
+// papel de inquilino. support/billing/engineering/admin (admin = acesso total).
+export const operatorRoleEnum = pgEnum("operator_role", ["support", "billing", "engineering", "admin"]);
 
 // Tarefas e atividades (spec 10): a rede de segurança do trabalho humano.
 export const taskStatusEnum = pgEnum("task_status", ["todo", "doing", "done"]);
@@ -231,6 +238,14 @@ export const automationTriggerEnum = pgEnum("automation_trigger", [
   "birthday",
   "lead_reactivation",
   "no_show_recovery",
+  // Fase 4 §7.3: gatilhos por status de pagamento (ex.: lembrete no vencido,
+  // confirmação ao pagar). O pagamento é sempre confirmado pelo webhook do Asaas.
+  "payment_overdue",
+  "payment_paid",
+  // Fase 5 §1.2: gatilhos de CRM. new_lead = contato novo entra como lead;
+  // stage_change = o contato muda de etapa no funil (evento na linha do tempo).
+  "new_lead",
+  "stage_change",
 ]);
 
 // Automação (spec 12): estado do fluxo e tipos auxiliares. Um fluxo é rascunho
@@ -268,6 +283,7 @@ export type AutomationStep = {
     | "wait"
     | "payment_link"
     | "stop_sequence"
+    | "start_sequence"
     | "branch";
   label: string;
   detail?: string;
@@ -309,6 +325,14 @@ export type AutomationSnapshot = {
 export const companies = pgTable("companies", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
+  // Especialidade principal escolhida no onboarding (chave do catálogo
+  // SPECIALTIES em lib/onboarding); dirige os modelos iniciais aplicados.
+  specialty: text("specialty"),
+  // Estado do assistente de configuração inicial (Fase 0, §4). onboardingStep é
+  // o passo em que um dono parou (para retomar); onboardingCompletedAt nulo = o
+  // onboarding ainda não foi concluído (porta de entrada do app redireciona).
+  onboardingStep: integer("onboarding_step").notNull().default(0),
+  onboardingCompletedAt: timestamp("onboarding_completed_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -342,9 +366,15 @@ export const clinics = pgTable(
     businessHours: jsonb("business_hours").$type<BusinessHours>(),
     publicBooking: boolean("public_booking").notNull().default(false),
     publicPayment: boolean("public_payment").notNull().default(false),
+    // Identificador estável da página pública de agendamento (/agendar/<slug>).
+    // Gerado ao ativar o agendamento online; único por instalação.
+    publicSlug: text("public_slug"),
+    // Agendamento online: true = confirma automaticamente; false = entra como
+    // solicitado e aguarda a confirmação do balcão (spec 8.3). Pagamento é Fase 4.
+    onlineAutoConfirm: boolean("online_auto_confirm").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index("clinics_company_idx").on(t.companyId)],
+  (t) => [index("clinics_company_idx").on(t.companyId), uniqueIndex("clinics_public_slug_unique").on(t.publicSlug)],
 );
 
 // Horário de funcionamento de um dia (spec 14.1): fechado, ou abre/fecha com um
@@ -388,6 +418,9 @@ export const services = pgTable(
     // Preço por convênio (nulo = usa o particular). O tipo de pagador do paciente
     // (patients.payerType) escolhe qual preço aplicar na cobrança.
     insurancePriceCents: integer("insurance_price_cents"),
+    // Código TUSS do procedimento (padrão ANS). Usado ao gerar a guia TISS do
+    // convênio (Fase 7 §2.3). Nulo = usa o código de consulta padrão (10101012).
+    tussCode: text("tuss_code"),
     prepayRule: prepayRuleEnum("prepay_rule").notNull().default("none"),
     // Procedimento que exige consentimento documentado (spec 8.5): o registro
     // avisa se o termo não estiver anexado.
@@ -512,6 +545,80 @@ export const procedureMaterials = pgTable(
   },
   (t) => [index("procmat_proc_idx").on(t.procedureId)],
 );
+
+// Odontograma (Fase 7 §4.1): registro por dente do prontuário odontológico. Cada
+// linha é um lançamento na evolução de um dente (condição + face + nota); o estado
+// atual de um dente é o lançamento mais recente. Notação FDI (quadrante+dente:
+// 11-18, 21-28, 31-38, 41-48 permanentes; 51-55, 61-65, 71-75, 81-85 decíduos).
+export const toothConditionEnum = pgEnum("tooth_condition", [
+  "healthy", "caries", "restored", "crown", "root_canal", "extracted", "missing", "implant", "sealant", "fracture", "other",
+]);
+export const dentalEntries = pgTable(
+  "dental_entries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").notNull().references(() => clinics.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id").notNull().references(() => patients.id, { onDelete: "cascade" }),
+    // Código FDI do dente (dois dígitos). "arcada" para lançamentos gerais sem dente.
+    tooth: text("tooth").notNull(),
+    condition: toothConditionEnum("condition").notNull(),
+    // Faces do dente envolvidas (combinação de O/M/D/V/L), livre.
+    surface: text("surface"),
+    note: text("note"),
+    performedBy: uuid("performed_by").references(() => users.id, { onDelete: "set null" }),
+    performedByName: text("performed_by_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("dental_entries_patient_idx").on(t.patientId, t.tooth),
+    index("dental_entries_company_idx").on(t.companyId),
+  ],
+);
+export type DentalEntry = typeof dentalEntries.$inferSelect;
+
+// Pacotes de sessões (Fase 7 §4.2): o paciente contrata N sessões de um serviço
+// (ex.: 10 sessões de fisioterapia) e a clínica acompanha usadas x contratadas.
+// usedSessions é mantido pelo número de consumos; o pacote completa quando usa tudo.
+export const sessionPackageStatusEnum = pgEnum("session_package_status", ["active", "completed", "cancelled"]);
+export const sessionPackages = pgTable(
+  "session_packages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").notNull().references(() => clinics.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id").notNull().references(() => patients.id, { onDelete: "cascade" }),
+    serviceId: uuid("service_id").references(() => services.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    totalSessions: integer("total_sessions").notNull(),
+    usedSessions: integer("used_sessions").notNull().default(0),
+    priceCents: integer("price_cents"),
+    status: sessionPackageStatusEnum("status").notNull().default("active"),
+    note: text("note"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdByName: text("created_by_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("session_packages_patient_idx").on(t.patientId), index("session_packages_company_idx").on(t.companyId)],
+);
+export type SessionPackage = typeof sessionPackages.$inferSelect;
+
+// Cada sessão consumida de um pacote (evolução/auditoria do consumo).
+export const sessionPackageUses = pgTable(
+  "session_package_uses",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    packageId: uuid("package_id").notNull().references(() => sessionPackages.id, { onDelete: "cascade" }),
+    appointmentId: uuid("appointment_id").references(() => appointments.id, { onDelete: "set null" }),
+    note: text("note"),
+    performedBy: uuid("performed_by").references(() => users.id, { onDelete: "set null" }),
+    performedByName: text("performed_by_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("session_package_uses_pkg_idx").on(t.packageId, t.createdAt)],
+);
+export type SessionPackageUse = typeof sessionPackageUses.$inferSelect;
 
 // Documento/anexo do prontuário (spec 8.6). O armazenamento real do arquivo
 // entra com o módulo de arquivos; aqui guardamos a referência (nome/tipo/tamanho),
@@ -799,6 +906,609 @@ export const users = pgTable(
   ],
 );
 
+// Equipes / setores (Fase 0, §2 do todo). Agrupam pessoas da empresa para
+// organizar o atendimento e a distribuição. Opcionalmente presas a uma clínica
+// (clinicId nulo = toda a empresa). forDistribution marca a equipe como elegível
+// para a distribuição de novos contatos/conversas do inbox. A composição vive em
+// teamMembers. Tudo com escopo de empresa (isolamento multi-inquilino).
+export const teams = pgTable(
+  "teams",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").references(() => clinics.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    forDistribution: boolean("for_distribution").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("teams_company_idx").on(t.companyId),
+    uniqueIndex("teams_company_name_unique").on(t.companyId, t.name),
+  ],
+);
+export type Team = typeof teams.$inferSelect;
+
+// Vínculo pessoa↔equipe. companyId repetido para o filtro de inquilino direto.
+// Único por (equipe, usuário): ninguém entra duas vezes na mesma equipe.
+export const teamMembers = pgTable(
+  "team_members",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    teamId: uuid("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("team_members_company_idx").on(t.companyId),
+    index("team_members_team_idx").on(t.teamId),
+    uniqueIndex("team_members_team_user_unique").on(t.teamId, t.userId),
+  ],
+);
+export type TeamMember = typeof teamMembers.$inferSelect;
+
+// §14.4 Funis e etapas (CRM configurável). Uma empresa pode ter vários funis;
+// cada funil tem suas etapas, com cor, tipo (aberta/ganho/perda), ordem e regras.
+export const pipelineStageKindEnum = pgEnum("pipeline_stage_kind", ["open", "won", "lost"]);
+
+export const pipelines = pgTable(
+  "pipelines",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    // O funil padrão não pode ser apagado; recebe os contatos sem funil definido.
+    isDefault: boolean("is_default").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("pipelines_company_idx").on(t.companyId, t.sortOrder)],
+);
+
+export const pipelineStages = pgTable(
+  "pipeline_stages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    pipelineId: uuid("pipeline_id")
+      .notNull()
+      .references(() => pipelines.id, { onDelete: "cascade" }),
+    // Slug estável, guardado em patients.stage. O rótulo muda; a chave não.
+    key: text("key").notNull(),
+    label: text("label").notNull(),
+    // Nome do tom da paleta (ver src/lib/pipelines.ts), não uma classe Tailwind.
+    color: text("color").notNull().default("sky"),
+    kind: pipelineStageKindEnum("kind").notNull().default("open"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    // Etapa do sistema (semeada): não pode ser removida, só renomeada/recolorida.
+    isSystem: boolean("is_system").notNull().default(false),
+    // Ganchos/observações em linguagem de clínica (spec 14.4).
+    automationNote: text("automation_note"),
+    entryRule: text("entry_rule"),
+    exitRule: text("exit_rule"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("pipeline_stages_pipeline_idx").on(t.pipelineId, t.sortOrder)],
+);
+
+export type Pipeline = typeof pipelines.$inferSelect;
+export type PipelineStage = typeof pipelineStages.$inferSelect;
+
+// §14.5 Personalização do painel. Dois escopos: padrão de um papel (role setado,
+// userId nulo) e layout pessoal de um usuário (userId setado, role nulo). tiles =
+// ordem das chaves de bloco (ver src/lib/dashboard.ts).
+export const dashboardLayouts = pgTable(
+  "dashboard_layouts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    role: text("role"),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    tiles: jsonb("tiles").$type<string[]>().notNull().default([]),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("dashboard_layouts_user_idx").on(t.userId),
+    uniqueIndex("dashboard_layouts_role_idx").on(t.companyId, t.role),
+  ],
+);
+export type DashboardLayout = typeof dashboardLayouts.$inferSelect;
+
+// §14.9 Respostas rápidas do inbox. Compartilhadas (da clínica, ownerId nulo) ou
+// pessoais (de um usuário). shortcut = atalho; body pode conter variáveis {{...}}.
+export const quickReplyScopeEnum = pgEnum("quick_reply_scope", ["shared", "personal"]);
+export const quickReplies = pgTable(
+  "quick_replies",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    scope: quickReplyScopeEnum("scope").notNull().default("personal"),
+    ownerId: uuid("owner_id").references(() => users.id, { onDelete: "cascade" }),
+    folder: text("folder"),
+    shortcut: text("shortcut").notNull(),
+    title: text("title"),
+    body: text("body").notNull(),
+    attachmentLabel: text("attachment_label"),
+    attachmentUrl: text("attachment_url"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("quick_replies_company_scope_idx").on(t.companyId, t.scope), index("quick_replies_owner_idx").on(t.ownerId)],
+);
+export type QuickReply = typeof quickReplies.$inferSelect;
+
+// §14.10 Canais e integrações. Uma linha por integração conectada da empresa. As
+// credenciais são write-only: guardamos só um hash e os 4 últimos dígitos, nunca o
+// segredo em claro. externalPending = aguardando aprovação da plataforma externa.
+export const integrationStatusEnum = pgEnum("integration_status", ["not_connected", "pending", "connected", "error"]);
+export const integrations = pgTable(
+  "integrations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    status: integrationStatusEnum("status").notNull().default("not_connected"),
+    // Fase 4: divisão sandbox/live (como os canais de WhatsApp). "sandbox" roda
+    // no DEV sem chamar o provedor; "live" fala com a API real. Só é relevante
+    // para integrações com provedor (ex.: Asaas); as demais ignoram.
+    mode: text("mode").notNull().default("sandbox"),
+    credentialLast4: text("credential_last4"),
+    credentialHash: text("credential_hash"),
+    credentialSetAt: timestamp("credential_set_at", { withTimezone: true }),
+    // Fase 4 §3: segredo da URL do webhook (UUID não adivinhável). O provedor
+    // (Asaas) chama /api/webhooks/asaas/<token>; no sandbox o token autentica a
+    // carga, como o verifyToken dos canais de WhatsApp.
+    webhookToken: text("webhook_token"),
+    externalPending: boolean("external_pending").notNull().default(false),
+    statusDetail: text("status_detail"),
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+    lastTestedAt: timestamp("last_tested_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("integrations_company_key_unique").on(t.companyId, t.key)],
+);
+export type Integration = typeof integrations.$inferSelect;
+
+// Fase 7 §1.5 — eventos de conversão para a Meta Conversions API (atribuição de
+// anúncios). Cada conversão de negócio (Lead = contato novo de marketing, Schedule
+// = consulta agendada, Purchase = cobrança paga) vira um evento. O envio respeita o
+// consentimento do contato: consentimento retirado => "skipped". No DEV o envio é
+// simulado (status "sent"); o envio real depende do token da CAPI da Meta.
+export const capiEventStatusEnum = pgEnum("capi_event_status", ["queued", "sent", "skipped", "failed"]);
+export const metaCapiEvents = pgTable(
+  "meta_capi_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    eventName: text("event_name").notNull(), // Lead | Schedule | Purchase
+    patientId: uuid("patient_id").references(() => patients.id, { onDelete: "set null" }),
+    valueCents: integer("value_cents"),
+    status: capiEventStatusEnum("status").notNull().default("queued"),
+    skipReason: text("skip_reason"),
+    sourceType: text("source_type"), // "contact" | "appointment" | "payment"
+    sourceId: uuid("source_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+  },
+  (t) => [index("meta_capi_company_idx").on(t.companyId, t.createdAt)],
+);
+export type MetaCapiEvent = typeof metaCapiEvents.$inferSelect;
+
+// §14.12 Preferências de notificação. Dois escopos, como o painel: padrão de papel
+// (role setado, userId nulo) e pessoal (userId setado). prefs = mapa evento →
+// { inapp, email }. Horário de silêncio por usuário/papel.
+export const notificationPrefs = pgTable(
+  "notification_prefs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    role: text("role"),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    prefs: jsonb("prefs").$type<Record<string, { inapp: boolean; email: boolean }>>().notNull().default({}),
+    quietEnabled: boolean("quiet_enabled").notNull().default(false),
+    quietStart: text("quiet_start").notNull().default("21:00"),
+    quietEnd: text("quiet_end").notNull().default("07:00"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("notification_prefs_user_idx").on(t.userId),
+    uniqueIndex("notification_prefs_role_idx").on(t.companyId, t.role),
+  ],
+);
+export type NotificationPref = typeof notificationPrefs.$inferSelect;
+
+// Entregas no app (§5 §4.4): a caixa de avisos de cada pessoa. Um aviso nasce de
+// um evento (tarefa atribuída, tarefa vencendo, etc.), respeita a preferência do
+// destinatário para o canal "no app" e some do contador quando é lido. A chave
+// de deduplicação por empresa+pessoa garante idempotência (um aviso por fato,
+// mesmo sob reprocessamento do motor). O canal de e-mail passa pelo mesmo
+// despacho, mas depende de provedor provisionado (ver lib/notify).
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").references(() => clinics.id, { onDelete: "set null" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    event: text("event").notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    href: text("href"),
+    entityType: text("entity_type"),
+    entityId: uuid("entity_id"),
+    dedupeKey: text("dedupe_key").notNull(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("notifications_user_idx").on(t.userId, t.readAt),
+    index("notifications_company_idx").on(t.companyId),
+    uniqueIndex("notifications_dedupe_idx").on(t.companyId, t.userId, t.dedupeKey),
+  ],
+);
+export type Notification = typeof notifications.$inferSelect;
+
+// Políticas de retenção por tipo de dado (spec 14.14): por quanto tempo a
+// clínica guarda cada categoria. O catálogo e o piso legal vivem em lib/lgpd;
+// aqui fica só o valor escolhido pela empresa (0 = guardar indefinidamente).
+export const retentionPolicies = pgTable(
+  "retention_policies",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    dataType: text("data_type").notNull(),
+    months: integer("months").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("retention_policies_company_type_idx").on(t.companyId, t.dataType)],
+);
+export type RetentionPolicy = typeof retentionPolicies.$inferSelect;
+
+// --- Back-office da plataforma (spec 15) ------------------------------------
+// Operadores do Ophex: contas totalmente separadas dos usuários dos inquilinos,
+// com login, sessão e auditoria próprios. Um usuário de inquilino nunca vira
+// operador e um operador nunca aparece na lista de usuários de um inquilino.
+export const platformOperators = pgTable(
+  "platform_operators",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    role: operatorRoleEnum("role").notNull().default("support"),
+    active: boolean("active").notNull().default(true),
+    tokenVersion: integer("token_version").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("platform_operators_email_unique").on(t.email)],
+);
+export type PlatformOperator = typeof platformOperators.$inferSelect;
+
+// Trilha de auditoria imutável do back-office (spec 15.0: tudo auditado, até
+// leituras sensíveis). Separada da auditoria dos inquilinos. targetCompanyId
+// liga a ação ao inquilino afetado quando houver um.
+export const platformAuditLogs = pgTable(
+  "platform_audit_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    operatorId: uuid("operator_id").references(() => platformOperators.id, { onDelete: "set null" }),
+    operatorName: text("operator_name").notNull(),
+    action: text("action").notNull(),
+    targetType: text("target_type"),
+    targetCompanyId: uuid("target_company_id").references(() => companies.id, { onDelete: "set null" }),
+    targetLabel: text("target_label"),
+    reason: text("reason"),
+    detail: text("detail").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("platform_audit_created_idx").on(t.createdAt),
+    index("platform_audit_company_idx").on(t.targetCompanyId),
+  ],
+);
+export type PlatformAuditLog = typeof platformAuditLogs.$inferSelect;
+
+// Catálogo comercial de planos gerido no back-office (spec 15.2). O app do
+// inquilino ainda usa o catálogo estático de lib/billing como fonte de gating;
+// aqui o operador curadoria preço, limites, recursos liberados, duração do
+// teste, plano padrão e aposentadoria. A chave casa com o plano da assinatura.
+export const platformPlans = pgTable(
+  "platform_plans",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    key: text("key").notNull(),
+    name: text("name").notNull(),
+    priceCents: integer("price_cents").notNull().default(0),
+    maxUsers: integer("max_users").notNull().default(1),
+    maxMessages: integer("max_messages").notNull().default(0),
+    maxAi: integer("max_ai").notNull().default(0),
+    maxFiles: integer("max_files").notNull().default(0),
+    // Recursos liberados no plano (chaves do catálogo FEATURE_GATES em lib).
+    features: jsonb("features").$type<string[]>().notNull().default([]),
+    trialDays: integer("trial_days").notNull().default(14),
+    isDefault: boolean("is_default").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+    // Aposentado: some das novas contratações, mas os assinantes atuais ficam.
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("platform_plans_key_unique").on(t.key)],
+);
+export type PlatformPlan = typeof platformPlans.$inferSelect;
+
+// Notas de suporte do back-office (spec 15.5): anotações que o operador registra
+// sobre o atendimento a um inquilino (o que foi feito, combinados, próximos
+// passos). Metadados operacionais, nunca conteúdo clínico. Ligadas à empresa e
+// imutáveis depois de gravadas; a trilha de quem/quando vive no operador.
+export const platformSupportNotes = pgTable(
+  "platform_support_notes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    operatorId: uuid("operator_id").references(() => platformOperators.id, { onDelete: "set null" }),
+    operatorName: text("operator_name").notNull(),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("platform_support_notes_company_idx").on(t.companyId, t.createdAt)],
+);
+export type PlatformSupportNote = typeof platformSupportNotes.$inferSelect;
+
+// Anúncios in-app da plataforma (spec 15.6): comunicados/changelog que o
+// back-office compõe e direciona a planos e/ou papéis dos inquilinos. Alvo vazio
+// = todos. publishedAt nulo = rascunho; archivedAt preenchido = arquivado (sai
+// do ar). O inquilino só vê os publicados, não arquivados e que casam com seu
+// plano e o papel do usuário.
+export const announcementLevelEnum = pgEnum("announcement_level", ["info", "update", "maintenance"]);
+export const platformAnnouncements = pgTable(
+  "platform_announcements",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    level: announcementLevelEnum("level").notNull().default("info"),
+    targetPlans: jsonb("target_plans").$type<string[]>().notNull().default([]),
+    targetRoles: jsonb("target_roles").$type<string[]>().notNull().default([]),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    createdByName: text("created_by_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("platform_announcements_published_idx").on(t.publishedAt)],
+);
+export type PlatformAnnouncement = typeof platformAnnouncements.$inferSelect;
+
+// Feature flags da plataforma (spec 15.6): liberação em etapas e kill-switch, sem
+// deploy. state: off (desligado para todos), cohort (só para os planos/inquilinos
+// alvo), on (ligado para todos), killed (kill-switch — força desligado em todos,
+// vence on/cohort; reverte na hora). tenantLabel, quando preenchido, é o rótulo
+// que o inquilino vê quando o recurso está habilitado para ele (pílula de "em teste").
+export const featureFlagStateEnum = pgEnum("feature_flag_state", ["off", "cohort", "on", "killed"]);
+export const featureFlags = pgTable(
+  "feature_flags",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    key: text("key").notNull(),
+    label: text("label").notNull(),
+    description: text("description").notNull().default(""),
+    state: featureFlagStateEnum("state").notNull().default("off"),
+    targetPlans: jsonb("target_plans").$type<string[]>().notNull().default([]),
+    targetCompanyIds: jsonb("target_company_ids").$type<string[]>().notNull().default([]),
+    tenantLabel: text("tenant_label"),
+    updatedByName: text("updated_by_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("feature_flags_key_unique").on(t.key)],
+);
+export type FeatureFlag = typeof featureFlags.$inferSelect;
+
+// Migrações da plataforma (spec 15.7): o back-office de engenharia acompanha o
+// andamento de migrações de schema/dados, com progresso e a possibilidade de
+// pausar/retomar. A execução de fato mora fora; aqui fica o estado observável.
+export const migrationStateEnum = pgEnum("migration_state", ["pending", "running", "paused", "done", "failed"]);
+export const platformMigrations = pgTable("platform_migrations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  state: migrationStateEnum("state").notNull().default("pending"),
+  progress: integer("progress").notNull().default(0),
+  note: text("note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+export type PlatformMigration = typeof platformMigrations.$inferSelect;
+
+// Operações de dados do back-office (spec 15.7): toda operação direta é guardada,
+// com prévia, motivo obrigatório, auditada e reversível onde dá. O snapshot
+// guarda o estado anterior dos registros afetados para permitir desfazer.
+export const platformDataOps = pgTable(
+  "platform_data_ops",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    kind: text("kind").notNull(),
+    reason: text("reason").notNull(),
+    operatorId: uuid("operator_id").references(() => platformOperators.id, { onDelete: "set null" }),
+    operatorName: text("operator_name").notNull(),
+    affectedCount: integer("affected_count").notNull().default(0),
+    snapshot: jsonb("snapshot").$type<{ id: string; prevStatus: string }[]>().notNull().default([]),
+    reverted: boolean("reverted").notNull().default(false),
+    revertedAt: timestamp("reverted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("platform_data_ops_created_idx").on(t.createdAt)],
+);
+export type PlatformDataOp = typeof platformDataOps.$inferSelect;
+
+// --- Fase 7 §2: Convênios (operadoras de saúde) e planos ---------------------
+// Operadora de saúde da clínica (ex.: Unimed, Bradesco Saúde). ansCode = registro
+// ANS. Escopo de empresa. Os planos pendem da operadora.
+export const insurers = pgTable(
+  "insurers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    ansCode: text("ans_code"),
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("insurers_company_name_unique").on(t.companyId, t.name), index("insurers_company_idx").on(t.companyId)],
+);
+export type Insurer = typeof insurers.$inferSelect;
+
+// Plano/produto de uma operadora (ex.: "Unimed Nacional", "Bradesco Top").
+export const insurancePlans = pgTable(
+  "insurance_plans",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    insurerId: uuid("insurer_id").notNull().references(() => insurers.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    code: text("code"),
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("insurance_plans_insurer_idx").on(t.insurerId), index("insurance_plans_company_idx").on(t.companyId)],
+);
+export type InsurancePlan = typeof insurancePlans.$inferSelect;
+
+// Guia TISS (Fase 7 §2.3): o documento padrão ANS que a clínica emite ao convênio
+// por consulta/procedimento. Tipos: "consulta" (guia de consulta) e "sp_sadt"
+// (serviços/procedimentos). Gerada a partir de um agendamento em convênio: traz o
+// beneficiário (carteirinha/titular), o plano+ANS, a autorização e o profissional,
+// com snapshots para não mudar se o cadastro mudar depois. A transmissão eletrônica
+// ao webservice da operadora depende das credenciais da operadora (fica pendente,
+// como os demais integradores externos); aqui a guia é montada, revisada e emitida.
+export const tissGuideTypeEnum = pgEnum("tiss_guide_type", ["consulta", "sp_sadt"]);
+export const tissGuideStatusEnum = pgEnum("tiss_guide_status", ["draft", "issued", "cancelled"]);
+export const tissGuides = pgTable(
+  "tiss_guides",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").notNull().references(() => clinics.id, { onDelete: "cascade" }),
+    // Número sequencial da guia por empresa (começa em 1).
+    number: integer("number").notNull(),
+    guideType: tissGuideTypeEnum("guide_type").notNull().default("consulta"),
+    appointmentId: uuid("appointment_id").references(() => appointments.id, { onDelete: "set null" }),
+    patientId: uuid("patient_id").notNull().references(() => patients.id, { onDelete: "cascade" }),
+    insurerId: uuid("insurer_id").references(() => insurers.id, { onDelete: "set null" }),
+    insurancePlanId: uuid("insurance_plan_id").references(() => insurancePlans.id, { onDelete: "set null" }),
+    // Snapshots (não mudam se o cadastro mudar depois da emissão).
+    insurerName: text("insurer_name"),
+    planName: text("plan_name"),
+    ansCode: text("ans_code"),
+    authorizationCode: text("authorization_code"),
+    beneficiaryCard: text("beneficiary_card"),
+    beneficiaryName: text("beneficiary_name"),
+    professionalId: uuid("professional_id").references(() => users.id, { onDelete: "set null" }),
+    professionalName: text("professional_name"),
+    totalCents: integer("total_cents").notNull().default(0),
+    status: tissGuideStatusEnum("status").notNull().default("draft"),
+    issuedAt: timestamp("issued_at", { withTimezone: true }),
+    // Lote de faturamento ao convênio (Fase 7 §2.4): nulo até a guia entrar num lote.
+    batchId: uuid("batch_id"),
+    // Valor pago pela operadora na quitação do lote (nulo até conciliar). A glosa
+    // da guia = totalCents - settledCents.
+    settledCents: integer("settled_cents"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdByName: text("created_by_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("tiss_guides_company_idx").on(t.companyId),
+    index("tiss_guides_patient_idx").on(t.patientId),
+    index("tiss_guides_batch_idx").on(t.batchId),
+    uniqueIndex("tiss_guides_company_number_unique").on(t.companyId, t.number),
+  ],
+);
+export type TissGuide = typeof tissGuides.$inferSelect;
+
+// Itens (procedimentos) de uma guia TISS: código TUSS, descrição, quantidade e valor.
+export const tissGuideItems = pgTable(
+  "tiss_guide_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    guideId: uuid("guide_id").notNull().references(() => tissGuides.id, { onDelete: "cascade" }),
+    tussCode: text("tuss_code"),
+    description: text("description").notNull(),
+    quantity: integer("quantity").notNull().default(1),
+    unitCents: integer("unit_cents").notNull().default(0),
+    totalCents: integer("total_cents").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("tiss_guide_items_guide_idx").on(t.guideId)],
+);
+export type TissGuideItem = typeof tissGuideItems.$inferSelect;
+
+// Lote de faturamento ao convênio (Fase 7 §2.4): agrupa as guias emitidas de uma
+// operadora para cobrança. "open" = produzido com as guias anexadas; "sent" =
+// enviado à operadora (a transmissão eletrônica depende das credenciais, fica
+// pendente); "settled" = conciliado contra as guias com o valor pago pela
+// operadora (a diferença entre faturado e pago é a glosa). Cancelar solta as guias.
+export const tissBatchStatusEnum = pgEnum("tiss_batch_status", ["open", "sent", "settled", "cancelled"]);
+export const tissBatches = pgTable(
+  "tiss_batches",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").notNull().references(() => clinics.id, { onDelete: "cascade" }),
+    number: integer("number").notNull(),
+    insurerId: uuid("insurer_id").references(() => insurers.id, { onDelete: "set null" }),
+    insurerName: text("insurer_name"),
+    status: tissBatchStatusEnum("status").notNull().default("open"),
+    // Faturado (soma das guias) e pago (conciliado na quitação). glosa = faturado - pago.
+    totalCents: integer("total_cents").notNull().default(0),
+    settledCents: integer("settled_cents").notNull().default(0),
+    guideCount: integer("guide_count").notNull().default(0),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdByName: text("created_by_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("tiss_batches_company_idx").on(t.companyId),
+    uniqueIndex("tiss_batches_company_number_unique").on(t.companyId, t.number),
+  ],
+);
+export type TissBatch = typeof tissBatches.$inferSelect;
+
 // Paciente, sempre vinculado a uma empresa e a uma clínica.
 export const patients = pgTable(
   "patients",
@@ -826,15 +1536,37 @@ export const patients = pgTable(
     // Dados administrativos do contato 360.
     payerType: payerTypeEnum("payer_type").notNull().default("private"),
     insuranceName: text("insurance_name"),
+    // Fase 7 §2.1: dados estruturados do convênio do paciente (quando payerType=insurance).
+    insurerId: uuid("insurer_id").references(() => insurers.id, { onDelete: "set null" }),
+    insurancePlanId: uuid("insurance_plan_id").references(() => insurancePlans.id, { onDelete: "set null" }),
+    insuranceCardNumber: text("insurance_card_number"),
+    insuranceCardValidThru: text("insurance_card_valid_thru"),
+    insuranceHolderName: text("insurance_holder_name"),
     responsibleName: text("responsible_name"),
     responsiblePhone: text("responsible_phone"),
     consentStatus: consentStatusEnum("consent_status").notNull().default("unknown"),
+    // Finalidade do consentimento (LGPD, Fase 7 §5.1): para que o titular consentiu
+    // (ex.: comunicação/atendimento/compartilhamento). Registrado com data no log.
+    consentPurpose: text("consent_purpose"),
+    consentAt: timestamp("consent_at", { withTimezone: true }),
+    // Estado LGPD (spec 14.14): "anonymized" marca um titular cujos dados
+    // pessoais foram removidos a pedido, preservando a retenção legal (clínica
+    // e financeira). O registro passa a exibir o estado restrito, não os dados.
+    lgpdStatus: lgpdStatusEnum("lgpd_status").notNull().default("active"),
+    anonymizedAt: timestamp("anonymized_at", { withTimezone: true }),
     // Arquivamento: esconde das listas ativas mas preserva o histórico.
     archivedAt: timestamp("archived_at", { withTimezone: true }),
-    stage: patientStageEnum("stage").notNull().default("lead"),
+    // Funil do contato (spec 14.4). Nulo = funil padrão da empresa.
+    pipelineId: uuid("pipeline_id").references(() => pipelines.id, { onDelete: "set null" }),
+    // Chave da etapa (slug) dentro do funil. Texto livre para permitir etapas
+    // personalizadas; sempre casa com uma pipeline_stages.key existente.
+    stage: text("stage").notNull().default("lead"),
     // Posição manual do cartão dentro da etapa no funil (menor = mais no topo).
     sortOrder: integer("sort_order").notNull().default(0),
     source: text("source"),
+    // Motivo da perda (§6.2): preenchido quando o contato entra numa etapa do tipo
+    // "perda"; limpo ao sair dela. Alimenta o relatório de perdas por motivo.
+    lossReason: text("loss_reason"),
     // Valores de campos personalizados (spec 14.4): mapa chave-do-campo → valor
     // guardado como texto. As definições vivem em customFields.
     customValues: jsonb("custom_values").$type<Record<string, string>>(),
@@ -844,6 +1576,7 @@ export const patients = pgTable(
     index("patients_company_idx").on(t.companyId),
     index("patients_clinic_idx").on(t.clinicId),
     index("patients_stage_order_idx").on(t.stage, t.sortOrder),
+    index("patients_pipeline_idx").on(t.pipelineId),
   ],
 );
 
@@ -866,6 +1599,14 @@ export const appointments = pgTable(
     serviceId: uuid("service_id").references(() => services.id, { onDelete: "set null" }),
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
     endsAt: timestamp("ends_at", { withTimezone: true }),
+    // Evento espelhado na agenda do Google do profissional (Fase 7 §1.4). Nulo =
+    // ainda não sincronizado (ou profissional sem agenda conectada).
+    externalEventId: text("external_event_id"),
+    // Faturamento particular x convênio por consulta (Fase 7 §2.2). Default "private";
+    // em convênio guarda o plano e a autorização usados nesta consulta/procedimento.
+    payerType: payerTypeEnum("payer_type").notNull().default("private"),
+    insurancePlanId: uuid("insurance_plan_id").references(() => insurancePlans.id, { onDelete: "set null" }),
+    authorizationCode: text("authorization_code"),
     status: apptStatusEnum("status").notNull().default("scheduled"),
     reason: text("reason"),
     // Detalhe da consulta (spec 7.2): motivo do cancelamento, chegada/check-in e
@@ -873,12 +1614,81 @@ export const appointments = pgTable(
     canceledReason: text("canceled_reason"),
     checkInAt: timestamp("check_in_at", { withTimezone: true }),
     adminNote: text("admin_note"),
+    // Série recorrente (spec 7 / 14.8): consultas criadas em um mesmo lote
+    // recorrente compartilham este id para serem reconhecidas e geridas juntas.
+    seriesId: uuid("series_id"),
+    // Origem do agendamento: balcão (staff) ou página pública de autoagendamento.
+    bookedOnline: boolean("booked_online").notNull().default(false),
+    // Token da página de autoatendimento do paciente (/consulta/<token>): confirma,
+    // remarca ou cancela sem login. Único; nulo para consultas sem link público.
+    publicToken: text("public_token"),
+    // Campos personalizados do agendamento (spec 14.4 / Fase 6.1): chaves = key das
+    // definições em customFields com entity='appointment'; valores guardados como texto.
+    customValues: jsonb("custom_values").$type<Record<string, string>>(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index("appts_company_idx").on(t.companyId),
     index("appts_clinic_idx").on(t.clinicId),
     index("appts_starts_idx").on(t.startsAt),
+    index("appts_series_idx").on(t.seriesId),
+    uniqueIndex("appts_public_token_unique").on(t.publicToken),
+  ],
+);
+
+// Etiquetas (tags) de contato (spec 14.4): rótulos reutilizáveis, por empresa,
+// aplicados a qualquer contato e usados para filtrar o funil e as listas.
+export const tags = pgTable(
+  "tags",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    color: text("color").notNull().default("#64748b"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("tags_company_name_unique").on(t.companyId, t.name)],
+);
+export const patientTags = pgTable(
+  "patient_tags",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id").notNull().references(() => patients.id, { onDelete: "cascade" }),
+    tagId: uuid("tag_id").notNull().references(() => tags.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("patient_tags_unique").on(t.patientId, t.tagId), index("patient_tags_tag_idx").on(t.tagId)],
+);
+
+// Lista de espera (spec 7): um contato aguardando uma vaga mais cedo. Fica
+// "waiting" até o balcão marcá-lo em um horário (vira "scheduled", apontando a
+// consulta criada) ou removê-lo da fila ("removed").
+export const waitlistStatusEnum = pgEnum("waitlist_status", ["waiting", "scheduled", "removed"]);
+export const appointmentWaitlist = pgTable(
+  "appointment_waitlist",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").notNull().references(() => clinics.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id").notNull().references(() => patients.id, { onDelete: "cascade" }),
+    // Profissional e serviço preferidos (opcionais): ajudam a encaixar a vaga.
+    doctorId: uuid("doctor_id").references(() => users.id, { onDelete: "set null" }),
+    serviceId: uuid("service_id").references(() => services.id, { onDelete: "set null" }),
+    // Preferência de período em texto livre ("manhãs", "a partir de 10/03").
+    preference: text("preference"),
+    note: text("note"),
+    status: waitlistStatusEnum("status").notNull().default("waiting"),
+    // Consulta criada ao encaixar a vaga (quando status = scheduled).
+    scheduledApptId: uuid("scheduled_appt_id").references(() => appointments.id, { onDelete: "set null" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("waitlist_company_idx").on(t.companyId),
+    index("waitlist_clinic_status_idx").on(t.clinicId, t.status),
+    index("waitlist_patient_idx").on(t.patientId),
   ],
 );
 
@@ -913,6 +1723,11 @@ export const encounters = pgTable(
     // Sinais vitais do template (peso, altura, PA, FC, etc.) como mapa chave→valor;
     // as faixas de normalidade e o destaque de fora-da-faixa vivem em lib/vitals.
     vitals: jsonb("vitals").$type<Record<string, string>>(),
+    // Retorno recomendado (Fase 5 §2.3): o médico define "retorno em N dias" na
+    // conduta. O prazo do retorno é happenedAt + returnInDays; o motor de
+    // automação dispara o aviso de retorno conforme esse prazo se aproxima. Nulo
+    // = sem retorno recomendado.
+    returnInDays: integer("return_in_days"),
     signedAt: timestamp("signed_at", { withTimezone: true }),
     signedBy: uuid("signed_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -1058,6 +1873,57 @@ export const prescriptionTemplates = pgTable(
   },
   (t) => [index("rxtpl_company_idx").on(t.companyId)],
 );
+
+// Documentos clínicos a partir de modelos editáveis (Fase 7 §4.4): atestados,
+// declarações, relatórios/laudos. O modelo tem um corpo com marcadores
+// ({{paciente}}, {{data}}, {{profissional}}, {{clinica}}) preenchidos ao emitir; o
+// profissional edita o texto antes de emitir. Impresso ou enviado; os que exigem
+// assinatura legal vão ao Memed/ICP-Brasil (mesmo fluxo da receita: fica pendente
+// até o provedor confirmar; a assinatura real depende das credenciais).
+export const docTemplateKindEnum = pgEnum("doc_template_kind", ["certificate", "declaration", "report", "other"]);
+export const documentTemplates = pgTable(
+  "document_templates",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    kind: docTemplateKindEnum("kind").notNull().default("certificate"),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    active: boolean("active").notNull().default(true),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdByName: text("created_by_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("doc_templates_company_idx").on(t.companyId)],
+);
+export type DocumentTemplate = typeof documentTemplates.$inferSelect;
+
+// Documento clínico emitido para um paciente (corpo já renderizado/editado).
+export const clinicalDocStatusEnum = pgEnum("clinical_doc_status", ["issued", "signature_pending", "signed", "signature_failed", "cancelled"]);
+export const clinicalDocuments = pgTable(
+  "clinical_documents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").notNull().references(() => clinics.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id").notNull().references(() => patients.id, { onDelete: "cascade" }),
+    templateId: uuid("template_id").references(() => documentTemplates.id, { onDelete: "set null" }),
+    kind: docTemplateKindEnum("kind").notNull().default("certificate"),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    status: clinicalDocStatusEnum("status").notNull().default("issued"),
+    issuedBy: uuid("issued_by").references(() => users.id, { onDelete: "set null" }),
+    issuedByName: text("issued_by_name"),
+    signatureProvider: text("signature_provider"),
+    signatureRef: text("signature_ref"),
+    signatureError: text("signature_error"),
+    signedAt: timestamp("signed_at", { withTimezone: true }),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("clinical_docs_patient_idx").on(t.patientId, t.createdAt), index("clinical_docs_company_idx").on(t.companyId)],
+);
+export type ClinicalDocument = typeof clinicalDocuments.$inferSelect;
 
 // Pedido de exame (spec 8.4). Pode ser um exame ou um painel; liga-se ao
 // atendimento de origem. O resultado (arquivo/valores) fica em examResults.
@@ -1234,12 +2100,179 @@ export const timeBlocks = pgTable(
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
     endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
     reason: text("reason"),
+    // Origem do bloqueio (Fase 7 §1.4). "manual" = criado na clínica; "google_calendar"
+    // = evento ocupado espelhado da agenda externa do profissional (mantém a clínica
+    // livre do conflito sem o profissional recriar). externalEventId amarra ao evento
+    // do Google para atualizar/remover quando ele muda.
+    source: text("source").notNull().default("manual"),
+    externalEventId: text("external_event_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index("block_doctor_idx").on(t.doctorId, t.startsAt)],
+  (t) => [
+    index("block_doctor_idx").on(t.doctorId, t.startsAt),
+    uniqueIndex("time_blocks_external_event_unique").on(t.companyId, t.externalEventId),
+  ],
 );
 
 // Conversa de WhatsApp (inbox compartilhado da clínica).
+// Canal/número oficial de WhatsApp (Meta Cloud API) conectado por uma clínica
+// (spec Fase 2 §1). Mais de um número por clínica, cada um rotulado. "mode"
+// distingue o sandbox (testável no DEV) do número real (live). O token nunca é
+// guardado em texto puro: hash + últimos 4, como as integrações.
+export const waChannelStatusEnum = pgEnum("wa_channel_status", ["not_connected", "pending", "connected", "error"]);
+export const whatsappChannels = pgTable(
+  "whatsapp_channels",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").references(() => clinics.id, { onDelete: "set null" }),
+    label: text("label").notNull(),
+    mode: text("mode").notNull().default("sandbox"), // "sandbox" | "live"
+    phoneNumberId: text("phone_number_id"),
+    displayPhone: text("display_phone"),
+    wabaId: text("waba_id"),
+    accessTokenLast4: text("access_token_last4"),
+    accessTokenHash: text("access_token_hash"),
+    verifyToken: text("verify_token"),
+    status: waChannelStatusEnum("status").notNull().default("not_connected"),
+    statusDetail: text("status_detail"),
+    // Roteamento por número (§4.5): qual setor atende dentro e fora do horário
+    // comercial. Nulo = cai na fila geral da empresa (distribuição padrão).
+    businessTeamId: uuid("business_team_id").references(() => teams.id, { onDelete: "set null" }),
+    afterTeamId: uuid("after_team_id").references(() => teams.id, { onDelete: "set null" }),
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("wa_channels_company_idx").on(t.companyId),
+    uniqueIndex("wa_channels_company_label_unique").on(t.companyId, t.label),
+  ],
+);
+
+// Modelos de mensagem (Fase 2 §1.6). Fora da janela de 24h, só um modelo
+// aprovado pode reabrir a conversa. No live, a Meta aprova; no sandbox, a
+// submissão aprova na hora para exercitar o fluxo no DEV.
+export const waTemplateStatusEnum = pgEnum("wa_template_status", ["draft", "pending", "approved", "rejected"]);
+export const waTemplateCategoryEnum = pgEnum("wa_template_category", ["utility", "marketing", "authentication"]);
+export const whatsappTemplates = pgTable(
+  "whatsapp_templates",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    name: text("name").notNull(), // identificador do modelo (ex.: lembrete_consulta)
+    category: waTemplateCategoryEnum("category").notNull().default("utility"),
+    language: text("language").notNull().default("pt_BR"),
+    bodyText: text("body_text").notNull(), // corpo com {{1}}, {{2}} ... (variáveis da Meta)
+    status: waTemplateStatusEnum("status").notNull().default("draft"),
+    statusDetail: text("status_detail"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("wa_templates_company_idx").on(t.companyId),
+    uniqueIndex("wa_templates_company_name_unique").on(t.companyId, t.name),
+  ],
+);
+
+// --- Fase 5 §5: Campanhas segmentadas ---------------------------------------
+// Público (segmento dinâmico): um conjunto de contatos descrito por critérios,
+// avaliado ao vivo (nunca uma lista congelada), para que uma campanha sempre
+// alcance quem casa com os critérios HOJE. A definição vive em JSON e é
+// interpretada por lib/segments. Escopo de empresa; clínica opcional.
+export const segments = pgTable(
+  "segments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").references(() => clinics.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    definition: jsonb("definition").$type<Record<string, unknown>>().notNull().default({}),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("segments_company_idx").on(t.companyId)],
+);
+export type Segment = typeof segments.$inferSelect;
+
+// Canal e estado de uma campanha. Um disparo único (não recorrente) a um público.
+export const campaignChannelEnum = pgEnum("campaign_channel", ["whatsapp", "email"]);
+export const campaignStatusEnum = pgEnum("campaign_status", ["draft", "scheduled", "sending", "sent", "canceled"]);
+export const campaigns = pgTable(
+  "campaigns",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").references(() => clinics.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    channel: campaignChannelEnum("channel").notNull().default("whatsapp"),
+    // WhatsApp: modelo aprovado (marketing) obrigatório fora da janela de 24h.
+    templateId: uuid("template_id").references(() => whatsappTemplates.id, { onDelete: "set null" }),
+    // E-mail: assunto + corpo. WhatsApp sem modelo: corpo livre (só dentro da janela).
+    subject: text("subject"),
+    body: text("body").notNull().default(""),
+    segmentId: uuid("segment_id").references(() => segments.id, { onDelete: "set null" }),
+    // Fotografia da definição do público no momento do disparo (auditoria).
+    segmentSnapshot: jsonb("segment_snapshot").$type<Record<string, unknown>>(),
+    status: campaignStatusEnum("status").notNull().default("draft"),
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("campaigns_company_idx").on(t.companyId), index("campaigns_status_idx").on(t.status)],
+);
+export type Campaign = typeof campaigns.$inferSelect;
+
+// Estado de entrega por destinatário. queued -> sent/skipped/failed; replied
+// quando o contato responde. "skipped" guarda o motivo (opt-out, sem telefone).
+export const campaignRecipientStatusEnum = pgEnum("campaign_recipient_status", [
+  "queued",
+  "sent",
+  "delivered",
+  "failed",
+  "skipped",
+  "replied",
+]);
+export const campaignRecipients = pgTable(
+  "campaign_recipients",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    campaignId: uuid("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id").notNull().references(() => patients.id, { onDelete: "cascade" }),
+    toAddress: text("to_address"), // telefone ou e-mail usado no envio
+    status: campaignRecipientStatusEnum("status").notNull().default("queued"),
+    skipReason: text("skip_reason"),
+    providerMessageId: text("provider_message_id"),
+    conversationId: uuid("conversation_id").references(() => waConversations.id, { onDelete: "set null" }),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    repliedAt: timestamp("replied_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("campaign_recipients_campaign_idx").on(t.campaignId, t.status),
+    uniqueIndex("campaign_recipients_unique").on(t.campaignId, t.patientId),
+  ],
+);
+export type CampaignRecipient = typeof campaignRecipients.$inferSelect;
+
+// Tipo e status de entrega de uma mensagem de WhatsApp (Fase 2). O status só é
+// significativo para mensagens de saída: queued -> sent -> delivered -> read, ou
+// failed. Entrada chega já "delivered".
+export const waMsgTypeEnum = pgEnum("wa_msg_type", ["text", "image", "audio", "document"]);
+export const waMsgStatusEnum = pgEnum("wa_msg_status", ["queued", "sent", "delivered", "read", "failed"]);
+// Situação da conversa no inbox (§2.7): aberta (precisa de atenção) ou resolvida.
+export const waConvStatusEnum = pgEnum("wa_conv_status", ["open", "resolved"]);
+
+// Fase 7 §1: o inbox deixa de ser só WhatsApp. Uma conversa carrega a plataforma
+// por onde acontece; o histórico por contato é único entre canais (§1.3). Valor
+// padrão "whatsapp" mantém todas as conversas existentes como estão.
+export const convPlatformEnum = pgEnum("conv_platform", ["whatsapp", "instagram", "email"]);
+
 export const waConversations = pgTable(
   "wa_conversations",
   {
@@ -1250,18 +2283,91 @@ export const waConversations = pgTable(
     clinicId: uuid("clinic_id")
       .notNull()
       .references(() => clinics.id, { onDelete: "cascade" }),
+    // Plataforma do canal desta conversa (Fase 7 §1). whatsapp usa phone +
+    // whatsappChannels; instagram usa externalId (@usuário/ID do remetente) e
+    // channelId fica nulo (a conexão vive em integrations, key "instagram").
+    platform: convPlatformEnum("platform").notNull().default("whatsapp"),
+    // Identificador do contato na plataforma quando não é telefone (Instagram:
+    // o scoped user-id/@usuário do remetente). Nulo no WhatsApp.
+    externalId: text("external_id"),
+    // Número oficial por onde esta conversa acontece (Fase 2). Nulo = conversa
+    // antiga/sem canal definido; o envio usa o número conectado padrão.
+    channelId: uuid("channel_id").references(() => whatsappChannels.id, { onDelete: "set null" }),
     patientId: uuid("patient_id").references(() => patients.id, { onDelete: "set null" }),
     contactName: text("contact_name").notNull(),
-    phone: text("phone").notNull(),
+    // No WhatsApp é o telefone; no Instagram fica nulo (o identificador é externalId).
+    phone: text("phone"),
+    // Responsável pela conversa (spec §17: lead sem dono cai na fila "sem
+    // responsável"; a regra de distribuição atribui). Nulo = sem responsável.
+    assigneeId: uuid("assignee_id").references(() => users.id, { onDelete: "set null" }),
+    // Setor/equipe responsável (§4.2/§4.4). Nulo = sem setor definido.
+    assignedTeamId: uuid("assigned_team_id").references(() => teams.id, { onDelete: "set null" }),
     lastMessageAt: timestamp("last_message_at", { withTimezone: true }).defaultNow().notNull(),
+    // Fim da janela de 24h de atendimento (Fase 2 §1.5): última mensagem recebida
+    // do contato + 24h. Fora dela, só modelos aprovados iniciam a conversa.
+    windowExpiresAt: timestamp("window_expires_at", { withTimezone: true }),
     unread: boolean("unread").notNull().default(false),
+    // Atendimento humano assumido (§6.3): quando true, o runtime de IA NÃO
+    // responde — um atendente assumiu. Devolver para a IA volta a false.
+    aiPaused: boolean("ai_paused").notNull().default(false),
+    // Cursor do chatbot de menu (§7.3): nó atual do fluxo nesta conversa.
+    chatbotNodeId: text("chatbot_node_id"),
+    // Situação no inbox (§2.7). Uma mensagem recebida reabre a conversa resolvida.
+    status: waConvStatusEnum("status").notNull().default("open"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index("wac_company_idx").on(t.companyId),
     index("wac_clinic_idx").on(t.clinicId),
+    index("wac_assignee_idx").on(t.assigneeId),
   ],
 );
+
+// Notas internas da conversa (§2.6): visíveis só para a equipe, nunca enviadas
+// ao paciente. Ficam separadas das mensagens de WhatsApp.
+export const waConversationNotes = pgTable(
+  "wa_conversation_notes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    conversationId: uuid("conversation_id").notNull().references(() => waConversations.id, { onDelete: "cascade" }),
+    authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
+    authorName: text("author_name").notNull(),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("wacn_conv_idx").on(t.conversationId)],
+);
+
+// Etiquetas da conversa (§2.4/§4.1): reutiliza as tags da empresa.
+export const waConversationTags = pgTable(
+  "wa_conversation_tags",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+    conversationId: uuid("conversation_id").notNull().references(() => waConversations.id, { onDelete: "cascade" }),
+    tagId: uuid("tag_id").notNull().references(() => tags.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("wa_conversation_tags_unique").on(t.conversationId, t.tagId), index("wact_tag_idx").on(t.tagId)],
+);
+
+// Regra de distribuição de leads por empresa (spec §17). manual: cai sem
+// responsável até alguém assumir; fixed: sempre a mesma pessoa; round_robin:
+// rodízio entre quem tem acesso ao inbox. rrCursor é o ponteiro do rodízio.
+export const assignmentModeEnum = pgEnum("assignment_mode", ["manual", "round_robin", "fixed"]);
+export const assignmentSettings = pgTable("assignment_settings", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  companyId: uuid("company_id")
+    .notNull()
+    .references(() => companies.id, { onDelete: "cascade" })
+    .unique(),
+  mode: assignmentModeEnum("mode").notNull().default("manual"),
+  fixedUserId: uuid("fixed_user_id").references(() => users.id, { onDelete: "set null" }),
+  rrCursor: integer("rr_cursor").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+export type AssignmentSettings = typeof assignmentSettings.$inferSelect;
 
 export const waMessages = pgTable(
   "wa_messages",
@@ -1273,11 +2379,30 @@ export const waMessages = pgTable(
     conversationId: uuid("conversation_id")
       .notNull()
       .references(() => waConversations.id, { onDelete: "cascade" }),
+    // Número por onde a mensagem saiu/entrou (Fase 2). Nulo nas mensagens antigas.
+    channelId: uuid("channel_id").references(() => whatsappChannels.id, { onDelete: "set null" }),
     direction: waDirectionEnum("direction").notNull(),
+    // Atendente humano que enviou a mensagem (§6.3): preenchido só nos envios pela
+    // caixa de entrada; nulo nas saídas de IA/automação e em todas as entradas.
+    // Permite medir tempo de resposta e conversas atendidas por pessoa.
+    senderUserId: uuid("sender_user_id").references(() => users.id, { onDelete: "set null" }),
+    kind: waMsgTypeEnum("kind").notNull().default("text"),
     body: text("body").notNull(),
+    // Mídia (Fase 2 §1.7): quando kind != text, aponta o arquivo guardado por
+    // inquilino. mediaType é o MIME; fileName o nome exibido do documento.
+    mediaUrl: text("media_url"),
+    mediaType: text("media_type"),
+    fileName: text("file_name"),
+    // Entrega (Fase 2 §1.4): id da mensagem no provedor e status de entrega.
+    providerMessageId: text("provider_message_id"),
+    status: waMsgStatusEnum("status").notNull().default("sent"),
+    statusDetail: text("status_detail"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index("wam_conv_idx").on(t.conversationId)],
+  (t) => [
+    index("wam_conv_idx").on(t.conversationId),
+    index("wam_provider_idx").on(t.providerMessageId),
+  ],
 );
 
 // Cobrança (pagamento do paciente).
@@ -1325,10 +2450,18 @@ export const payments = pgTable(
     // Conciliação (spec 9.2): a qual lote de repasse do provedor este pagamento
     // foi conciliado. Nulo = recebido no app mas ainda não conciliado.
     settlementId: uuid("settlement_id").references((): AnyPgColumn => settlements.id, { onDelete: "set null" }),
+    // Fase 4 Asaas: id da cobrança no provedor e a URL do link de pagamento
+    // (fatura). No sandbox são determinísticos ("asaas-<uuid>"); em live vêm da
+    // API. provider guarda de onde a cobrança nasceu (asaas) e asaasMode o modo.
+    asaasChargeId: text("asaas_charge_id"),
+    asaasInvoiceUrl: text("asaas_invoice_url"),
+    provider: text("provider"),
+    asaasMode: text("asaas_mode"),
   },
   (t) => [
     index("pay_company_idx").on(t.companyId),
     index("pay_clinic_idx").on(t.clinicId),
+    index("pay_asaas_charge_idx").on(t.asaasChargeId),
   ],
 );
 
@@ -1404,6 +2537,11 @@ export const subscriptions = pgTable(
     cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
     canceledAt: timestamp("canceled_at", { withTimezone: true }),
     pastDueSince: timestamp("past_due_since", { withTimezone: true }),
+    // Faturamento da plataforma (spec 15.3): crédito/desconto aplicado pela
+    // operação (centavos, reduz o valor cobrado) e o estágio de cobrança (dunning)
+    // de um pagamento falho — 0 = em dia; a escada vive em lib/platform/billing.
+    discountCents: integer("discount_cents").notNull().default(0),
+    dunningStage: integer("dunning_stage").notNull().default(0),
     // Meio de pagamento em arquivo (marca + 4 últimos dígitos; token real no Stripe).
     paymentBrand: text("payment_brand"),
     paymentLast4: text("payment_last4"),
@@ -1590,12 +2728,61 @@ export const automationRuns = pgTable(
     // Tentativas já feitas de reprocessar um passo falho, e se escalou para humano.
     retryCount: integer("retry_count").notNull().default(0),
     escalated: boolean("escalated").notNull().default(false),
+    // Fase 5: chave de origem da inscrição (ex.: appointmentId no no-show,
+    // encounterId no pós-consulta, paymentId no pagamento, patientId:ano no
+    // aniversário). Torna a inscrição idempotente — um mesmo gatilho inscreve o
+    // contato uma única vez, mesmo sob ticks repetidos. Nulo em execuções antigas.
+    sourceKey: text("source_key"),
+    // Posição atual na sequência (índice do próximo passo a rodar).
+    stepIndex: integer("step_index").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index("auto_runs_automation_idx").on(t.automationId, t.createdAt),
     index("auto_runs_company_idx").on(t.companyId, t.createdAt),
+    uniqueIndex("auto_runs_source_unique").on(t.companyId, t.automationId, t.sourceKey),
+  ],
+);
+
+// Fase 5: fila de trabalhos do motor de automação, apoiada no Postgres (sem
+// processo worker separado; um endpoint de tick processa o que está vencido).
+// status: pending (agendado), done (executado), skipped (não aplicável na hora,
+// ex.: opt-out/janela), failed (esgotou as tentativas), canceled.
+export const automationJobStatusEnum = pgEnum("automation_job_status", ["pending", "done", "skipped", "failed", "canceled"]);
+
+export const automationJobs = pgTable(
+  "automation_jobs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    clinicId: uuid("clinic_id").references(() => clinics.id, { onDelete: "set null" }),
+    // Tipo do trabalho, ex.: "reminder.appointment", "reminder.return",
+    // "reminder.birthday", "sequence.step".
+    kind: text("kind").notNull(),
+    runAt: timestamp("run_at", { withTimezone: true }).notNull(),
+    status: automationJobStatusEnum("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    maxAttempts: integer("max_attempts").notNull().default(5),
+    // Chave idempotente: impede enfileirar/enviar o mesmo lembrete duas vezes,
+    // mesmo sob reinícios. Única por empresa.
+    dedupeKey: text("dedupe_key").notNull(),
+    // Referência de origem (consulta, contato, automação...).
+    refType: text("ref_type"),
+    refId: uuid("ref_id"),
+    automationId: uuid("automation_id").references(() => automations.id, { onDelete: "cascade" }),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    lastError: text("last_error"),
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("automation_jobs_dedupe_unique").on(t.companyId, t.dedupeKey),
+    index("automation_jobs_due_idx").on(t.status, t.runAt),
   ],
 );
 
@@ -1823,6 +3010,9 @@ export const tasks = pgTable(
     dueAt: timestamp("due_at", { withTimezone: true }),
     // Responsável atual (nulo = não atribuída; aparece como "sem responsável").
     assigneeId: uuid("assignee_id").references(() => users.id, { onDelete: "set null" }),
+    // Fase 5 §4.1: equipe responsável (fila da equipe). Uma tarefa pode ser
+    // atribuída a uma pessoa OU a uma equipe. Nulo = sem equipe.
+    assignedTeamId: uuid("assigned_team_id").references(() => teams.id, { onDelete: "set null" }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     // Origem: pessoa, automação, evento clínico ou sistema. sourceLabel descreve
     // a origem para o rótulo "criada por ..." no cartão.
@@ -2155,6 +3345,12 @@ export const aiUsageEvents = pgTable(
     agentName: text("agent_name").notNull(),
     channel: aiUsageChannelEnum("channel").notNull(),
     modelTier: aiModelTierEnum("model_tier").notNull(),
+    // §10.1 roteamento multi-provedor: qual provedor/modelo o roteador escolheu
+    // (o mais barato capaz para o nível da tarefa). Nulo nos eventos antigos.
+    provider: text("provider"),
+    model: text("model"),
+    // §10.2 cache de resposta: marca um turno servido do cache (custo zero).
+    cached: boolean("cached").notNull().default(false),
     requests: integer("requests").notNull().default(1),
     costCents: integer("cost_cents").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -2163,6 +3359,26 @@ export const aiUsageEvents = pgTable(
     index("ai_usage_company_created_idx").on(t.companyId, t.createdAt),
     index("ai_usage_agent_idx").on(t.agentId),
   ],
+);
+
+// §10.2 Cache de respostas da IA: evita gastar tokens repetindo a mesma pergunta.
+// Uma linha por (empresa, agente, chave normalizada da pergunta). Só guarda
+// respostas informativas (sem ação/handoff). TTL aplicado na leitura.
+export const aiResponseCache = pgTable(
+  "ai_response_cache",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    agentId: uuid("agent_id").references(() => aiAgents.id, { onDelete: "cascade" }),
+    promptKey: text("prompt_key").notNull(),
+    response: text("response").notNull(),
+    hits: integer("hits").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("ai_cache_company_agent_key_unique").on(t.companyId, t.agentId, t.promptKey)],
 );
 
 // Conversas atendidas pela IA em produção (spec 11.5). Cada linha = uma conversa
@@ -2182,6 +3398,9 @@ export const aiConversations = pgTable(
     agentId: uuid("agent_id").references(() => aiAgents.id, { onDelete: "set null" }),
     agentName: text("agent_name").notNull(),
     channel: aiUsageChannelEnum("channel").notNull(),
+    // Conversa do inbox (Fase 2) que esta linha de monitoramento espelha, quando
+    // foi atendida AO VIVO pelo runtime do agente. Nulo nas conversas semeadas.
+    waConversationId: uuid("wa_conversation_id").references((): AnyPgColumn => waConversations.id, { onDelete: "set null" }),
     contactName: text("contact_name").notNull(),
     outcome: aiConversationOutcomeEnum("outcome").notNull(),
     handoffReason: text("handoff_reason"),
@@ -2202,6 +3421,7 @@ export const aiConversations = pgTable(
   (t) => [
     index("ai_conv_company_started_idx").on(t.companyId, t.startedAt),
     index("ai_conv_outcome_idx").on(t.outcome),
+    index("ai_conv_wa_idx").on(t.waConversationId),
   ],
 );
 

@@ -2,16 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { STAGE_ORDER, stageLabel, stageBar, type Stage } from "@/lib/stages";
 import { reorderPatients } from "@/lib/actions/patients";
 import { IconChevron } from "@/components/icons";
 
+// Etapa dinâmica do funil (vinda do editor §14.4): chave estável + rótulo + cor.
+type StageDef = { key: string; label: string; dot: string };
+type Stage = string;
+
+type Tag = { id: string; name: string; color: string };
 type Card = {
   id: string;
   name: string;
   source: string | null;
   clinicName: string;
   stage: Stage;
+  tags?: Tag[];
 };
 
 type DragState = {
@@ -58,7 +63,8 @@ function reorder(cards: Card[], id: string, toStage: Stage, toIndex: number): Ca
   return out;
 }
 
-export default function FunilBoard({ initial }: { initial: Card[] }) {
+export default function FunilBoard({ initial, stages }: { initial: Card[]; stages: StageDef[] }) {
+  const labelOf = useCallback((k: string) => stages.find((s) => s.key === k)?.label ?? k, [stages]);
   const [cards, setCards] = useState<Card[]>(initial);
   // While dragging, the board renders from this reordered copy so the drop
   // position is visible live; it is null when nothing is being dragged.
@@ -273,10 +279,11 @@ export default function FunilBoard({ initial }: { initial: Card[] }) {
         className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2 lg:grid lg:grid-cols-5 lg:snap-none lg:overflow-visible lg:pb-0"
         style={ghost ? { userSelect: "none" } : undefined}
       >
-        {STAGE_ORDER.map((stage, i) => {
+        {stages.map((sd, i) => {
+          const stage = sd.key;
           const items = view.filter((c) => c.stage === stage);
-          const prev = STAGE_ORDER[i - 1];
-          const next = STAGE_ORDER[i + 1];
+          const prev = stages[i - 1]?.key;
+          const next = stages[i + 1]?.key;
           const isOver = overStage === stage;
           return (
             <div
@@ -288,8 +295,8 @@ export default function FunilBoard({ initial }: { initial: Card[] }) {
             >
               <div className="mb-2.5 flex items-center justify-between px-1.5 pt-1">
                 <span className="flex items-center gap-2 text-[12px] font-semibold text-ink">
-                  <span className={`h-2 w-2 rounded-full ${stageBar[stage]}`} />
-                  {stageLabel[stage]}
+                  <span className={`h-2 w-2 rounded-full ${sd.dot}`} />
+                  {sd.label}
                 </span>
                 <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-bold text-muted shadow-[var(--shadow-card)]">
                   {items.length}
@@ -318,13 +325,20 @@ export default function FunilBoard({ initial }: { initial: Card[] }) {
                       <div className="mt-1.5 truncate pl-[42px] text-[11px] text-faint">
                         {p.source ? p.source : p.clinicName}
                       </div>
+                      {p.tags && p.tags.length > 0 ? (
+                        <div className="mt-1.5 flex flex-wrap gap-1 pl-[42px]" data-card-tags>
+                          {p.tags.map((t) => (
+                            <span key={t.id} className="rounded-full px-1.5 py-0.5 text-[10px] font-medium text-white" style={{ backgroundColor: t.color }}>{t.name}</span>
+                          ))}
+                        </div>
+                      ) : null}
                       <div className="mt-2.5 flex items-center justify-between border-t border-line pt-2">
                         {prev ? (
                           <button
                             type="button"
                             onClick={() => moveStage(p.id, prev)}
-                            title={`Mover para ${stageLabel[prev]}`}
-                            aria-label={`Mover ${p.name} para ${stageLabel[prev]}`}
+                            title={`Mover para ${labelOf(prev)}`}
+                            aria-label={`Mover ${p.name} para ${labelOf(prev)}`}
                             className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint hover:border-brand-100 hover:bg-brand-50 hover:text-brand"
                           >
                             <IconChevron className="h-4 w-4 rotate-180" />
@@ -336,8 +350,8 @@ export default function FunilBoard({ initial }: { initial: Card[] }) {
                           <button
                             type="button"
                             onClick={() => moveStage(p.id, next)}
-                            title={`Mover para ${stageLabel[next]}`}
-                            aria-label={`Mover ${p.name} para ${stageLabel[next]}`}
+                            title={`Mover para ${labelOf(next)}`}
+                            aria-label={`Mover ${p.name} para ${labelOf(next)}`}
                             className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint hover:border-brand-100 hover:bg-brand-50 hover:text-brand"
                           >
                             <IconChevron className="h-4 w-4" />

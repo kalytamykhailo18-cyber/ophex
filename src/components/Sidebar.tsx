@@ -20,6 +20,7 @@ import {
   IconLock,
   IconMenu,
   IconX,
+  IconBell,
 } from "@/components/icons";
 
 type NavItem = {
@@ -39,14 +40,21 @@ const MAIN: NavItem[] = [
   { href: "/alertas", label: "Alertas clínicos", cap: "patients.view", roles: ["doctor", "admin", "owner"], Icon: IconActivity },
   { href: "/funil", label: "Funil", cap: "crm.view", Icon: IconFunnel },
   { href: "/tarefas", label: "Tarefas", cap: "tasks.view", Icon: IconCheck },
+  { href: "/copiloto", label: "Copiloto", cap: "patients.view", Icon: IconSparkles },
 ];
 const GROWTH: NavItem[] = [
   { href: "/mensagens", label: "Mensagens", cap: "inbox.view", Icon: IconMessage },
   { href: "/financeiro", label: "Financeiro", cap: "finance.view", Icon: IconWallet },
   { href: "/financeiro/contas", label: "Contas e conciliação", cap: "finance.books", Icon: IconWallet },
+  { href: "/financeiro/guias", label: "Guias de convênio", cap: "finance.view", Icon: IconWallet },
+  { href: "/financeiro/lotes", label: "Lotes de convênio", cap: "finance.view", Icon: IconWallet },
   { href: "/automacoes", label: "Automações", cap: "automations.view", Icon: IconBolt },
+  { href: "/campanhas", label: "Campanhas", cap: "automations.view", Icon: IconMessage },
   { href: "/ia", label: "Inteligência", cap: "ai.view", Icon: IconSparkles },
   { href: "/relatorios", label: "Relatórios", cap: "dashboard.view", Icon: IconChart },
+  // Estoque é gerido por dono/admin/gerente. O gerente não tem settings.view,
+  // por isso o item vive aqui (não em Administração) com um gate por papel.
+  { href: "/configuracoes/estoque", label: "Estoque", cap: "tasks.view", roles: ["owner", "admin", "manager"], Icon: IconGrid },
 ];
 const ADMIN: NavItem[] = [
   { href: "/configuracoes", label: "Administração", cap: "settings.view", Icon: IconShield },
@@ -69,10 +77,12 @@ function initials(name: string) {
 export default function Sidebar({
   user,
   allowedCaps,
+  unreadNotifications = 0,
   logoutAction,
 }: {
   user: { name: string; role: string; roleName?: string | null; companyName: string };
   allowedCaps: string[];
+  unreadNotifications?: number;
   logoutAction: () => void;
 }) {
   const pathname = usePathname();
@@ -84,7 +94,7 @@ export default function Sidebar({
   const caps = new Set(allowedCaps);
   const okRole = (i: NavItem) => !i.roles || i.roles.includes(user.role);
   const mainItems = MAIN.filter((i) => caps.has(i.cap) && okRole(i));
-  const growthItems = GROWTH.filter((i) => caps.has(i.cap));
+  const growthItems = GROWTH.filter((i) => caps.has(i.cap) && okRole(i));
   const adminItems = ADMIN.filter((i) => caps.has(i.cap));
 
   // Close the drawer whenever the route changes (a nav link was tapped).
@@ -112,15 +122,29 @@ export default function Sidebar({
           </span>
           <span className="font-display text-[16px] font-extrabold tracking-tight text-ink">MedFlow</span>
         </div>
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label="Abrir menu"
-          aria-expanded={open}
-          className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted hover:bg-surface-2"
-        >
-          <IconMenu className="h-5 w-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/notificacoes"
+            aria-label={unreadNotifications > 0 ? `Avisos (${unreadNotifications} não lidos)` : "Avisos"}
+            className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted hover:bg-surface-2"
+          >
+            <IconBell className="h-5 w-5" />
+            {unreadNotifications > 0 ? (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold text-white">
+                {unreadNotifications > 9 ? "9+" : unreadNotifications}
+              </span>
+            ) : null}
+          </Link>
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            aria-label="Abrir menu"
+            aria-expanded={open}
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted hover:bg-surface-2"
+          >
+            <IconMenu className="h-5 w-5" />
+          </button>
+        </div>
       </header>
 
       {/* Backdrop (mobile only) */}
@@ -188,6 +212,19 @@ export default function Sidebar({
               <div className="text-[11px] text-faint">{user.roleName || roleLabel[user.role] || user.role}</div>
             </div>
           </div>
+          <Link
+            href="/notificacoes"
+            className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-all ${
+              isActive("/notificacoes") ? "bg-brand text-white shadow-[var(--shadow-card)]" : "text-muted hover:bg-brand-50 hover:text-brand"
+            }`}
+          >
+            <IconBell className="h-[18px] w-[18px]" /> Avisos
+            {unreadNotifications > 0 ? (
+              <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1.5 text-[11px] font-semibold text-white">
+                {unreadNotifications > 9 ? "9+" : unreadNotifications}
+              </span>
+            ) : null}
+          </Link>
           <Link
             href="/conta"
             className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-brand-50 hover:text-brand"

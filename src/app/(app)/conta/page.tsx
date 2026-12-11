@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requireUser } from "@/lib/guard";
 import PageHeader from "@/components/PageHeader";
 import ChangePasswordForm from "@/components/ChangePasswordForm";
@@ -36,6 +37,14 @@ export default async function ContaPage() {
           </span>
         </div>
       </div>
+
+      <Link href="/conta/notificacoes" className="card card-pad mb-4 flex max-w-md items-center justify-between gap-3 hover:border-brand/40">
+        <span>
+          <span className="block text-sm font-semibold text-ink">Notificações</span>
+          <span className="block text-xs text-muted">Escolha o que chega até você e por qual canal.</span>
+        </span>
+        <span className="text-xs font-medium text-brand">Abrir →</span>
+      </Link>
 
       <div className="space-y-4">
         <ChangePasswordForm />

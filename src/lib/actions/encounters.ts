@@ -130,6 +130,7 @@ const draftSchema = z.object({
   objective: z.string().optional(),
   assessment: z.string().optional(),
   plan: z.string().optional(),
+  returnInDays: z.coerce.number().int().min(1).max(3650).optional(),
 });
 
 export async function saveEncounterDraft(
@@ -144,6 +145,7 @@ export async function saveEncounterDraft(
     objective: formData.get("objective") || undefined,
     assessment: formData.get("assessment") || undefined,
     plan: formData.get("plan") || undefined,
+    returnInDays: formData.get("returnInDays") || undefined,
   });
   if (!parsed.success) return { error: "Dados inválidos." };
 
@@ -167,6 +169,7 @@ export async function saveEncounterDraft(
       objective: parsed.data.objective?.trim() || null,
       assessment: parsed.data.assessment?.trim() || null,
       plan: parsed.data.plan?.trim() || null,
+      returnInDays: parsed.data.returnInDays ?? null,
       vitals: Object.keys(vitals).length ? vitals : null,
       updatedAt: new Date(),
     })
@@ -283,6 +286,8 @@ export async function signEncounter(_prev: EncounterState, formData: FormData): 
   const objective = String(formData.get("objective") ?? "").trim();
   const assessment = String(formData.get("assessment") ?? "").trim();
   const plan = String(formData.get("plan") ?? "").trim();
+  const returnRaw = parseInt(String(formData.get("returnInDays") ?? ""), 10);
+  const returnInDays = Number.isFinite(returnRaw) && returnRaw >= 1 && returnRaw <= 3650 ? returnRaw : null;
   const vitals: Record<string, string> = {};
   for (const f of VITAL_FIELDS) {
     const v = formData.get(`vital_${f.key}`);
@@ -303,6 +308,7 @@ export async function signEncounter(_prev: EncounterState, formData: FormData): 
         objective: objective || null,
         assessment: assessment || null,
         plan: plan || null,
+        returnInDays,
         vitals: Object.keys(vitals).length ? vitals : null,
         updatedAt: new Date(),
       })
@@ -318,6 +324,7 @@ export async function signEncounter(_prev: EncounterState, formData: FormData): 
       objective: objective || null,
       assessment,
       plan,
+      returnInDays,
       vitals: Object.keys(vitals).length ? vitals : null,
       status: "signed",
       signedAt: new Date(),

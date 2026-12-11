@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { tasks, appointments, users as usersTable, clinics as clinicsTable } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
-import { recordRecent } from "@/lib/reports-server";
+import { recordRecent, responseTimesByUser, formatResponseTime } from "@/lib/reports-server";
 import { rangeToDates, rangeLabel, isRange, reportHref } from "@/lib/reports";
 import { isOpenTask, isOverdue } from "@/lib/tasks";
 import PageHeader from "@/components/PageHeader";
@@ -27,6 +27,8 @@ type PersonRow = {
   overdue: number; // em aberto e atrasadas (agora)
   appts: number; // consultas atendidas no período (como profissional)
   apptsDone: number;
+  replies: number; // respostas humanas que fecharam uma espera, no período (§6.3)
+  avgSeconds: number; // tempo médio de 1ª resposta dessas respostas
 };
 
 export default async function TeamReportPage({ searchParams }: { searchParams: Promise<SP> }) {
@@ -75,7 +77,7 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
         name: u?.name ?? "Usuário removido",
         role: u?.role ?? "—",
         active: u?.active ?? false,
-        done: 0, open: 0, overdue: 0, appts: 0, apptsDone: 0,
+        done: 0, open: 0, overdue: 0, appts: 0, apptsDone: 0, replies: 0, avgSeconds: 0,
       });
     }
     return agg.get(id)!;
@@ -95,6 +97,15 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
     if (a.status === "done") p.apptsDone += 1;
   }
 
+  // Tempo de resposta por atendente (§6.3): atribuição real de atendimento humano
+  // na caixa de entrada. Só conta quem respondeu de verdade no período.
+  const respStats = await responseTimesByUser(user, { start, end, clinicFilter });
+  for (const [userId, s] of respStats) {
+    const p = seed(userId);
+    p.replies = s.replies;
+    p.avgSeconds = s.avgSeconds;
+  }
+
   // Linhas a mostrar. Visão de time: usuários ativos (respeitando o vínculo de
   // clínica) + qualquer usuário com atividade no recorte, mesmo inativo. Visão
   // própria: só o usuário.
@@ -105,7 +116,7 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
       if (user.clinicId && u.clinicId && u.clinicId !== user.clinicId) continue;
       if (u.active) seed(u.id);
     }
-    rows = [...agg.values()].filter((p) => p.active || p.done || p.open || p.overdue || p.appts);
+    rows = [...agg.values()].filter((p) => p.active || p.done || p.open || p.overdue || p.appts || p.replies);
     rows.sort((a, b) => b.done + b.appts - (a.done + a.appts) || b.overdue - a.overdue);
   } else {
     rows = [seed(user.id)];
@@ -116,6 +127,9 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
     { done: 0, open: 0, overdue: 0, appts: 0 },
   );
   const hasProfessionals = rows.some((p) => p.appts > 0 || p.role === "doctor");
+  // Tempo médio de 1ª resposta do time: média ponderada pelas respostas das linhas.
+  const replyTotals = rows.reduce((acc, p) => ({ replies: acc.replies + p.replies, sumSeconds: acc.sumSeconds + p.avgSeconds * p.replies }), { replies: 0, sumSeconds: 0 });
+  const teamAvgResponse = replyTotals.replies > 0 ? Math.round(replyTotals.sumSeconds / replyTotals.replies) : null;
 
   const clinicList = user.clinicId ? [] : await db.select({ id: clinicsTable.id, name: clinicsTable.name }).from(clinicsTable).where(eq(clinicsTable.companyId, user.companyId));
 
@@ -151,10 +165,11 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
       </p>
 
       {/* Destaques */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatLink label="Tarefas concluídas" value={team.done} href="/tarefas?status=done" />
         <StatLink label="Tarefas atrasadas" value={team.overdue} href="/tarefas?status=overdue" tone={team.overdue > 0 ? "danger" : undefined} />
         <Stat label="Taxa de conclusão" value={`${pct(team.done, team.done + team.open)}%`} />
+        <Stat label="Tempo médio de 1ª resposta" value={teamAvgResponse != null ? formatResponseTime(teamAvgResponse) : "—"} />
         <Stat label="Consultas atendidas" value={team.appts} />
       </div>
 
@@ -168,6 +183,8 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
               <th className="pb-1 text-right font-medium">Concluídas</th>
               <th className="pb-1 text-right font-medium">Em aberto</th>
               <th className="pb-1 text-right font-medium">Atrasadas</th>
+              <th className="pb-1 text-right font-medium">Respondidas</th>
+              <th className="pb-1 text-right font-medium">Tempo médio 1ª resposta</th>
               {hasProfessionals && <th className="pb-1 text-right font-medium">Consultas</th>}
               {hasProfessionals && <th className="pb-1 text-right font-medium">Concluídas (consultas)</th>}
             </tr>
@@ -182,12 +199,14 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
                 <td className="py-1.5 text-right tabular-nums">{p.done}</td>
                 <td className="py-1.5 text-right tabular-nums opacity-70">{p.open}</td>
                 <td className={`py-1.5 text-right tabular-nums ${p.overdue > 0 ? "text-red-700" : "opacity-70"}`}>{p.overdue}</td>
+                <td className="py-1.5 text-right tabular-nums" data-replies>{p.replies || "—"}</td>
+                <td className="py-1.5 text-right tabular-nums opacity-70" data-avg-response>{p.replies ? formatResponseTime(p.avgSeconds) : "—"}</td>
                 {hasProfessionals && <td className="py-1.5 text-right tabular-nums">{p.appts || "—"}</td>}
                 {hasProfessionals && <td className="py-1.5 text-right tabular-nums opacity-70">{p.appts ? p.apptsDone : "—"}</td>}
               </tr>
             ))}
             {rows.length === 0 && (
-              <tr><td colSpan={hasProfessionals ? 6 : 4} className="py-4 text-center text-xs opacity-50">Sem atividade no período.</td></tr>
+              <tr><td colSpan={hasProfessionals ? 8 : 6} className="py-4 text-center text-xs opacity-50">Sem atividade no período.</td></tr>
             )}
           </tbody>
         </table>
@@ -195,9 +214,9 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
 
       {/* O que ainda não é atribuível — honestidade (13.0) */}
       <div className="card mt-4 border-dashed p-5">
-        <h2 className="text-sm font-medium">Em evolução</h2>
+        <h2 className="text-sm font-medium">Como ler o tempo de resposta</h2>
         <p className="mt-2 text-xs opacity-70">
-          Conversas atendidas, tempo de primeira resposta e conversões por pessoa dependem da atribuição de atendimento humano na caixa de entrada, que ainda não registra quem respondeu cada conversa. Para não inventar número, esses recortes entram quando a atribuição existir, em vez de aparecerem zerados ou estimados.
+          Conta só o atendimento humano real: uma resposta enviada pela caixa de entrada que fecha uma espera aberta por uma mensagem do contato. Respostas da IA ou de automação encerram a espera mas não entram para nenhuma pessoa, porque não houve atendente. A conversão por pessoa (quantos atendimentos viraram agendamento) ainda depende de ligar cada conversa ao seu desfecho e entra num próximo passo, em vez de aparecer estimada.
         </p>
       </div>
 

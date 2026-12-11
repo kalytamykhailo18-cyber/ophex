@@ -44,7 +44,7 @@ export const REPORTS: ReportDef[] = [
     key: "comercial-funil",
     category: "comercial",
     title: "Funil de conversão",
-    definition: "Contatos por etapa do funil e a perda entre etapas, além de leads por origem. Conta cada contato uma vez, pela etapa atual, no período de criação.",
+    definition: "Contatos por etapa do funil, ganhos e perdas (com motivo) e leads por origem. Conta cada contato uma vez, pela etapa atual, no período de criação. Filtra por funil, período, clínica e etiqueta.",
     cap: "crm.view",
     href: "/relatorios/comercial",
     available: true,
@@ -56,6 +56,15 @@ export const REPORTS: ReportDef[] = [
     definition: "Recebido x a receber ao longo do tempo, por serviço e profissional, inadimplência e mix de meios de pagamento. Em BRL.",
     cap: "finance.view",
     href: "/relatorios/financeiro",
+    available: true,
+  },
+  {
+    key: "financeiro-mrr",
+    category: "financeiro",
+    title: "Receita recorrente (MRR)",
+    definition: "Receita recebida mês a mês, uma estimativa de MRR pela média dos últimos meses fechados e quantos pacientes pagam de forma recorrente. Em BRL, regime de caixa.",
+    cap: "finance.view",
+    href: "/relatorios/mrr",
     available: true,
   },
   {
@@ -90,7 +99,7 @@ export const REPORTS: ReportDef[] = [
     key: "equipe-produtividade",
     category: "equipe",
     title: "Produtividade da equipe",
-    definition: "Tarefas concluídas x atrasadas (pelo responsável) e consultas atendidas por profissional, por pessoa e time. Conversas atendidas, tempo de resposta e conversões por pessoa entram quando houver atribuição de atendimento humano.",
+    definition: "Tarefas concluídas x atrasadas (pelo responsável), tempo de primeira resposta no atendimento humano e consultas atendidas por profissional, por pessoa e time. Conversão por pessoa entra num próximo passo.",
     cap: "tasks.view",
     href: "/relatorios/equipe",
     available: true,
@@ -146,10 +155,14 @@ export function rangeToDates(key: string, now: Date = new Date()): { start: Date
 }
 
 // Monta o link de um relatório carregando o período e a clínica da home (13.1).
-export function reportHref(base: string, range?: string, clinicId?: string | null): string {
+// pipelineId é opcional: o relatório comercial o carrega para manter o funil
+// selecionado ao trocar período/clínica.
+export function reportHref(base: string, range?: string, clinicId?: string | null, pipelineId?: string | null, tagId?: string | null): string {
   const p = new URLSearchParams();
   if (range) p.set("range", range);
   if (clinicId) p.set("clinic", clinicId);
+  if (pipelineId) p.set("pipeline", pipelineId);
+  if (tagId) p.set("tag", tagId);
   const s = p.toString();
   return s ? `${base}?${s}` : base;
 }

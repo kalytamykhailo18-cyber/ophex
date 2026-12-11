@@ -2,15 +2,20 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { appointments, patients, clinics, users, rooms, payments, services } from "@/db/schema";
+import { appointments, patients, clinics, users, rooms, payments, services, tissGuides } from "@/db/schema";
 import type { ApptStatus } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { apptStatusLabel, apptStatusBadge } from "@/lib/stages";
 import { brl, formatPhone, paymentStatusLabel } from "@/lib/format";
 import { waLink, confirmationMessage } from "@/lib/whatsapp";
 import { freeSlots } from "@/lib/availability";
-import { setAppointmentStatus, cancelAppointment, setCheckIn, setAppointmentNote } from "@/lib/actions/appointments";
+import { setAppointmentStatus, cancelAppointment, setCheckIn, setAppointmentNote, setAppointmentInsurance } from "@/lib/actions/appointments";
+import { generateTissGuide } from "@/lib/actions/tiss";
+import { setAppointmentCustomValues } from "@/lib/actions/custom-fields";
+import { listFieldDefs } from "@/lib/custom-fields-server";
+import { listInsurers, listPlans } from "@/lib/insurers-server";
 import PageHeader from "@/components/PageHeader";
+import CustomFieldsCard from "@/components/CustomFieldsCard";
 import RescheduleForm from "@/components/agenda/RescheduleForm";
 import { IconArrowRight, IconCheck, IconPhone } from "@/components/icons";
 
@@ -52,12 +57,12 @@ export default async function AppointmentDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ rdate?: string }>;
+  searchParams: Promise<{ rdate?: string; cfErr?: string }>;
 }) {
   const user = await requireUser();
   await requireCap(user, "agenda.view");
   const { id } = await params;
-  const { rdate } = await searchParams;
+  const { rdate, cfErr } = await searchParams;
 
   const rows = await db
     .select({
@@ -69,6 +74,10 @@ export default async function AppointmentDetailPage({
       canceledReason: appointments.canceledReason,
       checkInAt: appointments.checkInAt,
       adminNote: appointments.adminNote,
+      customValues: appointments.customValues,
+      payerType: appointments.payerType,
+      insurancePlanId: appointments.insurancePlanId,
+      authorizationCode: appointments.authorizationCode,
       doctorId: appointments.doctorId,
       roomId: appointments.roomId,
       clinicId: appointments.clinicId,
@@ -93,6 +102,9 @@ export default async function AppointmentDetailPage({
   const a = rows[0];
   if (!a) notFound();
 
+  // Convênios ativos para marcar a consulta como particular x convênio (Fase 7 §2.2).
+  const [insurerOpts, planOpts] = await Promise.all([listInsurers(user, { activeOnly: true }), listPlans(user, { activeOnly: true })]);
+
   const isManagement = MANAGEMENT.has(user.role);
   const isDoctor = user.role === "doctor";
   const duration = a.endsAt ? Math.round((a.endsAt.getTime() - a.startsAt.getTime()) / 60000) : 30;
@@ -110,6 +122,14 @@ export default async function AppointmentDetailPage({
     .where(and(eq(payments.appointmentId, a.id), tenantFilter(user, payments.companyId, payments.clinicId)))
     .orderBy(asc(payments.createdAt));
 
+  // Guia TISS já gerada para esta consulta (Fase 7 §2.3). Só convênio gera guia.
+  const guideRows = await db
+    .select({ id: tissGuides.id, number: tissGuides.number, status: tissGuides.status })
+    .from(tissGuides)
+    .where(and(eq(tissGuides.appointmentId, a.id), tenantFilter(user, tissGuides.companyId, tissGuides.clinicId)))
+    .limit(1);
+  const guide = guideRows[0] ?? null;
+
   // Reschedule preview: free slots for the chosen day (default = current day).
   const rDate = parseDate(rdate) ?? new Date(a.startsAt.getFullYear(), a.startsAt.getMonth(), a.startsAt.getDate());
   const rSlots = canReschedule && a.doctorId ? await freeSlots(user, { doctorId: a.doctorId, date: rDate }) : [];
@@ -119,6 +139,10 @@ export default async function AppointmentDetailPage({
     .where(and(eq(rooms.active, true), eq(rooms.clinicId, a.clinicId), tenantFilter(user, rooms.companyId, rooms.clinicId)))
     .orderBy(asc(rooms.name));
   const rDateLabel = cap(rDate.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" }));
+
+  // Campos personalizados do agendamento (Fase 6.1). Só mostra o cartão quando a
+  // clínica definiu ao menos um campo para agendamentos.
+  const apptFieldDefs = await listFieldDefs(user, { activeOnly: true, entity: "appointment" });
 
   return (
     <div>
@@ -197,6 +221,53 @@ export default async function AppointmentDetailPage({
             ) : null}
           </div>
 
+          {/* Faturamento: particular x convênio (Fase 7 §2.2) */}
+          <div className="card card-pad" data-appt-insurance>
+            <h2 className="section-title mb-3">Faturamento</h2>
+            <form action={setAppointmentInsurance} className="space-y-3" data-appt-insurance-form>
+              <input type="hidden" name="id" value={a.id} />
+              <label className="block text-xs">Como esta consulta é cobrada
+                <select name="payerType" defaultValue={a.payerType} className="select select-sm w-full" data-appt-payer>
+                  <option value="private">Particular</option>
+                  <option value="insurance">Convênio</option>
+                </select>
+              </label>
+              <label className="block text-xs">Plano (se convênio)
+                <select name="insurancePlanId" defaultValue={a.insurancePlanId ?? ""} className="select select-sm w-full" data-appt-plan>
+                  <option value="">Sem plano específico</option>
+                  {planOpts.map((pl) => {
+                    const ins = insurerOpts.find((i) => i.id === pl.insurerId);
+                    return <option key={pl.id} value={pl.id}>{(ins?.name ?? "") + " — " + pl.name}</option>;
+                  })}
+                </select>
+              </label>
+              <label className="block text-xs">Autorização (guia/senha)
+                <input name="authorizationCode" defaultValue={a.authorizationCode ?? ""} maxLength={60} placeholder="Nº de autorização do convênio" className="input input-sm w-full" data-appt-authorization />
+              </label>
+              <button type="submit" className="btn btn-sm btn-primary">Salvar faturamento</button>
+            </form>
+
+            {/* Guia TISS do convênio (Fase 7 §2.3) */}
+            <div className="mt-4 border-t border-line pt-4" data-appt-guide>
+              {a.payerType !== "insurance" ? (
+                <p className="text-xs text-muted">A guia TISS fica disponível quando a consulta é marcada como convênio.</p>
+              ) : guide ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-muted" data-appt-guide-ref>
+                    Guia TISS nº {guide.number} ({guide.status === "draft" ? "rascunho" : guide.status === "issued" ? "emitida" : "cancelada"})
+                  </span>
+                  <Link href={`/financeiro/guias/${guide.id}`} className="btn btn-sm btn-outline" data-appt-guide-open>Abrir guia</Link>
+                </div>
+              ) : (
+                <form action={generateTissGuide} data-appt-guide-form>
+                  <input type="hidden" name="appointmentId" value={a.id} />
+                  <p className="mb-2 text-xs text-muted">Gere a guia TISS com os dados do beneficiário, do plano e da autorização desta consulta.</p>
+                  <button type="submit" className="btn btn-sm btn-primary" data-appt-guide-generate>Gerar guia TISS</button>
+                </form>
+              )}
+            </div>
+          </div>
+
           {/* Administrative note */}
           <div className="card card-pad">
             <h2 className="section-title mb-3">Nota administrativa</h2>
@@ -206,6 +277,19 @@ export default async function AppointmentDetailPage({
               <button type="submit" className="btn btn-sm btn-outline">Salvar nota</button>
             </form>
           </div>
+
+          {/* Campos personalizados do agendamento (Fase 6.1) */}
+          {apptFieldDefs.length > 0 ? (
+            <CustomFieldsCard
+              defs={apptFieldDefs}
+              values={a.customValues ?? {}}
+              canEdit={true}
+              action={setAppointmentCustomValues}
+              hidden={{ name: "appointmentId", value: a.id }}
+              err={cfErr}
+              title="Campos personalizados do agendamento"
+            />
+          ) : null}
         </div>
 
         <div className="space-y-5">

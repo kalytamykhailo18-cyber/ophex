@@ -66,8 +66,11 @@ export async function assertCap(user: CurrentUser, cap: Capability): Promise<voi
  * Donos e admins sem clínica fixa enxergam todas as clínicas da própria empresa,
  * nunca de outra empresa.
  */
+// Escopo mínimo para filtrar por empresa (e clínica). O CurrentUser inteiro é
+// aceito, mas também um escopo sem usuário autenticado (ex.: agendamento online).
+export type TenantScope = { companyId: string; clinicId: string | null };
 export function tenantFilter(
-  user: CurrentUser,
+  user: TenantScope,
   companyCol: PgColumn,
   clinicCol: PgColumn,
 ): SQL {

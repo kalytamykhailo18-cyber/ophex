@@ -1,12 +1,16 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { encounters, encounterAiDrafts, patients } from "@/db/schema";
+import { encounters, encounterAiDrafts, patients, documents, waConversations, waMessages, whatsappChannels } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { aiConfigured, aiModelName, chat, parseJsonLoose } from "@/lib/ai";
+import { interpretAttachment, canSendDocumentToPatient, type AttachmentInterpretation } from "@/lib/ai/clinical-aware";
+import { CLINICAL_ROLES } from "@/lib/referrals";
+import { providerSend } from "@/lib/whatsapp/provider";
+import { checkFeature } from "@/lib/entitlements";
 import type { CurrentUser } from "@/lib/auth";
 
 export type AiAssistState = { error?: string; ok?: boolean; info?: string } | undefined;
@@ -104,6 +108,9 @@ export async function captureRecordingConsent(formData: FormData): Promise<void>
 
 export async function generateAiDraft(_prev: AiAssistState, formData: FormData): Promise<AiAssistState> {
   const { user, enc } = await requireAuthorDraft(String(formData.get("encounterId") ?? ""));
+  // Gating por plano (Fase 7 §6.1): a IA clínica é do Profissional+.
+  const feat = await checkFeature(user.companyId, "ai_clinical");
+  if (!feat.ok) return { error: feat.message };
   if (enc.status !== "draft") return { error: "O atendimento já foi assinado." };
   const draft = await getOrCreateDraft(user, enc);
   if (!draft.consentCaptured) return { error: "Registre o consentimento do paciente antes de transcrever." };
@@ -179,4 +186,125 @@ export async function discardAiDraft(formData: FormData): Promise<void> {
     .set({ status: "discarded", draftSubjective: null, draftObjective: null, draftAssessment: null, draftPlan: null, transcript: null, flagged: null, updatedAt: new Date() })
     .where(eq(encounterAiDrafts.id, draft.id));
   revalidate(enc.patientId, enc.id);
+}
+
+// ---------------------------------------------------------------------------
+// §9.1 — Interpretação de anexo: a IA lê um exame/documento que o paciente
+// enviou ou a equipe subiu e devolve um RESUMO para revisão humana, com nota de
+// confiança. Nunca é uma leitura clínica autônoma e nunca escreve no prontuário.
+// ---------------------------------------------------------------------------
+
+export type InterpretResult = { ok: boolean; error?: string; interpretation?: AttachmentInterpretation };
+
+export async function interpretAttachmentAction(documentId: string): Promise<InterpretResult> {
+  const user = await requireUser();
+  await assertCap(user, "patients.view");
+
+  const rows = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, documentId), tenantFilter(user, documents.companyId, documents.clinicId)))
+    .limit(1);
+  const doc = rows[0];
+  if (!doc) return { ok: false, error: "Documento fora do seu acesso." };
+  if (doc.deletedAt) return { ok: false, error: "Documento excluído." };
+  // Conteúdo clínico só é interpretado por perfil clínico; o balcão fica nos
+  // administrativos (mesmo gate da galeria de documentos).
+  if (!doc.administrative && !CLINICAL_ROLES.has(user.role)) {
+    return { ok: false, error: "O seu perfil só interpreta documentos administrativos." };
+  }
+
+  const interpretation = interpretAttachment({ fileName: doc.fileName, category: doc.category, note: doc.note, kind: doc.kind });
+  await logAudit(
+    { id: user.id, name: user.name, companyId: user.companyId },
+    {
+      action: "ai.attachment.interpret",
+      targetType: "patient",
+      targetId: doc.patientId,
+      targetLabel: doc.fileName,
+      detail: "IA gerou um resumo do anexo para revisão humana (não é leitura clínica autônoma)",
+    },
+  );
+  return { ok: true, interpretation };
+}
+
+// ---------------------------------------------------------------------------
+// §9.2 — Envio de documento ao paciente: só acontece depois que o backend confere
+// permissão (inbox) e o consentimento do contato. O mesmo portão governa o
+// caminho da IA (ferramenta send_document) e o do balcão.
+// ---------------------------------------------------------------------------
+
+export type SendDocResult = { ok: boolean; error?: string; sent?: boolean };
+
+export async function sendDocumentToPatientAction(documentId: string, patientId: string): Promise<SendDocResult> {
+  const user = await requireUser();
+  await assertCap(user, "inbox.view");
+
+  const [doc] = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, documentId), tenantFilter(user, documents.companyId, documents.clinicId)))
+    .limit(1);
+  if (!doc) return { ok: false, error: "Documento fora do seu acesso." };
+
+  const [pat] = await db
+    .select({ id: patients.id, name: patients.name, phone: patients.phone, consentStatus: patients.consentStatus })
+    .from(patients)
+    .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
+    .limit(1);
+  if (!pat) return { ok: false, error: "Contato fora do seu acesso." };
+
+  const gate = canSendDocumentToPatient({
+    docPatientId: doc.patientId,
+    targetPatientId: pat.id,
+    administrative: doc.administrative,
+    deletedAt: doc.deletedAt,
+    consentStatus: pat.consentStatus,
+  });
+  if (!gate.ok) {
+    await logAudit(
+      { id: user.id, name: user.name, companyId: user.companyId },
+      { action: "ai.document.send.blocked", targetType: "patient", targetId: pat.id, targetLabel: doc.fileName, detail: `Envio de documento bloqueado: ${gate.reason}` },
+    );
+    return { ok: false, error: gate.reason };
+  }
+
+  // Portão passou: envia pelo mesmo caminho do inbox, se houver uma conversa.
+  let sent = false;
+  const [conv] = await db
+    .select({ id: waConversations.id, channelId: waConversations.channelId })
+    .from(waConversations)
+    .where(and(eq(waConversations.patientId, pat.id), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
+    .orderBy(desc(waConversations.lastMessageAt))
+    .limit(1);
+  if (conv && pat.phone) {
+    const [ch] = await db
+      .select({ id: whatsappChannels.id, mode: whatsappChannels.mode, phoneNumberId: whatsappChannels.phoneNumberId })
+      .from(whatsappChannels)
+      .where(and(eq(whatsappChannels.id, conv.channelId ?? ""), tenantFilter(user, whatsappChannels.companyId, whatsappChannels.clinicId)))
+      .limit(1);
+    if (ch) {
+      const r = await providerSend({ mode: ch.mode, phoneNumberId: ch.phoneNumberId, toPhone: pat.phone, kind: "media", body: doc.fileName, fileName: doc.fileName, mediaType: doc.kind });
+      await db.insert(waMessages).values({
+        companyId: user.companyId,
+        conversationId: conv.id,
+        channelId: ch.id,
+        direction: "out",
+        kind: "document",
+        body: doc.fileName,
+        fileName: doc.fileName,
+        providerMessageId: r.ok ? r.providerMessageId : null,
+        status: r.ok ? "sent" : "failed",
+        statusDetail: r.ok ? null : r.error,
+      });
+      sent = r.ok;
+      await db.update(waConversations).set({ lastMessageAt: new Date() }).where(eq(waConversations.id, conv.id));
+    }
+  }
+
+  await logAudit(
+    { id: user.id, name: user.name, companyId: user.companyId },
+    { action: "ai.document.send", targetType: "patient", targetId: pat.id, targetLabel: doc.fileName, detail: "Documento liberado ao paciente (permissão e consentimento conferidos)" },
+  );
+  return { ok: true, sent };
 }

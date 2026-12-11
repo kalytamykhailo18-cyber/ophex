@@ -1,0 +1,242 @@
+"use client";
+
+import { useMemo, useRef, useState, useTransition } from "react";
+import { parseCsv } from "@/lib/csv";
+import { IMPORT_TYPES, importSpec, guessMapping, type ImportType } from "@/lib/import-spec";
+import { runImport, type ImportResult } from "@/lib/actions/import";
+
+const STEPS = ["Arquivo", "Mapear colunas", "Conferir", "Confirmar"];
+
+export default function ImportWizard() {
+  const [step, setStep] = useState(1);
+  const [type, setType] = useState<ImportType>("patients");
+  const [fileName, setFileName] = useState("");
+  const [headers, setHeaders] = useState<string[]>([]);
+  const [rows, setRows] = useState<string[][]>([]);
+  const [mapping, setMapping] = useState<Record<string, number>>({});
+  const [parseError, setParseError] = useState<string | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
+  const [pending, startTransition] = useTransition();
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const spec = importSpec(type)!;
+
+  function reset(toType?: ImportType) {
+    setStep(1);
+    if (toType) setType(toType);
+    setFileName(""); setHeaders([]); setRows([]); setMapping({}); setParseError(null); setResult(null);
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
+  async function onFile(file: File | undefined) {
+    setParseError(null);
+    if (!file) return;
+    if (!/\.(csv|txt)$/i.test(file.name)) { setParseError("Envie um arquivo .csv."); return; }
+    if (file.size > 10 * 1024 * 1024) { setParseError("Arquivo muito grande (máx. 10 MB)."); return; }
+    try {
+      const text = await file.text();
+      const parsed = parseCsv(text);
+      if (parsed.headers.length === 0) { setParseError("Não foi possível ler o cabeçalho do arquivo."); return; }
+      if (parsed.rows.length === 0) { setParseError("O arquivo não tem linhas de dados."); return; }
+      setFileName(file.name);
+      setHeaders(parsed.headers);
+      setRows(parsed.rows);
+      setMapping(guessMapping(spec, parsed.headers));
+    } catch {
+      setParseError("Não foi possível ler o arquivo.");
+    }
+  }
+
+  const requiredMissing = spec.fields.filter((f) => f.required && (mapping[f.key] == null || mapping[f.key] < 0));
+
+  // Prévia client-side: linhas sem os campos obrigatórios preenchidos são
+  // sinalizadas (o servidor revalida de forma autoritativa ao confirmar).
+  const preview = useMemo(() => {
+    let valid = 0, invalid = 0;
+    for (const r of rows) {
+      const okRow = spec.fields.every((f) => {
+        if (!f.required) return true;
+        const idx = mapping[f.key];
+        return idx != null && idx >= 0 && (r[idx] ?? "").trim() !== "";
+      });
+      if (okRow) valid++; else invalid++;
+    }
+    return { valid, invalid };
+  }, [rows, mapping, spec]);
+
+  function doImport() {
+    startTransition(async () => {
+      const res = await runImport({ type, mapping, rows });
+      setResult(res);
+      setStep(4);
+    });
+  }
+
+  function errorCsvHref(): string {
+    const r = result;
+    if (!r) return "#";
+    const lines = [["linha", "situacao", "motivo"]];
+    for (const s of r.skipped ?? []) lines.push([String(s.line), "ignorada", s.reason]);
+    for (const f of r.failed ?? []) lines.push([String(f.line), "erro", f.reason]);
+    const csv = lines.map((c) => c.map((v) => `"${v.replace(/"/g, '""')}"`).join(",")).join("\n");
+    return "data:text/csv;charset=utf-8," + encodeURIComponent("﻿" + csv);
+  }
+
+  return (
+    <div>
+      <ol className="mb-5 flex flex-wrap gap-2">
+        {STEPS.map((s, i) => {
+          const n = i + 1;
+          const done = step > n;
+          const cur = step === n;
+          return (
+            <li key={s} className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] ${cur ? "bg-brand text-white" : done ? "bg-brand-50 text-brand" : "bg-surface-2 text-faint"}`}>
+              <span className="flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px]">{n}</span>
+              {s}
+            </li>
+          );
+        })}
+      </ol>
+
+      <div className="card card-pad">
+        {/* ---- Step 1: file ---- */}
+        {step === 1 ? (
+          <div className="space-y-4">
+            <div>
+              <label className="label">O que você quer importar?</label>
+              <select
+                className="select"
+                value={type}
+                onChange={(e) => { const t = e.target.value as ImportType; setType(t); if (headers.length) setMapping(guessMapping(importSpec(t)!, headers)); }}
+              >
+                {IMPORT_TYPES.map((t) => <option key={t.type} value={t.type}>{t.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label">Arquivo CSV</label>
+              <input ref={fileRef} type="file" accept=".csv,text/csv" className="block w-full text-sm text-muted file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-sm file:text-brand" onChange={(e) => onFile(e.target.files?.[0])} />
+              <p className="mt-1 text-[11px] text-faint">A primeira linha deve ser o cabeçalho com os nomes das colunas.</p>
+            </div>
+            {parseError ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{parseError}</p> : null}
+            {fileName && rows.length ? (
+              <p className="rounded-lg bg-surface-2 px-3 py-2 text-sm text-ink">
+                <span className="font-medium">{fileName}</span> · {rows.length} {rows.length === 1 ? "linha" : "linhas"} · {headers.length} colunas
+              </p>
+            ) : null}
+            <div className="flex justify-end border-t border-line pt-4">
+              <button disabled={!rows.length} onClick={() => setStep(2)} className="btn btn-primary">Continuar</button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* ---- Step 2: mapping ---- */}
+        {step === 2 ? (
+          <div className="space-y-4">
+            <h2 className="text-sm font-semibold text-ink">Relacione as colunas do arquivo</h2>
+            <div className="grid gap-3">
+              {spec.fields.map((f) => (
+                <div key={f.key} className="grid grid-cols-[1fr_1.4fr] items-center gap-3">
+                  <label className="text-sm text-ink">
+                    {f.label}{f.required ? <span className="text-danger"> *</span> : null}
+                  </label>
+                  <select
+                    className="select"
+                    value={mapping[f.key] ?? -1}
+                    onChange={(e) => setMapping((m) => ({ ...m, [f.key]: Number(e.target.value) }))}
+                  >
+                    <option value={-1}>— não importar —</option>
+                    {headers.map((h, i) => <option key={i} value={i}>{h || `Coluna ${i + 1}`}</option>)}
+                  </select>
+                </div>
+              ))}
+            </div>
+            {requiredMissing.length ? (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                Relacione os campos obrigatórios: {requiredMissing.map((f) => f.label).join(", ")}.
+              </p>
+            ) : null}
+            <div className="flex justify-between border-t border-line pt-4">
+              <button onClick={() => setStep(1)} className="btn btn-outline">Voltar</button>
+              <button disabled={requiredMissing.length > 0} onClick={() => setStep(3)} className="btn btn-primary">Continuar</button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* ---- Step 3: review ---- */}
+        {step === 3 ? (
+          <div className="space-y-4">
+            <h2 className="text-sm font-semibold text-ink">Confira antes de importar</h2>
+            <div className="flex flex-wrap gap-3 text-sm">
+              <span className="rounded-lg bg-surface-2 px-3 py-2">Total: <b>{rows.length}</b></span>
+              <span className="rounded-lg bg-emerald-50 px-3 py-2 text-emerald-800">Prontas: <b>{preview.valid}</b></span>
+              {preview.invalid > 0 ? <span className="rounded-lg bg-amber-50 px-3 py-2 text-amber-800">Sem campo obrigatório: <b>{preview.invalid}</b></span> : null}
+            </div>
+            <div className="overflow-x-auto rounded-lg border border-line">
+              <table className="w-full text-left text-[13px]">
+                <thead className="bg-surface-2 text-faint">
+                  <tr>{spec.fields.map((f) => <th key={f.key} className="px-3 py-2 font-medium">{f.label}</th>)}</tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {rows.slice(0, 8).map((r, ri) => (
+                    <tr key={ri}>
+                      {spec.fields.map((f) => {
+                        const idx = mapping[f.key];
+                        return <td key={f.key} className="px-3 py-1.5 text-ink">{idx != null && idx >= 0 ? (r[idx] ?? "") : <span className="text-faint">—</span>}</td>;
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {rows.length > 8 ? <p className="text-[11px] text-faint">Mostrando as 8 primeiras de {rows.length} linhas.</p> : null}
+            <p className="text-[12px] text-muted">Linhas duplicadas (já existentes) são ignoradas automaticamente. Nada é gravado até você confirmar.</p>
+            <div className="flex justify-between border-t border-line pt-4">
+              <button onClick={() => setStep(2)} className="btn btn-outline">Voltar</button>
+              <button onClick={doImport} className="btn btn-primary">Importar {rows.length} {rows.length === 1 ? "linha" : "linhas"}</button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* ---- Step 4: confirm / result ---- */}
+        {step === 4 ? (
+          <div className="space-y-4">
+            {pending || !result ? (
+              <div className="flex items-center gap-3 py-8 text-sm text-muted">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-brand border-t-transparent" />
+                Importando... não feche esta página.
+              </div>
+            ) : !result.ok ? (
+              <>
+                <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{result.error}</p>
+                <button onClick={() => setStep(3)} className="btn btn-outline">Voltar</button>
+              </>
+            ) : (
+              <>
+                <h2 className="text-sm font-semibold text-ink">Importação concluída</h2>
+                <div className="flex flex-wrap gap-3 text-sm">
+                  <span className="rounded-lg bg-emerald-50 px-3 py-2 text-emerald-800">Adicionados: <b>{result.imported}</b></span>
+                  <span className="rounded-lg bg-surface-2 px-3 py-2">Ignorados (duplicados): <b>{result.skipped?.length ?? 0}</b></span>
+                  {(result.failed?.length ?? 0) > 0 ? <span className="rounded-lg bg-danger-50 px-3 py-2 text-danger">Com erro: <b>{result.failed!.length}</b></span> : null}
+                </div>
+                {((result.skipped?.length ?? 0) + (result.failed?.length ?? 0)) > 0 ? (
+                  <details className="rounded-lg border border-line p-3 text-[13px]">
+                    <summary className="cursor-pointer text-ink">Ver linhas ignoradas e com erro</summary>
+                    <ul className="mt-2 space-y-1 text-muted">
+                      {[...(result.failed ?? []).map((x) => ({ ...x, k: "erro" })), ...(result.skipped ?? []).map((x) => ({ ...x, k: "ignorada" }))].slice(0, 50).map((x, i) => (
+                        <li key={i}>Linha {x.line} — {x.k}: {x.reason}</li>
+                      ))}
+                    </ul>
+                    <a href={errorCsvHref()} download="importacao-erros.csv" className="mt-3 inline-block text-brand hover:underline">Baixar lista completa (CSV)</a>
+                  </details>
+                ) : null}
+                <div className="flex gap-2 border-t border-line pt-4">
+                  <button onClick={() => reset(type)} className="btn btn-primary">Importar outro arquivo</button>
+                </div>
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

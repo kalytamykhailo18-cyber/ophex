@@ -5,7 +5,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { procedures, procedureMaterials, stockItems, services, payments, patients } from "@/db/schema";
+import { procedures, procedureMaterials, stockItems, stockMovements, services, payments, patients } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import type { CurrentUser } from "@/lib/auth";
@@ -121,24 +121,46 @@ export async function addProcedureMaterial(_prev: ProcedureState, formData: Form
 
   if (stockItemId) {
     const stock = await db
-      .select({ id: stockItems.id, name: stockItems.name, quantity: stockItems.quantity })
+      .select({ id: stockItems.id, name: stockItems.name, quantity: stockItems.quantity, clinicId: stockItems.clinicId })
       .from(stockItems)
       .where(and(eq(stockItems.id, stockItemId), tenantFilter(user, stockItems.companyId, stockItems.clinicId)))
       .limit(1);
     const item = stock[0];
     if (!item) return { error: "Material fora do seu acesso." };
     name = item.name;
+    // Quanto sai de fato do saldo (na falta, sai só o que havia) e o saldo final.
+    let consumed: number;
+    let resulting: number;
     if (item.quantity < parsed.data.quantity) {
       // Estoque insuficiente: registra assim mesmo, zera o saldo, marca a falta
       // e sinaliza para a gestão (spec 8.5) — não bloqueia o registro.
       shortfall = true;
       warn = `Estoque insuficiente de ${item.name} (havia ${item.quantity}). Registrado mesmo assim e sinalizado para a gestão.`;
+      consumed = Math.max(0, item.quantity);
+      resulting = 0;
       await db.update(stockItems).set({ quantity: 0 }).where(eq(stockItems.id, item.id));
     } else {
+      consumed = parsed.data.quantity;
+      resulting = item.quantity - parsed.data.quantity;
       await db
         .update(stockItems)
         .set({ quantity: sql`${stockItems.quantity} - ${parsed.data.quantity}` })
         .where(eq(stockItems.id, item.id));
+    }
+    // §4.3: a baixa pelo procedimento entra no livro de movimentações do estoque
+    // (spec 14.11), para o histórico e o alerta de estoque baixo refletirem o consumo.
+    if (consumed > 0) {
+      await db.insert(stockMovements).values({
+        companyId: user.companyId,
+        clinicId: item.clinicId,
+        stockItemId: item.id,
+        kind: "out",
+        delta: -consumed,
+        resultingLevel: resulting,
+        reason: `Consumo em procedimento (${item.name} x${parsed.data.quantity})`,
+        actorId: user.id,
+        actorName: user.name,
+      });
     }
   }
 
@@ -180,12 +202,27 @@ export async function removeProcedureMaterial(formData: FormData): Promise<void>
   if (!mat) return;
   const proc = await loadProcedure(user, mat.procedureId);
   if (!proc || proc.performedBy !== user.id) return;
-  // Devolve ao estoque o que não estava em falta.
+  // Devolve ao estoque o que não estava em falta, com a movimentação de estorno.
   if (mat.stockItemId && !mat.shortfall) {
-    await db
+    const upd = await db
       .update(stockItems)
       .set({ quantity: sql`${stockItems.quantity} + ${mat.quantity}` })
-      .where(eq(stockItems.id, mat.stockItemId));
+      .where(eq(stockItems.id, mat.stockItemId))
+      .returning({ quantity: stockItems.quantity, clinicId: stockItems.clinicId, name: stockItems.name });
+    const after = upd[0];
+    if (after) {
+      await db.insert(stockMovements).values({
+        companyId: user.companyId,
+        clinicId: after.clinicId,
+        stockItemId: mat.stockItemId,
+        kind: "in",
+        delta: mat.quantity,
+        resultingLevel: after.quantity,
+        reason: `Estorno de material de procedimento (${after.name} x${mat.quantity})`,
+        actorId: user.id,
+        actorName: user.name,
+      });
+    }
   }
   await db.delete(procedureMaterials).where(eq(procedureMaterials.id, mat.id));
   revalidateProc(proc.patientId, proc.id);

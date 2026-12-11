@@ -1,0 +1,83 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { and, desc, eq } from "drizzle-orm";
+import PageHeader from "@/components/PageHeader";
+import { db } from "@/db";
+import { metaCapiEvents, patients, integrations } from "@/db/schema";
+import { requireUser, requireCap } from "@/lib/guard";
+import { canManageIntegrations } from "@/lib/integrations";
+
+export const metadata = { title: "Conversões (Meta)" };
+
+const EVENT_LABEL: Record<string, string> = { Lead: "Lead (contato novo)", Schedule: "Agendamento", Purchase: "Pagamento" };
+const STATUS_LABEL: Record<string, string> = { sent: "Enviado", skipped: "Não enviado", queued: "Na fila", failed: "Falha" };
+const STATUS_BADGE: Record<string, string> = { sent: "badge-success", skipped: "badge-muted", queued: "badge-warn", failed: "badge-danger" };
+const brl = (c: number | null) => (c == null ? "—" : (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
+
+export default async function ConversoesPage() {
+  const user = await requireUser();
+  await requireCap(user, "settings.view");
+  if (!canManageIntegrations(user.role)) redirect("/sem-permissao");
+
+  const conn = await db
+    .select({ status: integrations.status })
+    .from(integrations)
+    .where(and(eq(integrations.companyId, user.companyId), eq(integrations.key, "meta_capi")))
+    .limit(1);
+  const connected = conn[0]?.status === "connected";
+
+  const rows = await db
+    .select({
+      id: metaCapiEvents.id,
+      eventName: metaCapiEvents.eventName,
+      status: metaCapiEvents.status,
+      valueCents: metaCapiEvents.valueCents,
+      skipReason: metaCapiEvents.skipReason,
+      createdAt: metaCapiEvents.createdAt,
+      patientName: patients.name,
+    })
+    .from(metaCapiEvents)
+    .leftJoin(patients, eq(metaCapiEvents.patientId, patients.id))
+    .where(eq(metaCapiEvents.companyId, user.companyId))
+    .orderBy(desc(metaCapiEvents.createdAt))
+    .limit(100);
+
+  return (
+    <div>
+      <PageHeader title="Conversões enviadas à Meta" subtitle="Eventos de atribuição de anúncios (Conversions API)." />
+
+      <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted" data-capi-connected={connected ? "yes" : "no"}>
+        {connected
+          ? "A Meta Conversions API está conectada. Lead, Agendamento e Pagamento são enviados conforme acontecem, respeitando o consentimento do contato (contatos que retiraram o consentimento não são enviados)."
+          : "A Meta Conversions API ainda não está conectada. Conecte em Canais e integrações para começar a enviar eventos de conversão."}
+        <Link href="/configuracoes/integracoes#meta_capi" className="ml-2 underline">Ir para integrações</Link>
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="empty"><p className="text-sm font-medium text-ink">Nenhum evento ainda</p><p className="text-xs text-muted">Os eventos de conversão aparecem aqui conforme acontecem.</p></div>
+      ) : (
+        <div className="card overflow-hidden">
+          <table className="w-full text-sm" data-capi-events>
+            <thead className="bg-surface-2 text-left text-xs text-muted">
+              <tr><th className="p-3">Evento</th><th className="p-3">Contato</th><th className="p-3">Valor</th><th className="p-3">Situação</th><th className="p-3">Quando</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} data-capi-event={r.eventName} data-capi-status={r.status} className="border-t border-line">
+                  <td className="p-3 font-medium text-ink">{EVENT_LABEL[r.eventName] ?? r.eventName}</td>
+                  <td className="p-3 text-muted">{r.patientName ?? "—"}</td>
+                  <td className="p-3 text-muted">{r.eventName === "Purchase" ? brl(r.valueCents) : "—"}</td>
+                  <td className="p-3">
+                    <span className={`badge ${STATUS_BADGE[r.status] ?? "badge-muted"} text-[10px]`}>{STATUS_LABEL[r.status] ?? r.status}</span>
+                    {r.skipReason ? <span className="ml-2 text-[11px] text-faint">{r.skipReason}</span> : null}
+                  </td>
+                  <td className="p-3 text-faint">{new Date(r.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

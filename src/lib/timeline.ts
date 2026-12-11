@@ -5,14 +5,18 @@ import {
   appointments,
   contactEvents,
   encounters,
+  examRequests,
   patients,
   payments,
+  tasks,
   waConversations,
   waMessages,
 } from "@/db/schema";
 import { tenantFilter } from "@/lib/guard";
 import { hasCap } from "@/lib/rbac";
 import { apptStatusLabel } from "@/lib/stages";
+import { examStatusLabel } from "@/lib/exams";
+import { taskStatusLabel, taskTypeLabel } from "@/lib/tasks";
 import { brl } from "@/lib/format";
 import type { CurrentUser } from "@/lib/auth";
 
@@ -23,7 +27,8 @@ export type TimelineCategory =
   | "appointment"
   | "message"
   | "financial"
-  | "clinical";
+  | "clinical"
+  | "task";
 
 export type TimelineItem = {
   id: string;
@@ -206,6 +211,80 @@ export async function buildTimeline(user: CurrentUser, patientId: string): Promi
         direction: null,
       });
     }
+
+    // Exames na linha do tempo clínica (Fase 7 §4.5): o pedido e o estado do
+    // resultado ficam no registro, com o destaque de alterado/crítico.
+    const exams = await db
+      .select({
+        id: examRequests.id,
+        status: examRequests.status,
+        indication: examRequests.indication,
+        abnormal: examRequests.abnormal,
+        critical: examRequests.critical,
+        createdAt: examRequests.createdAt,
+      })
+      .from(examRequests)
+      .where(and(eq(examRequests.patientId, patientId), tenantFilter(user, examRequests.companyId, examRequests.clinicId)))
+      .orderBy(desc(examRequests.createdAt));
+    for (const e of exams) {
+      const flag = e.critical ? " · crítico" : e.abnormal ? " · alterado" : "";
+      items.push({
+        id: `exam-${e.id}`,
+        at: e.createdAt.toISOString(),
+        category: "clinical",
+        title: "Exame",
+        detail: `${e.indication || "Pedido de exame"} — ${examStatusLabel[e.status] ?? e.status}${flag}`,
+        author: null,
+        direction: null,
+      });
+    }
+  }
+
+  // Tarefas e atividades ligadas ao contato (§5 §4.3). Uma tarefa aparece na sua
+  // criação; se foi concluída, a conclusão entra como uma atividade própria. Gated
+  // pela permissão de tarefas, como as demais fontes.
+  const showTasks = hasCap(user.capabilities, "tasks.view");
+  if (showTasks) {
+    const rows = await db
+      .select({
+        id: tasks.id,
+        title: tasks.title,
+        type: tasks.type,
+        status: tasks.status,
+        dueAt: tasks.dueAt,
+        completedAt: tasks.completedAt,
+        createdAt: tasks.createdAt,
+        source: tasks.source,
+        sourceLabel: tasks.sourceLabel,
+      })
+      .from(tasks)
+      .where(and(eq(tasks.linkContactId, patientId), tenantFilter(user, tasks.companyId, tasks.clinicId)))
+      .orderBy(desc(tasks.createdAt))
+      .limit(100);
+    for (const t of rows) {
+      const due = t.dueAt ? ` · vence ${t.dueAt.toISOString().slice(0, 10)}` : "";
+      const origin = t.source === "automation" ? `Automação${t.sourceLabel ? `: ${t.sourceLabel}` : ""}` : t.sourceLabel || null;
+      items.push({
+        id: `task-${t.id}`,
+        at: t.createdAt.toISOString(),
+        category: "task",
+        title: `Tarefa criada (${taskTypeLabel[t.type] ?? t.type})`,
+        detail: `${t.title} — ${taskStatusLabel[t.status] ?? t.status}${due}`,
+        author: origin,
+        direction: null,
+      });
+      if (t.status === "done" && t.completedAt) {
+        items.push({
+          id: `task-done-${t.id}`,
+          at: t.completedAt.toISOString(),
+          category: "task",
+          title: "Tarefa concluída",
+          detail: t.title,
+          author: origin,
+          direction: null,
+        });
+      }
+    }
   }
 
   items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
@@ -215,6 +294,7 @@ export async function buildTimeline(user: CurrentUser, patientId: string): Promi
   if (showMessages) categories.push("message");
   if (showFinancial) categories.push("financial");
   if (showClinical) categories.push("clinical");
+  if (showTasks) categories.push("task");
 
   return { items, categories };
 }

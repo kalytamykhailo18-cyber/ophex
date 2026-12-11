@@ -22,6 +22,7 @@ const META: Record<TimelineCategory, { label: string; dot: string; chip: string;
   message: { label: "Mensagens", dot: "bg-wa", chip: "bg-success-50 text-success", Icon: IconMessage },
   financial: { label: "Financeiro", dot: "bg-emerald-500", chip: "bg-emerald-100 text-emerald-800", Icon: IconWallet },
   clinical: { label: "Clínico", dot: "bg-teal-500", chip: "bg-teal-100 text-teal-800", Icon: IconHeart },
+  task: { label: "Tarefas", dot: "bg-sky-500", chip: "bg-sky-100 text-sky-800", Icon: IconActivity },
 };
 
 function fmt(iso: string): string {

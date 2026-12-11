@@ -1,29 +1,21 @@
 import Link from "next/link";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, lte, or, like, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLogs } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
 import PageHeader from "@/components/PageHeader";
+import {
+  AUDIT_CATEGORIES,
+  auditCategory,
+  isAiAction,
+  actionLabel,
+  DANGER_ACTIONS,
+  type AuditCategory,
+} from "@/lib/audit-review";
 
 export const metadata = { title: "Auditoria" };
 
-const actionLabel: Record<string, string> = {
-  "role.create": "Papel criado",
-  "role.update": "Papel alterado",
-  "role.delete": "Papel excluído",
-  "user.create": "Membro adicionado",
-  "user.update": "Acesso alterado",
-  "access.denied": "Acesso negado",
-  "auth.login": "Entrada",
-  "auth.logout": "Saída",
-  "auth.login_failed": "Falha no login",
-  "auth.password_change": "Senha alterada",
-  "auth.password_reset": "Senha redefinida",
-  "auth.sessions_revoked": "Sessões encerradas",
-};
-
-// Eventos de segurança destacados em vermelho.
-const DANGER_ACTIONS = new Set(["access.denied", "auth.login_failed"]);
+type SP = { cat?: string; q?: string; from?: string; to?: string; ai?: string };
 
 function fmt(d: Date): string {
   return d.toLocaleString("pt-BR", {
@@ -36,11 +28,39 @@ function fmt(d: Date): string {
   });
 }
 
-export default async function AuditoriaPage() {
+const LIMIT = 200;
+
+export default async function AuditoriaPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requireUser();
   await requireCap(user, "settings.view");
+  const sp = await searchParams;
 
-  const events = await db
+  const cat = (sp.cat ?? "").trim() as AuditCategory | "";
+  const q = (sp.q ?? "").trim();
+  const aiOnly = sp.ai === "1";
+
+  // Filtros aplicados no banco: empresa (isolamento), data e busca textual.
+  const conds = [eq(auditLogs.companyId, user.companyId)];
+  if (q.length >= 1) {
+    const term = `%${q}%`;
+    const textMatch = or(ilike(auditLogs.detail, term), ilike(auditLogs.actorName, term), ilike(auditLogs.action, term));
+    if (textMatch) conds.push(textMatch);
+  }
+  if (sp.from) {
+    const d = new Date(`${sp.from}T00:00:00`);
+    if (!Number.isNaN(d.getTime())) conds.push(gte(auditLogs.createdAt, d));
+  }
+  if (sp.to) {
+    const d = new Date(`${sp.to}T23:59:59`);
+    if (!Number.isNaN(d.getTime())) conds.push(lte(auditLogs.createdAt, d));
+  }
+  // "Apenas IA": ações do runtime/gestão do agente (prefixos ai./ai_agent. ou ator "Agente:").
+  if (aiOnly) {
+    const aiMatch = or(like(auditLogs.action, "ai.%"), like(auditLogs.action, "ai_agent.%"), like(auditLogs.actorName, "Agente:%"));
+    if (aiMatch) conds.push(aiMatch);
+  }
+
+  let events = await db
     .select({
       id: auditLogs.id,
       actorName: auditLogs.actorName,
@@ -49,46 +69,101 @@ export default async function AuditoriaPage() {
       createdAt: auditLogs.createdAt,
     })
     .from(auditLogs)
-    .where(eq(auditLogs.companyId, user.companyId))
+    .where(and(...conds))
     .orderBy(desc(auditLogs.createdAt))
-    .limit(100);
+    .limit(LIMIT);
+
+  // Categoria é derivada do prefixo da action (filtro em memória sobre a página).
+  if (cat) events = events.filter((e) => auditCategory(e.action) === cat);
+
+  // Total de ações de IA no período/empresa (para o rótulo "todas revisáveis").
+  const aiCountRow = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(auditLogs)
+    .where(and(eq(auditLogs.companyId, user.companyId), or(like(auditLogs.action, "ai.%"), like(auditLogs.action, "ai_agent.%"), like(auditLogs.actorName, "Agente:%"))!));
+  const aiTotal = aiCountRow[0]?.n ?? 0;
+
+  const qs = (patch: Partial<SP>) => {
+    const base: Record<string, string> = {};
+    if (cat) base.cat = cat;
+    if (q) base.q = q;
+    if (sp.from) base.from = sp.from;
+    if (sp.to) base.to = sp.to;
+    if (aiOnly) base.ai = "1";
+    const merged = { ...base, ...patch } as Record<string, string>;
+    const clean = Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== "" && v != null));
+    const s = new URLSearchParams(clean).toString();
+    return s ? `?${s}` : "";
+  };
 
   return (
     <div>
       <PageHeader
         title="Auditoria"
-        subtitle="Registro de mudanças de acesso e tentativas negadas (100 eventos mais recentes)."
+        subtitle="Registro de toda ação sensível, incluindo cada ação da IA. Filtre por categoria, período ou texto para revisar."
       >
-        <Link href="/configuracoes" className="btn btn-outline">
-          Voltar
-        </Link>
+        <Link href="/configuracoes" className="btn btn-outline">Voltar</Link>
       </PageHeader>
 
+      {/* ---- Filtros --------------------------------------------------------- */}
+      <form method="get" className="card card-pad mb-4 space-y-3" data-audit-filters>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="block text-xs">Categoria
+            <select name="cat" defaultValue={cat} className="input input-sm ml-0 mt-0.5 block w-56" aria-label="Categoria">
+              <option value="">Todas as categorias</option>
+              {AUDIT_CATEGORIES.map((c) => (
+                <option key={c.key} value={c.key}>{c.label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-xs">Buscar (ator, detalhe ou ação)
+            <input name="q" defaultValue={q} placeholder="Ex.: Maria, consentimento, ai.tool" className="input input-sm mt-0.5 block w-64" aria-label="Buscar" />
+          </label>
+          <label className="block text-xs">De
+            <input type="date" name="from" defaultValue={sp.from ?? ""} className="input input-sm mt-0.5 block" aria-label="De" />
+          </label>
+          <label className="block text-xs">Até
+            <input type="date" name="to" defaultValue={sp.to ?? ""} className="input input-sm mt-0.5 block" aria-label="Até" />
+          </label>
+          <label className="flex items-center gap-1.5 text-xs">
+            <input type="checkbox" name="ai" value="1" defaultChecked={aiOnly} className="checkbox" /> Apenas IA
+          </label>
+          <button type="submit" className="btn btn-sm btn-outline">Filtrar</button>
+          <Link href="/configuracoes/auditoria" className="btn btn-sm btn-ghost">Limpar</Link>
+        </div>
+        <p className="text-[11px] text-faint" data-ai-total>
+          {aiTotal} {aiTotal === 1 ? "ação da IA registrada" : "ações da IA registradas"} nesta empresa — toda chamada de ferramenta do agente é auditada e revisável aqui.
+        </p>
+      </form>
+
       {events.length === 0 ? (
-        <p className="card card-pad text-sm text-muted">Nenhum evento registrado ainda.</p>
+        <p className="card card-pad text-sm text-muted" data-audit-empty>Nenhum evento para os filtros escolhidos.</p>
       ) : (
         <div className="card overflow-hidden">
-          <ul className="divide-y divide-line">
+          <div className="border-b border-line px-4 py-2 text-[11px] text-faint" data-audit-count>
+            {events.length}{events.length === LIMIT ? "+" : ""} evento(s) — do mais recente ao mais antigo.
+          </div>
+          <ul className="divide-y divide-line" data-audit-list>
             {events.map((e) => {
               const denied = DANGER_ACTIONS.has(e.action);
+              const ai = isAiAction(e.action, e.actorName);
               return (
-                <li key={e.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+                <li key={e.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3" data-audit-row data-audit-action={e.action}>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                          denied ? "bg-danger-50 text-danger" : "bg-brand-50 text-brand"
+                          denied ? "bg-danger-50 text-danger" : ai ? "bg-amber-50 text-amber-700" : "bg-brand-50 text-brand"
                         }`}
                       >
-                        {actionLabel[e.action] ?? e.action}
+                        {actionLabel(e.action)}
                       </span>
+                      {ai && <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800" data-ai-badge>IA</span>}
                       <span className="text-sm font-medium text-ink">{e.actorName}</span>
                     </div>
                     <p className="mt-1 text-sm text-muted">{e.detail}</p>
                   </div>
-                  <time className="shrink-0 text-[11px] text-faint" dateTime={e.createdAt.toISOString()}>
-                    {fmt(e.createdAt)}
-                  </time>
+                  <time className="shrink-0 text-[11px] text-faint" dateTime={e.createdAt.toISOString()}>{fmt(e.createdAt)}</time>
                 </li>
               );
             })}

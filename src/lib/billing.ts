@@ -49,6 +49,58 @@ export function isPlan(v: string): v is PlanId {
   return v === "essencial" || v === "profissional" || v === "premium";
 }
 
+// ---- Recursos por plano (gating, spec 9/15.2) -------------------------------
+// As chaves casam com o catálogo FEATURE_GATES do back-office (lib/platform/plans).
+// O plano Essencial é o inicial, útil para um médico solo: núcleo + lembretes +
+// recepção com IA (agent_builder). O Profissional acrescenta IA clínica, canais
+// extras e relatórios; o Premium acrescenta múltiplas unidades e API.
+export type FeatureKey =
+  | "ai_clinical"
+  | "agent_builder"
+  | "automations"
+  | "report_builder"
+  | "instagram"
+  | "google_calendar"
+  | "multi_clinic"
+  | "api_access";
+
+export const FEATURE_LABEL: Record<FeatureKey, string> = {
+  ai_clinical: "IA clínica",
+  agent_builder: "Construtor de agentes",
+  automations: "Automações",
+  report_builder: "Relatórios personalizados",
+  instagram: "Instagram",
+  google_calendar: "Google Agenda",
+  multi_clinic: "Múltiplas unidades",
+  api_access: "Acesso via API",
+};
+
+const ESSENCIAL_FEATURES: FeatureKey[] = ["automations", "agent_builder"];
+const PROFISSIONAL_FEATURES: FeatureKey[] = [...ESSENCIAL_FEATURES, "ai_clinical", "report_builder", "instagram", "google_calendar"];
+const PREMIUM_FEATURES: FeatureKey[] = [...PROFISSIONAL_FEATURES, "multi_clinic", "api_access"];
+
+export const PLAN_FEATURES: Record<PlanId, FeatureKey[]> = {
+  essencial: ESSENCIAL_FEATURES,
+  profissional: PROFISSIONAL_FEATURES,
+  premium: PREMIUM_FEATURES,
+};
+
+export const ALL_FEATURES: FeatureKey[] = PREMIUM_FEATURES;
+
+export function isFeatureKey(v: string): v is FeatureKey {
+  return (ALL_FEATURES as string[]).includes(v);
+}
+
+export function planHasFeature(plan: PlanId, key: FeatureKey): boolean {
+  return PLAN_FEATURES[plan].includes(key);
+}
+
+// Menor plano (na ordem comercial) que libera o recurso — usado na mensagem de
+// "faça upgrade para liberar".
+export function minPlanForFeature(key: FeatureKey): PlanId {
+  return PLAN_ORDER.find((p) => PLAN_FEATURES[p].includes(key)) ?? "premium";
+}
+
 export const subStatusLabel: Record<string, string> = {
   trialing: "Em teste",
   active: "Ativa",

@@ -1,14 +1,114 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, desc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { payments, paymentEvents, paymentEventEnum, patients, appointments, paymentMethodEnum } from "@/db/schema";
+import { payments, paymentEvents, paymentEventEnum, patients, appointments, paymentMethodEnum, integrations, waConversations, waMessages } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter, assertClinicInScope } from "@/lib/guard";
+import { enqueueCapiEvent } from "@/lib/marketing/capi";
 import { logAudit } from "@/lib/audit";
 import { brl } from "@/lib/format";
+import { providerCreateCharge, providerRefundCharge, providerCancelCharge, type AsaasMode } from "@/lib/asaas/provider";
+import { providerSend } from "@/lib/whatsapp/provider";
+import { getChannel, defaultConnectedChannel } from "@/lib/whatsapp/channels";
+import { windowOpen } from "@/lib/whatsapp/window";
 import type { CurrentUser } from "@/lib/auth";
+
+// Configuração Asaas da empresa (modo + se há credencial). A credencial é hash
+// (write-only); em live o provedor usaria a chave real — aqui só sinalizamos que
+// existe para o ramo live saber que está configurado.
+async function loadAsaasConfig(companyId: string): Promise<{ connected: boolean; mode: AsaasMode; hasKey: boolean }> {
+  const [row] = await db
+    .select({ status: integrations.status, mode: integrations.mode, hash: integrations.credentialHash })
+    .from(integrations)
+    .where(and(eq(integrations.companyId, companyId), eq(integrations.key, "asaas")))
+    .limit(1);
+  const connected = !!row && row.status === "connected";
+  return { connected, mode: (row?.mode === "live" ? "live" : "sandbox"), hasKey: !!row?.hash };
+}
+
+// Cria a cobrança no provedor (Asaas) para uma payments.id já existente e grava o
+// id/URL do link. Reaproveitada pelo balcão e pelo agente de IA. Em sandbox é
+// determinística; nunca inventa um link se o provedor falhar.
+export async function createProviderCharge(args: {
+  companyId: string;
+  paymentId: string;
+  method: (typeof paymentMethodEnum.enumValues)[number];
+  amountCents: number;
+  dueDate: string | null;
+  description: string;
+  customerName?: string;
+}): Promise<{ ok: boolean; invoiceUrl?: string; error?: string }> {
+  const cfg = await loadAsaasConfig(args.companyId);
+  if (!cfg.connected) return { ok: false, error: "Conta Asaas não conectada." };
+  const r = await providerCreateCharge({
+    mode: cfg.mode,
+    apiKey: cfg.hasKey ? "stored" : null,
+    method: args.method,
+    amountCents: args.amountCents,
+    dueDate: args.dueDate,
+    description: args.description,
+    externalRef: args.paymentId,
+    customerName: args.customerName,
+  });
+  if (!r.ok) return { ok: false, error: r.error };
+  await db
+    .update(payments)
+    .set({ asaasChargeId: r.chargeId, asaasInvoiceUrl: r.invoiceUrl, provider: "asaas", asaasMode: cfg.mode })
+    .where(eq(payments.id, args.paymentId));
+  return { ok: true, invoiceUrl: r.invoiceUrl };
+}
+
+// §2.3: envia o link da cobrança de verdade para a conversa de WhatsApp aberta do
+// paciente (aparece no inbox como mensagem de saída real). Em sandbox o provedor é
+// determinístico. Retorna se de fato entregou pelo WhatsApp e o motivo quando não.
+// `attempted` = havia conversa/janela/número e tentamos entregar pelo WhatsApp.
+// `delivered` = a mensagem real entrou no inbox. Sem conversa aberta, attempted é
+// false: o link não falhou — fica pronto para compartilhar por outro canal.
+async function pushLinkOverWhatsapp(
+  user: CurrentUser,
+  patientId: string,
+  text: string,
+): Promise<{ attempted: boolean; delivered: boolean; reason?: string }> {
+  const [conv] = await db
+    .select({ id: waConversations.id, phone: waConversations.phone, channelId: waConversations.channelId, windowExpiresAt: waConversations.windowExpiresAt, consent: patients.consentStatus })
+    .from(waConversations)
+    .leftJoin(patients, eq(waConversations.patientId, patients.id))
+    .where(and(eq(waConversations.patientId, patientId), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
+    .orderBy(desc(waConversations.lastMessageAt))
+    .limit(1);
+  if (!conv) return { attempted: false, delivered: false, reason: "sem conversa de WhatsApp aberta" };
+  if (conv.consent === "withdrawn") return { attempted: false, delivered: false, reason: "consentimento retirado" };
+  if (!windowOpen(conv.windowExpiresAt)) return { attempted: false, delivered: false, reason: "janela de 24h fechada" };
+
+  let channel: { id: string; mode: string; phoneNumberId: string | null } | null = null;
+  if (conv.channelId) {
+    const c = await getChannel(user, conv.channelId);
+    if (c && c.status === "connected") channel = { id: c.id, mode: c.mode, phoneNumberId: c.phoneNumberId };
+  }
+  if (!channel) {
+    const d = await defaultConnectedChannel(user);
+    if (d) channel = { id: d.id, mode: d.mode, phoneNumberId: d.phoneNumberId };
+  }
+  if (!channel) return { attempted: false, delivered: false, reason: "nenhum número conectado" };
+
+  const result = await providerSend({ mode: channel.mode, phoneNumberId: channel.phoneNumberId, toPhone: conv.phone ?? "", kind: "text", body: text });
+  await db.insert(waMessages).values({
+    companyId: user.companyId,
+    conversationId: conv.id,
+    channelId: channel.id,
+    direction: "out",
+    kind: "text",
+    body: text,
+    providerMessageId: result.ok ? result.providerMessageId : null,
+    status: result.ok ? "sent" : "failed",
+    statusDetail: result.ok ? null : result.error,
+  });
+  await db.update(waConversations).set({ lastMessageAt: new Date(), unread: false, channelId: channel.id }).where(eq(waConversations.id, conv.id));
+  revalidatePath("/mensagens");
+  return { attempted: true, delivered: result.ok, reason: result.ok ? undefined : result.error };
+}
 
 const MANAGEMENT = new Set(["owner", "admin", "manager"]);
 // Estados "em aberto": a cobrança ainda pode receber ações do ciclo (enviar,
@@ -35,6 +135,11 @@ async function loadCharge(user: CurrentUser, id: string) {
       amountPaidCents: payments.amountPaidCents,
       amountRefundedCents: payments.amountRefundedCents,
       appointmentId: payments.appointmentId,
+      patientId: payments.patientId,
+      description: payments.description,
+      asaasInvoiceUrl: payments.asaasInvoiceUrl,
+      asaasChargeId: payments.asaasChargeId,
+      asaasMode: payments.asaasMode,
     })
     .from(payments)
     .where(and(eq(payments.id, id), tenantFilter(user, payments.companyId, payments.clinicId)))
@@ -143,6 +248,21 @@ export async function createPayment(_prev: PaymentState, formData: FormData): Pr
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "payment.create", targetType: "payment", targetId: created.id, detail: `Criou uma cobrança de ${brl(amountCents)}` },
   );
+
+  // Fase 4 §2: se a conta Asaas estiver conectada, cria a cobrança no provedor e
+  // guarda o link da fatura (Pix/boleto/cartão). O método escolhido vai no link.
+  const chargeRes = await createProviderCharge({
+    companyId: user.companyId,
+    paymentId: created.id,
+    method: parsed.data.method,
+    amountCents,
+    dueDate: parsed.data.dueDate || null,
+    description: parsed.data.description.trim(),
+  });
+  if (chargeRes.ok) {
+    const methodLabel = parsed.data.method === "boleto" ? "boleto" : parsed.data.method === "card" ? "cartão" : "Pix";
+    await logEvent(user, created.id, { type: "created", label: "Link de pagamento gerado", detail: `Cobrança no Asaas (${methodLabel}) · ${chargeRes.invoiceUrl ?? "link gerado"}` });
+  }
   revalidatePath("/financeiro");
   return { ok: true };
 }
@@ -171,9 +291,34 @@ export async function sendChargeLink(formData: FormData): Promise<void> {
     return;
   }
 
+  const linkNote = charge.asaasInvoiceUrl ? ` · ${charge.asaasInvoiceUrl}` : "";
+
+  // §2.3: pelo WhatsApp, quando há conversa aberta, empurra o link de verdade para
+  // o inbox do paciente (mensagem de saída real). Sem conversa aberta, o link não
+  // falha — fica pronto para compartilhar ("over WhatsApp from the inbox, or
+  // shared"). Só uma falha real do provedor (ex.: número inválido) é "falha".
+  let sharedOnly = false;
+  if (channel === "whatsapp" && charge.patientId) {
+    const linkText = charge.asaasInvoiceUrl
+      ? `Segue o link para o pagamento da ${charge.description}: ${charge.asaasInvoiceUrl}`
+      : `Segue o link para o pagamento da ${charge.description}.`;
+    const push = await pushLinkOverWhatsapp(user, charge.patientId, linkText);
+    if (push.attempted && !push.delivered) {
+      await db.update(payments).set({ sentChannel: channel, sentResult: "failed", statusReason: `Link não entregue pelo WhatsApp: ${push.reason ?? "falha"}` }).where(eq(payments.id, id));
+      await logEvent(user, id, { type: "sent", label: "Falha ao enviar o link", detail: `WhatsApp não entregou (${push.reason ?? "falha"}). Use outro canal ou compartilhe o link${linkNote}.`, channel, result: "failed" });
+      await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.send_failed", targetType: "payment", targetId: id, detail: `Envio do link por WhatsApp falhou: ${push.reason ?? "falha"}` });
+      revalidateCharge(id);
+      return;
+    }
+    sharedOnly = !push.delivered; // sem conversa aberta: o link fica para compartilhar
+  }
+
   const next = charge.status === "pending" ? "sent" : charge.status;
   await db.update(payments).set({ sentAt: new Date(), sentChannel: channel, sentResult: "delivered", status: next }).where(eq(payments.id, id));
-  await logEvent(user, id, { type: "sent", label: "Link enviado", detail: `Enviado por ${channelLabel} · entregue`, channel, result: "delivered" });
+  const sentDetail = sharedOnly
+    ? `Link pronto para compartilhar (sem conversa de ${channelLabel} aberta)${linkNote}`
+    : `Enviado por ${channelLabel} · entregue${linkNote}`;
+  await logEvent(user, id, { type: "sent", label: "Link enviado", detail: sentDetail, channel, result: "delivered" });
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.send", targetType: "payment", targetId: id, detail: `Enviou o link por ${channelLabel}` });
   revalidateCharge(id);
 }
@@ -203,6 +348,7 @@ export async function markPaid(formData: FormData): Promise<void> {
 
   await db.update(payments).set({ status: "paid", paidAt: new Date(), amountPaidCents: charge.amountCents, statusReason: reason }).where(eq(payments.id, id));
   await confirmLinkedAppointment(user, charge.appointmentId);
+  await enqueueCapiEvent(user.companyId, { eventName: "Purchase", patientId: charge.patientId, valueCents: charge.amountCents, sourceType: "payment", sourceId: id });
   await logEvent(user, id, { type: "paid", label: "Pagamento recebido", detail: reason, amountCents: charge.amountCents });
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
@@ -221,6 +367,7 @@ export async function simulatePaidWebhook(formData: FormData): Promise<void> {
   if (!charge || !OPEN.has(charge.status)) return;
   await db.update(payments).set({ status: "paid", paidAt: new Date(), amountPaidCents: charge.amountCents, statusReason: "Confirmado pelo webhook do Asaas" }).where(eq(payments.id, id));
   await confirmLinkedAppointment(user, charge.appointmentId);
+  await enqueueCapiEvent(user.companyId, { eventName: "Purchase", patientId: charge.patientId, valueCents: charge.amountCents, sourceType: "payment", sourceId: id });
   await logEvent(user, id, { type: "paid", label: "Pagamento confirmado (webhook Asaas)", detail: "Consulta vinculada confirmada automaticamente.", amountCents: charge.amountCents, system: true });
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.paid_webhook", targetType: "payment", targetId: id, detail: `Webhook pago confirmou ${brl(charge.amountCents)}` });
   revalidateCharge(id);
@@ -243,6 +390,7 @@ export async function recordPartialPayment(formData: FormData): Promise<void> {
     .set({ status: full ? "paid" : "partially_paid", amountPaidCents: paid, paidAt: full ? new Date() : null, statusReason: full ? "Quitada em pagamentos parciais" : `Saldo restante ${brl(balance)}` })
     .where(eq(payments.id, id));
   if (full) await confirmLinkedAppointment(user, charge.appointmentId);
+  if (full) await enqueueCapiEvent(user.companyId, { eventName: "Purchase", patientId: charge.patientId, valueCents: charge.amountCents, sourceType: "payment", sourceId: id });
   await logEvent(user, id, {
     type: full ? "paid" : "partial_paid",
     label: full ? "Pagamento recebido" : "Pagamento parcial recebido",
@@ -297,6 +445,20 @@ export async function cancelCharge(formData: FormData): Promise<void> {
   if (!id || !reason) return;
   const charge = await loadCharge(user, id);
   if (!charge || !OPEN.has(charge.status)) return;
+
+  // §4.1: cancela a cobrança no provedor (Asaas) antes de marcar localmente. Se o
+  // provedor recusar (live), nada é cancelado — a secretária vê o erro e tenta de
+  // novo. Sandbox aceita de forma determinística.
+  if (charge.asaasChargeId) {
+    const cfg = await loadAsaasConfig(user.companyId);
+    const r = await providerCancelCharge({ mode: cfg.mode, apiKey: cfg.hasKey ? "stored" : null, chargeId: charge.asaasChargeId });
+    if (!r.ok) {
+      await logEvent(user, id, { type: "note", label: "Falha ao cancelar no provedor", detail: `Asaas não cancelou a cobrança (${r.error ?? "erro"}). Nada foi alterado; tente novamente.`, system: true });
+      revalidateCharge(id);
+      return;
+    }
+  }
+
   await db.update(payments).set({ status: "canceled", canceledAt: new Date(), statusReason: reason }).where(eq(payments.id, id));
   await logEvent(user, id, { type: "canceled", label: "Cancelada", detail: reason });
   await logAudit(
@@ -326,6 +488,19 @@ export async function refundCharge(formData: FormData): Promise<void> {
   if (!Number.isFinite(refundCents) || refundCents <= 0) return;
   const totalRefunded = alreadyRefunded + refundCents;
   const full = totalRefunded >= charge.amountCents;
+
+  // §4.2: solicita o estorno no provedor (Asaas) antes de marcar. Se falhar (live),
+  // NADA é marcado como estornado (spec 4b: erro + nova tentativa). Sandbox aceita.
+  if (charge.asaasChargeId) {
+    const cfg = await loadAsaasConfig(user.companyId);
+    const r = await providerRefundCharge({ mode: cfg.mode, apiKey: cfg.hasKey ? "stored" : null, chargeId: charge.asaasChargeId, amountCents: full ? undefined : refundCents });
+    if (!r.ok) {
+      await logEvent(user, id, { type: "note", label: "Falha ao estornar no provedor", detail: `Asaas não processou o estorno (${r.error ?? "erro"}). Nada foi estornado; tente novamente.`, system: true });
+      await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.refund_failed", targetType: "payment", targetId: id, detail: `Estorno recusado pelo provedor: ${r.error ?? "erro"}` });
+      revalidateCharge(id);
+      return;
+    }
+  }
 
   await db
     .update(payments)

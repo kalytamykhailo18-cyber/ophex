@@ -1,0 +1,75 @@
+// Campos personalizados (spec 14.4 / Fase 6.1): exibe e, para quem edita, grava os
+// valores de um registro (contato, agendamento, ...). Renderizador único reusado
+// pelo contato 360 e pelo detalhe da consulta — o registro é abstraído por `action`
+// (server action) e `hidden` (o id do registro que a action espera).
+import { formatValue, editValue } from "@/lib/custom-fields";
+import type { CustomField } from "@/db/schema";
+
+export default function CustomFieldsCard({
+  defs,
+  values,
+  canEdit,
+  action,
+  hidden,
+  err,
+  title = "Campos personalizados",
+}: {
+  defs: CustomField[];
+  values: Record<string, string>;
+  canEdit: boolean;
+  action: (formData: FormData) => void | Promise<void>;
+  hidden: { name: string; value: string };
+  err?: string;
+  title?: string;
+}) {
+  if (!canEdit) {
+    return (
+      <div className="card card-pad space-y-2">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">{title}</div>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+          {defs.map((f) => (
+            <div key={f.id}>
+              <dt className="text-xs text-faint">{f.label}</dt>
+              <dd className="text-ink">{formatValue(f, values[f.key])}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    );
+  }
+  return (
+    <form action={action} className="card card-pad space-y-3">
+      <input type="hidden" name={hidden.name} value={hidden.value} />
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">{title}</div>
+      {err ? <div className="rounded-lg bg-red-50 p-2 text-sm text-red-800">{err}</div> : null}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {defs.map((f) => {
+          const name = `cf_${f.key}`;
+          const cur = editValue(f, values[f.key]);
+          return (
+            <label key={f.id} className="block text-sm">
+              <span className="mb-1 block text-xs font-medium text-faint">{f.label}{f.required ? " *" : ""}</span>
+              {f.type === "select" ? (
+                <select name={name} defaultValue={cur} className="input input-sm w-full" required={f.required}>
+                  <option value="">—</option>
+                  {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              ) : (
+                <input
+                  name={name}
+                  defaultValue={cur}
+                  required={f.required}
+                  type={f.type === "number" || f.type === "currency" ? "number" : f.type === "date" ? "date" : f.type === "phone" ? "tel" : "text"}
+                  step={f.type === "currency" ? "0.01" : undefined}
+                  className="input input-sm w-full"
+                />
+              )}
+              {f.helpText ? <span className="mt-0.5 block text-[11px] text-faint">{f.helpText}</span> : null}
+            </label>
+          );
+        })}
+      </div>
+      <button type="submit" className="btn btn-sm btn-primary">Salvar campos</button>
+    </form>
+  );
+}

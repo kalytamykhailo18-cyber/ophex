@@ -1,0 +1,116 @@
+import Link from "next/link";
+import PageHeader from "@/components/PageHeader";
+import { requireUser } from "@/lib/guard";
+import { resolveUserNotifications, getRolePrefRow } from "@/lib/notifications-server";
+import { resolvePrefs, allSilenced, DEFAULT_QUIET, type NotifPrefMap } from "@/lib/notifications";
+import { defaultCapabilitiesFor } from "@/lib/rbac";
+import { saveNotificationPrefs, resetNotificationPrefs, saveRoleNotificationDefault } from "@/lib/actions/notifications";
+import type { Role } from "@/db/schema";
+
+export const metadata = { title: "Notificações" };
+
+const ROLE_LABELS: Record<string, string> = { owner: "Dono", admin: "Administrador", manager: "Gerente", doctor: "Médico", secretary: "Secretária" };
+const EDITABLE_ROLES = ["admin", "manager", "doctor", "secretary"];
+
+type SP = { role?: string; saved?: string; reset?: string; savedrole?: string };
+type Resolved = { event: { key: string; label: string; desc: string }; pref: { inapp: boolean; email: boolean }; critical: boolean }[];
+
+function EventRows({ resolved }: { resolved: Resolved }) {
+  return (
+    <div className="overflow-hidden rounded-lg border border-line">
+      <table className="w-full text-sm">
+        <thead><tr className="bg-surface-2 text-left text-xs text-muted"><th className="p-2.5 font-medium">Evento</th><th className="p-2.5 text-center font-medium">No app</th><th className="p-2.5 text-center font-medium">E-mail</th></tr></thead>
+        <tbody>
+          {resolved.map(({ event, pref, critical }) => (
+            <tr key={event.key} data-event={event.key} className="border-t border-line align-top">
+              <td className="p-2.5">
+                <div className="font-medium text-ink">{event.label}{critical ? <span className="badge badge-muted ml-2">crítico</span> : null}</div>
+                <div className="text-xs text-faint">{event.desc}</div>
+              </td>
+              <td className="p-2.5 text-center">
+                <input type="checkbox" name={`ev_${event.key}_inapp`} defaultChecked={pref.inapp} disabled={critical} aria-label={`${event.label} no app`} />
+              </td>
+              <td className="p-2.5 text-center">
+                <input type="checkbox" name={`ev_${event.key}_email`} defaultChecked={pref.email} aria-label={`${event.label} por e-mail`} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function QuietHours({ quiet }: { quiet: { enabled: boolean; start: string; end: string } }) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+      <label className="flex items-center gap-2"><input type="checkbox" name="quietEnabled" defaultChecked={quiet.enabled} /> Horário de silêncio</label>
+      <label className="flex items-center gap-1 text-xs">das <input type="time" name="quietStart" defaultValue={quiet.start} className="input input-sm w-28" /></label>
+      <label className="flex items-center gap-1 text-xs">até <input type="time" name="quietEnd" defaultValue={quiet.end} className="input input-sm w-28" /></label>
+    </div>
+  );
+}
+
+export default async function NotificacoesPage({ searchParams }: { searchParams: Promise<SP> }) {
+  const user = await requireUser();
+  const sp = await searchParams;
+
+  const { resolved, quiet } = await resolveUserNotifications(user);
+  const silenced = allSilenced(resolved);
+
+  const isAdmin = user.role === "owner" || user.role === "admin";
+  const role = isAdmin && sp.role && EDITABLE_ROLES.includes(sp.role) ? sp.role : "secretary";
+  const roleCaps = defaultCapabilitiesFor(role as Role) as unknown as string[];
+  const roleRow = isAdmin ? await getRolePrefRow(user, role) : null;
+  const roleResolved = resolvePrefs((roleRow?.prefs as NotifPrefMap) ?? null, null, roleCaps, role);
+  const roleQuiet = roleRow ? { enabled: roleRow.quietEnabled, start: roleRow.quietStart, end: roleRow.quietEnd } : DEFAULT_QUIET;
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <PageHeader title="Notificações" subtitle="Escolha o que chega até você e por qual canal.">
+        <Link href="/conta" className="btn btn-sm btn-ghost">Minha conta</Link>
+      </PageHeader>
+
+      {sp.saved && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Preferências salvas.</div>}
+      {sp.reset && <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Preferências restauradas para o padrão.</div>}
+      {sp.savedrole && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Padrão do papel salvo.</div>}
+
+      {silenced && (
+        <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          Você silenciou quase tudo. Avisos importantes de segurança continuam chegando, mas você pode perder pedidos de agendamento, pagamentos e erros de automação.
+        </div>
+      )}
+
+      <section className="card card-pad">
+        <h2 className="mb-1 text-sm font-semibold">Minhas notificações</h2>
+        <p className="mb-3 text-xs text-muted">Alguns avisos críticos (segurança) não podem ser totalmente desligados.</p>
+        <form action={saveNotificationPrefs} data-prefs="user">
+          <EventRows resolved={resolved} />
+          <QuietHours quiet={quiet} />
+          <div className="mt-3"><button type="submit" className="btn btn-sm btn-primary">Salvar preferências</button></div>
+        </form>
+        <form action={resetNotificationPrefs} className="mt-2 border-t border-line pt-2">
+          <button type="submit" className="btn btn-xs btn-outline">Restaurar padrão</button>
+        </form>
+      </section>
+
+      {isAdmin && (
+        <section className="card card-pad mt-5">
+          <h2 className="mb-1 text-sm font-semibold">Padrão por papel</h2>
+          <p className="mb-3 text-xs text-muted">Define o que cada papel recebe por padrão. Cada pessoa ainda pode ajustar o seu.</p>
+          <div className="mb-4 flex flex-wrap gap-2 text-xs">
+            {EDITABLE_ROLES.map((r) => (
+              <Link key={r} href={`/conta/notificacoes?role=${r}`} className={`rounded-lg px-2.5 py-1 font-medium ${role === r ? "bg-brand text-white" : "bg-surface-2 text-muted hover:text-brand"}`}>{ROLE_LABELS[r]}</Link>
+            ))}
+          </div>
+          <form action={saveRoleNotificationDefault} data-prefs="role">
+            <input type="hidden" name="role" value={role} />
+            <EventRows resolved={roleResolved} />
+            <QuietHours quiet={roleQuiet} />
+            <div className="mt-3"><button type="submit" className="btn btn-sm btn-primary">Salvar padrão do papel</button></div>
+          </form>
+        </section>
+      )}
+    </div>
+  );
+}

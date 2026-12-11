@@ -1,0 +1,159 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import Link from "next/link";
+import {
+  copilotSearchAction,
+  copilotNextActionAction,
+  copilotRecordSummaryAction,
+  type CopilotSearchResult,
+  type CopilotNextActionResult,
+  type CopilotSummaryResult,
+} from "@/lib/actions/copilot";
+
+type Match = NonNullable<CopilotSearchResult["matches"]>[number];
+type Next = NonNullable<CopilotNextActionResult["next"]>;
+type Summary = NonNullable<CopilotSummaryResult["summary"]>;
+
+export default function CopilotPanel() {
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<Match[] | null>(null);
+  const [searchErr, setSearchErr] = useState<string | null>(null);
+  const [searching, startSearch] = useTransition();
+
+  const [selected, setSelected] = useState<Match | null>(null);
+  const [next, setNext] = useState<Next | null>(null);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [detailErr, setDetailErr] = useState<string | null>(null);
+  const [loadingNext, startNext] = useTransition();
+  const [loadingSummary, startSummary] = useTransition();
+
+  function runSearch(e: React.FormEvent) {
+    e.preventDefault();
+    setSearchErr(null);
+    setSelected(null);
+    setNext(null);
+    setSummary(null);
+    startSearch(async () => {
+      const res = await copilotSearchAction(query);
+      if (!res.ok) { setSearchErr(res.error ?? "Falha na busca."); setMatches([]); return; }
+      setMatches(res.matches ?? []);
+    });
+  }
+
+  function select(m: Match) {
+    setSelected(m);
+    setNext(null);
+    setSummary(null);
+    setDetailErr(null);
+  }
+
+  function loadNext() {
+    if (!selected) return;
+    setDetailErr(null);
+    startNext(async () => {
+      const res = await copilotNextActionAction(selected.patientId);
+      if (!res.ok) { setDetailErr(res.error ?? "Falha."); return; }
+      setNext(res.next ?? null);
+    });
+  }
+
+  function loadSummary() {
+    if (!selected) return;
+    setDetailErr(null);
+    startSummary(async () => {
+      const res = await copilotRecordSummaryAction(selected.patientId);
+      if (!res.ok) { setDetailErr(res.error ?? "Falha."); return; }
+      setSummary(res.summary ?? null);
+    });
+  }
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-2">
+      <section data-copilot="search" className="card p-4">
+        <form onSubmit={runSearch} className="flex gap-2">
+          <input
+            id="copilot-query"
+            name="query"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Ex.: ache a paciente Maria Silva, ou 11 99999..."
+            className="input flex-1"
+            autoComplete="off"
+          />
+          <button type="submit" className="btn-primary" disabled={searching} data-copilot-search>
+            {searching ? "Buscando..." : "Buscar"}
+          </button>
+        </form>
+        {searchErr ? <p className="mt-2 text-sm text-red-600">{searchErr}</p> : null}
+
+        <div className="mt-4 space-y-2" data-copilot-results>
+          {matches === null ? (
+            <p className="text-sm text-muted">Descreva quem você procura em linguagem natural.</p>
+          ) : matches.length === 0 ? (
+            <p className="text-sm text-muted" data-copilot-empty>Nenhum contato no seu acesso casou com a busca.</p>
+          ) : (
+            matches.map((m) => (
+              <button
+                key={m.patientId}
+                type="button"
+                onClick={() => select(m)}
+                data-copilot-match={m.patientId}
+                className={`block w-full rounded-lg border p-3 text-left ${selected?.patientId === m.patientId ? "border-brand" : "border-transparent hover:border-gray-200"}`}
+              >
+                <span className="font-medium">{m.name}</span>
+                <span className="ml-2 text-xs text-muted">({m.reason})</span>
+                <span className="mt-1 block text-xs text-muted">
+                  Etapa: {m.stage}
+                  {m.phone ? ` · ${m.phone}` : ""}
+                  {m.diagnosis ? ` · Dx: ${m.diagnosis}` : ""}
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+      </section>
+
+      <section data-copilot="detail" className="card p-4">
+        {!selected ? (
+          <p className="text-sm text-muted">Selecione um contato para ver a próxima ação e o resumo do prontuário.</p>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-semibold">{selected.name}</h2>
+              <Link href={`/pacientes/${selected.patientId}`} className="text-sm text-brand underline" data-copilot-open>
+                Abrir ficha
+              </Link>
+            </div>
+
+            <div>
+              <button type="button" className="btn-outline" onClick={loadNext} disabled={loadingNext} data-copilot-next-btn>
+                {loadingNext ? "Analisando..." : "Próxima ação"}
+              </button>
+              {next ? (
+                <div className="mt-2 rounded-lg bg-gray-50 p-3" data-copilot-next>
+                  <p className="font-medium" data-copilot-next-action>{next.action}</p>
+                  <p className="text-sm text-muted">{next.rationale}</p>
+                  {next.dueHint ? <p className="mt-1 text-xs text-muted">Quando: {next.dueHint}</p> : null}
+                </div>
+              ) : null}
+            </div>
+
+            <div>
+              <button type="button" className="btn-outline" onClick={loadSummary} disabled={loadingSummary} data-copilot-summary-btn>
+                {loadingSummary ? "Resumindo..." : "Resumo do prontuário"}
+              </button>
+              {summary ? (
+                <div className="mt-2 rounded-lg bg-gray-50 p-3 text-sm" data-copilot-summary>
+                  <p data-copilot-summary-text>{summary.text}</p>
+                </div>
+              ) : null}
+            </div>
+
+            {detailErr ? <p className="text-sm text-red-600">{detailErr}</p> : null}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

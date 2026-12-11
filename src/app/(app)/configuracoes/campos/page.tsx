@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { requireUser, requireCap } from "@/lib/guard";
 import { listFieldDefs } from "@/lib/custom-fields-server";
-import { createField, updateField, archiveField } from "@/lib/actions/custom-fields";
-import { FIELD_TYPES, fieldTypeLabel } from "@/lib/custom-fields";
+import { createField, updateField, archiveField, moveField } from "@/lib/actions/custom-fields";
+import { FIELD_TYPES, fieldTypeLabel, CUSTOM_FIELD_ENTITIES, DEFAULT_ENTITY, isCustomFieldEntity, entityLabel } from "@/lib/custom-fields";
 import type { CustomField } from "@/db/schema";
 import PageHeader from "@/components/PageHeader";
 
@@ -13,40 +13,65 @@ const ERRORS: Record<string, string> = {
   options: "Um campo do tipo Lista precisa de ao menos uma opção.",
 };
 
-type SP = { err?: string };
+type SP = { err?: string; entity?: string };
 
 export default async function CustomFieldsPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requireUser();
   await requireCap(user, "settings.view");
   const sp = await searchParams;
-  const fields = await listFieldDefs(user, {});
+  const entity = sp.entity && isCustomFieldEntity(sp.entity) ? sp.entity : DEFAULT_ENTITY;
+  const fields = await listFieldDefs(user, { entity });
   const active = fields.filter((f) => !f.archivedAt);
   const archived = fields.filter((f) => f.archivedAt);
+  const subtitle =
+    entity === "appointment"
+      ? "Adicione campos do seu jeito ao agendamento, sem programar. Eles aparecem no detalhe da consulta."
+      : "Adicione campos do seu jeito ao cadastro do contato, sem programar. Eles aparecem no contato 360.";
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Campos personalizados" subtitle="Adicione campos do seu jeito ao cadastro do contato, sem programar. Eles aparecem no contato 360.">
+      <PageHeader title="Campos personalizados" subtitle={subtitle}>
         <Link href="/configuracoes" className="btn btn-sm btn-ghost">Administração</Link>
       </PageHeader>
+
+      {/* Abas por entidade */}
+      <div className="mb-5 flex gap-1 border-b border-black/10">
+        {CUSTOM_FIELD_ENTITIES.map((e) => {
+          const activeTab = e.value === entity;
+          const href = e.value === DEFAULT_ENTITY ? "/configuracoes/campos" : `/configuracoes/campos?entity=${e.value}`;
+          return (
+            <Link
+              key={e.value}
+              href={href}
+              data-entity-tab={e.value}
+              aria-current={activeTab ? "page" : undefined}
+              className={`-mb-px border-b-2 px-3 py-2 text-sm ${activeTab ? "border-brand font-semibold text-brand" : "border-transparent opacity-60 hover:opacity-100"}`}
+            >
+              {e.label}
+            </Link>
+          );
+        })}
+      </div>
 
       {sp.err && <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{ERRORS[sp.err] ?? "Não foi possível salvar."}</div>}
 
       <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
         {/* Criar */}
         <form action={createField} className="card h-fit space-y-3 p-4">
-          <p className="text-xs font-medium opacity-60">Novo campo</p>
+          <input type="hidden" name="entity" value={entity} />
+          <p className="text-xs font-medium opacity-60">Novo campo · {entityLabel(entity)}</p>
           <FieldInputs />
           <button type="submit" className="btn btn-sm btn-primary w-full">Adicionar campo</button>
           <p className="text-[11px] opacity-50">O tipo Lista usa as opções que você escrever (uma por linha). Tornar obrigatório vale para novos preenchimentos; registros antigos ficam marcados como pendentes, nunca quebram.</p>
         </form>
 
         {/* Lista */}
-        <div className="space-y-3">
+        <div className="space-y-3" data-fields-list>
           <h2 className="text-sm font-semibold">Campos ativos</h2>
           {active.length === 0 ? (
             <p className="text-sm opacity-60">Nenhum campo ainda. Crie um ao lado.</p>
           ) : (
-            active.map((f) => <FieldRow key={f.id} f={f} />)
+            active.map((f, i) => <FieldRow key={f.id} f={f} isFirst={i === 0} isLast={i === active.length - 1} />)
           )}
 
           {archived.length > 0 && (
@@ -67,16 +92,26 @@ export default async function CustomFieldsPage({ searchParams }: { searchParams:
   );
 }
 
-function FieldRow({ f }: { f: CustomField }) {
+function FieldRow({ f, isFirst, isLast }: { f: CustomField; isFirst: boolean; isLast: boolean }) {
   return (
-    <div className="card p-4">
+    <div className="card p-4" data-field-key={f.key}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm font-semibold">{f.label} {f.required && <span className="badge badge-warn ml-1">obrigatório</span>}</p>
-          <p className="mt-0.5 text-xs opacity-60">{fieldTypeLabel(f.type)} · chave <code className="opacity-70">{f.key}</code> · {f.showOn360 ? "no 360" : "oculto no 360"}{f.showOnCard ? " · no cartão" : ""}</p>
+          <p className="mt-0.5 text-xs opacity-60">{fieldTypeLabel(f.type)} · chave <code className="opacity-70">{f.key}</code> · {f.showOn360 ? "visível no registro" : "oculto no registro"}{f.showOnCard ? " · no cartão" : ""}</p>
           {f.type === "select" && f.options.length > 0 && <p className="mt-1 text-xs opacity-50">Opções: {f.options.join(", ")}</p>}
         </div>
-        <form action={archiveField}><input type="hidden" name="id" value={f.id} /><button type="submit" className="btn btn-xs btn-ghost text-red-700">Arquivar</button></form>
+        <div className="flex shrink-0 items-center gap-1">
+          <form action={moveField}>
+            <input type="hidden" name="id" value={f.id} /><input type="hidden" name="dir" value="up" />
+            <button type="submit" disabled={isFirst} aria-label="Mover para cima" data-move-up className="btn btn-xs btn-ghost disabled:opacity-30">↑</button>
+          </form>
+          <form action={moveField}>
+            <input type="hidden" name="id" value={f.id} /><input type="hidden" name="dir" value="down" />
+            <button type="submit" disabled={isLast} aria-label="Mover para baixo" data-move-down className="btn btn-xs btn-ghost disabled:opacity-30">↓</button>
+          </form>
+          <form action={archiveField}><input type="hidden" name="id" value={f.id} /><button type="submit" className="btn btn-xs btn-ghost text-red-700">Arquivar</button></form>
+        </div>
       </div>
       <details className="mt-2">
         <summary className="cursor-pointer text-xs text-brand">Editar</summary>

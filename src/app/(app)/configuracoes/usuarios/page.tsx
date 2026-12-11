@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users, roles, clinics } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
+import { seatCheck } from "@/lib/entitlements";
 import PageHeader from "@/components/PageHeader";
 import UserForm from "@/components/configuracoes/UserForm";
 
@@ -51,6 +52,7 @@ export default async function UsuariosPage() {
     .orderBy(asc(roles.name));
 
   const canAssignOwner = user.role === "owner";
+  const seat = await seatCheck(user.companyId);
 
   return (
     <div>
@@ -59,6 +61,22 @@ export default async function UsuariosPage() {
           Voltar
         </Link>
       </PageHeader>
+
+      <div
+        className={`mb-4 rounded-lg px-4 py-2.5 text-sm ${seat.ok ? "bg-surface-2 text-muted" : "bg-amber-50 text-amber-900"}`}
+        data-seat-usage
+        data-seat-ok={seat.ok ? "yes" : "no"}
+      >
+        {seat.used} de {seat.limit} usuário(s) ativo(s) no seu plano.{" "}
+        {seat.ok ? (
+          <span>Você pode adicionar mais {seat.limit - seat.used}.</span>
+        ) : (
+          <span>
+            Limite atingido. Desative alguém ou{" "}
+            <Link href="/configuracoes/assinatura" className="font-semibold underline">faça upgrade</Link> para adicionar mais.
+          </span>
+        )}
+      </div>
 
       <div className="mb-4">
         <UserForm clinics={clinicList} customRoles={customRoleList} canAssignOwner={canAssignOwner} />

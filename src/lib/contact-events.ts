@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "@/db";
 import { contactEvents } from "@/db/schema";
 
-export type ContactEventActor = { id: string; name: string };
+export type ContactEventActor = { id: string | null; name: string };
 
 export type ContactEventKind = "note" | "stage_change" | "lifecycle" | "automation";
 

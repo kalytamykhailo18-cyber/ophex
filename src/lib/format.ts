@@ -53,6 +53,10 @@ export const triggerLabel: Record<string, string> = {
   birthday: "Aniversário",
   lead_reactivation: "Reativar lead",
   no_show_recovery: "Recuperar falta",
+  payment_overdue: "Cobrança vencida",
+  payment_paid: "Pagamento confirmado",
+  new_lead: "Novo lead",
+  stage_change: "Mudança de etapa",
 };
 
 /**

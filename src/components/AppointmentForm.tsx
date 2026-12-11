@@ -18,6 +18,11 @@ export default function AppointmentForm({
   services,
   slotsByDoctor,
   dateLabel,
+  initialPatientId,
+  initialDoctorId,
+  initialServiceId,
+  waitlistId,
+  waitlistName,
 }: {
   patients: Opt[];
   doctors: Opt[];
@@ -25,19 +30,29 @@ export default function AppointmentForm({
   services: ServiceOpt[];
   slotsByDoctor: Record<string, Slot[]>;
   dateLabel: string;
+  initialPatientId?: string;
+  initialDoctorId?: string;
+  initialServiceId?: string;
+  waitlistId?: string;
+  waitlistName?: string;
 }) {
   const [state, action, pending] = useActionState(createAppointment, undefined);
   const formRef = useRef<HTMLFormElement>(null);
-  const [doctorId, setDoctorId] = useState<string>(doctors[0]?.id ?? "");
+  const preferredDoctor = initialDoctorId && doctors.some((d) => d.id === initialDoctorId) ? initialDoctorId : doctors[0]?.id ?? "";
+  const [doctorId, setDoctorId] = useState<string>(preferredDoctor);
 
   useEffect(() => {
     if (state?.ok) {
       formRef.current?.reset();
-      setDoctorId(doctors[0]?.id ?? "");
+      setDoctorId(preferredDoctor);
+      setRepeat("none");
     }
-  }, [state, doctors]);
+  }, [state, preferredDoctor]);
 
-  const [serviceId, setServiceId] = useState<string>("");
+  const [serviceId, setServiceId] = useState<string>(
+    initialServiceId && services.some((s) => s.id === initialServiceId) ? initialServiceId : "",
+  );
+  const [repeat, setRepeat] = useState<string>("none");
   const slots = doctorId ? slotsByDoctor[doctorId] ?? [] : [];
   const selectedService = services.find((s) => s.id === serviceId);
   const prepayRequired = selectedService?.prepayRule === "required";
@@ -46,8 +61,17 @@ export default function AppointmentForm({
     <form ref={formRef} action={action} className="card card-pad space-y-3">
       <div className="flex items-center gap-2">
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand"><IconCalendar className="h-4 w-4" /></span>
-        <h2 className="text-sm font-semibold text-ink">Novo agendamento</h2>
+        <h2 className="text-sm font-semibold text-ink">{waitlistId ? "Encaixar da lista de espera" : "Novo agendamento"}</h2>
       </div>
+
+      {waitlistId ? (
+        <>
+          <input type="hidden" name="waitlistId" value={waitlistId} />
+          <p className="rounded-lg bg-brand-50 px-3 py-2 text-xs text-brand">
+            Encaixando {waitlistName ? <strong>{waitlistName}</strong> : "um contato"} da lista de espera. Escolha o horário livre e confirme.
+          </p>
+        </>
+      ) : null}
 
       {doctors.length === 0 ? (
         <p className="text-sm text-muted">Nenhum profissional com agenda configurada. Defina a disponibilidade em Configurações.</p>
@@ -83,7 +107,7 @@ export default function AppointmentForm({
 
           <div>
             <label htmlFor="ap-patient" className="label">Paciente</label>
-            <select id="ap-patient" name="patientId" required defaultValue="" className="select">
+            <select id="ap-patient" name="patientId" required defaultValue={initialPatientId ?? ""} className="select">
               <option value="" disabled>Selecione o paciente</option>
               {patients.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
@@ -133,8 +157,25 @@ export default function AppointmentForm({
             </label>
           )}
 
+          <div>
+            <label htmlFor="ap-repeat" className="label">Repetir</label>
+            <select id="ap-repeat" name="repeat" value={repeat} onChange={(e) => setRepeat(e.target.value)} className="select">
+              <option value="none">Não repetir</option>
+              <option value="weekly">Toda semana</option>
+              <option value="biweekly">A cada 2 semanas</option>
+            </select>
+          </div>
+
+          {repeat !== "none" ? (
+            <div>
+              <label htmlFor="ap-repeat-count" className="label">Quantas ocorrências</label>
+              <input id="ap-repeat-count" name="repeatCount" type="number" min={2} max={12} defaultValue={4} className="input" />
+              <p className="mt-1 text-xs text-muted">A partir do horário escolhido. Horários em conflito na série são pulados.</p>
+            </div>
+          ) : null}
+
           {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
-          {state?.ok ? <p className="rounded-lg bg-success-50 px-3 py-2 text-sm text-success">Agendado.</p> : null}
+          {state?.ok ? <p className="rounded-lg bg-success-50 px-3 py-2 text-sm text-success">{state.message ?? "Agendado."}</p> : null}
 
           <button type="submit" disabled={pending || slots.length === 0} className="btn btn-primary w-full">
             {pending ? "Salvando..." : "Agendar"}

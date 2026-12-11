@@ -57,6 +57,9 @@ export const IconPhone = ({ className }: P) => (
 export const IconActivity = ({ className }: P) => (
   <svg {...base(className)}><path d="M3 12h4l2-6 4 12 2-6h6" /></svg>
 );
+export const IconBell = ({ className }: P) => (
+  <svg {...base(className)}><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6" /><path d="M10 20a2 2 0 0 0 4 0" /></svg>
+);
 export const IconShield = ({ className }: P) => (
   <svg {...base(className)}><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3Z" /><path d="m9 12 2 2 4-4" /></svg>
 );

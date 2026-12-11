@@ -43,6 +43,7 @@ export const STEP_KINDS: Record<AutomationStep["kind"], { label: string; risk: "
   wait: { label: "Esperar", risk: "safe" },
   payment_link: { label: "Enviar link de pagamento", risk: "money" },
   stop_sequence: { label: "Encerrar a sequência", risk: "safe" },
+  start_sequence: { label: "Iniciar outra sequência", risk: "safe" },
   branch: { label: "Ramificar (se/senão)", risk: "safe" },
 };
 
@@ -85,6 +86,10 @@ export const TRIGGER_SENTENCE: Record<AutomationTrigger, string> = {
   birthday: "no aniversário do contato",
   lead_reactivation: "quando um lead ficar parado",
   no_show_recovery: "quando o paciente faltar à consulta",
+  payment_overdue: "quando uma cobrança ficar vencida",
+  payment_paid: "quando um pagamento for confirmado",
+  new_lead: "quando um novo lead entrar",
+  stage_change: "quando o contato mudar de etapa no funil",
 };
 
 export type AutomationTemplate = {

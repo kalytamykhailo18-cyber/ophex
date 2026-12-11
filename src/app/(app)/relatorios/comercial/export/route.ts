@@ -1,15 +1,15 @@
-import { and, eq, gte, isNull } from "drizzle-orm";
 import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
-import { tenantFilter } from "@/lib/guard";
-import { db } from "@/db";
-import { patients } from "@/db/schema";
 import { rangeToDates, rangeLabel, isRange } from "@/lib/reports";
-import { STAGE_ORDER, stageLabel, type Stage } from "@/lib/stages";
+import { conversionFunnel } from "@/lib/reports-server";
+import { listPipelines, getDefaultPipeline } from "@/lib/pipelines-server";
+import { listFieldDefs } from "@/lib/custom-fields-server";
+import { stageKindLabel } from "@/lib/pipelines";
 
 // CSV do funil comercial (spec 13.2/13.0): exportação permissionada e auditada,
-// honrando o período e o vínculo de clínica. Restrito a crm.view.
+// honrando o período, o vínculo de clínica e o funil selecionado. Restrito a
+// crm.view. Espelha o relatório: etapas do funil configurável, não do enum fixo.
 export async function GET(req: Request) {
   const user = await getCurrentUser();
   if (!user) return new Response("Não autenticado.", { status: 401 });
@@ -21,33 +21,44 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const rangeP = url.searchParams.get("range") ?? undefined;
   const clinicP = url.searchParams.get("clinic") ?? undefined;
+  const pipelineP = url.searchParams.get("pipeline") ?? undefined;
+  const tagP = url.searchParams.get("tag") ?? undefined;
+  const cfP = url.searchParams.get("cf") ?? undefined;
   const range = isRange(rangeP) ? rangeP! : "30d";
   const { start } = rangeToDates(range);
 
   const clinicFilter = user.clinicId ? null : clinicP || null;
-  const conds = [tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt)];
-  if (clinicFilter) conds.push(eq(patients.clinicId, clinicFilter));
-  if (start) conds.push(gte(patients.createdAt, start));
+  const pipes = await listPipelines(user);
+  const def = await getDefaultPipeline(user);
+  const selected = (pipelineP && pipes.find((p) => p.id === pipelineP)) || def || pipes[0] || null;
+  if (!selected) return new Response("Nenhum funil configurado.", { status: 404 });
+  const tagFilter = tagP || null;
+  const cfFields = cfP ? await listFieldDefs(user, { entity: "contact", activeOnly: true }) : [];
+  const cfField = cfP ? cfFields.find((f) => f.key === cfP) ?? null : null;
 
-  const rows = await db.select({ stage: patients.stage, source: patients.source }).from(patients).where(and(...conds));
-
-  const byStage: Record<Stage, number> = { lead: 0, contacted: 0, scheduled: 0, attended: 0, follow_up: 0 };
-  const bySource = new Map<string, number>();
-  for (const r of rows) {
-    byStage[r.stage as Stage] += 1;
-    const src = (r.source && r.source.trim()) || "Sem origem";
-    bySource.set(src, (bySource.get(src) ?? 0) + 1);
-  }
-  const reached = STAGE_ORDER.map((_, i) => STAGE_ORDER.slice(i).reduce((s, st) => s + byStage[st], 0));
+  const { rows, total, won, lost, bySource, lostByReason, byCustomField } = await conversionFunnel(user, {
+    pipelineId: selected.id,
+    isDefault: !!selected.isDefault,
+    start,
+    clinicFilter,
+    tagId: tagFilter,
+    customFieldKey: cfField?.key ?? null,
+  });
 
   const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [];
   lines.push(["Seção", "Item", "Valor"].map(csvCell).join(";"));
+  lines.push(["Funil", selected.name, ""].map(csvCell).join(";"));
   lines.push(["Período", rangeLabel(range), ""].map(csvCell).join(";"));
-  STAGE_ORDER.forEach((st, i) => lines.push(["Funil (alcançou a etapa)", stageLabel[st], reached[i]].map(csvCell).join(";")));
-  [...bySource.entries()].sort((a, b) => b[1] - a[1]).forEach(([src, n]) => lines.push(["Leads por origem", src, n].map(csvCell).join(";")));
+  lines.push(["Resumo", "Contatos no período", total].map(csvCell).join(";"));
+  lines.push(["Resumo", "Ganhos", won].map(csvCell).join(";"));
+  lines.push(["Resumo", "Perdas", lost].map(csvCell).join(";"));
+  rows.forEach((st) => lines.push(["Por etapa", `${st.label} (${stageKindLabel(st.kind)})`, st.count].map(csvCell).join(";")));
+  lostByReason.forEach(([reason, n]) => lines.push(["Perdas por motivo", reason, n].map(csvCell).join(";")));
+  if (cfField) byCustomField.forEach(([val, n]) => lines.push([`Contatos por ${cfField.label}`, val, n].map(csvCell).join(";")));
+  bySource.forEach(([src, n]) => lines.push(["Leads por origem", src, n].map(csvCell).join(";")));
 
-  await logAudit(user, { action: "report.export", targetType: "report", targetLabel: "comercial-funil", detail: `Exportou o funil comercial (CSV, ${rangeLabel(range)})` });
+  await logAudit(user, { action: "report.export", targetType: "report", targetLabel: "comercial-funil", detail: `Exportou o funil comercial "${selected.name}" (CSV, ${rangeLabel(range)})` });
 
   const csv = "﻿" + lines.join("\r\n");
   return new Response(csv, {

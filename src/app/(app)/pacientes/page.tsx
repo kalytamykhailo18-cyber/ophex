@@ -3,7 +3,8 @@ import { and, asc, eq, ilike, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, clinics } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
-import { stageLabel, stageColor, STAGE_ORDER, type Stage } from "@/lib/stages";
+import { getDefaultPipeline, listStages, stageLabelMap } from "@/lib/pipelines-server";
+import { colorBadge } from "@/lib/pipelines";
 import { formatPhone } from "@/lib/format";
 import PatientForm from "@/components/PatientForm";
 import PatientFilters from "@/components/pacientes/PatientFilters";
@@ -24,12 +25,24 @@ export default async function PacientesPage({
   await requireCap(user, "patients.view");
   const { q, stage } = await searchParams;
   const query = (q ?? "").trim();
-  const stageFilter = STAGE_ORDER.includes(stage as Stage) ? (stage as Stage) : "";
+
+  // Etapas do funil padrão para o filtro, e o mapa de rótulos/cores para a lista.
+  const def = await getDefaultPipeline(user);
+  const defStages = def ? await listStages(user, def.id, { activeOnly: true }) : [];
+  const stageOptions = defStages.map((s) => ({ value: s.key, label: s.label }));
+  const labels = await stageLabelMap(user);
+  const stageFilter = stageOptions.some((o) => o.value === stage) ? (stage as string) : "";
 
   // Contatos arquivados somem das listas ativas (spec 5.3), mas o registro fica.
   const conditions = [tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt)];
   if (query) {
-    conditions.push(or(ilike(patients.name, `%${query}%`), ilike(patients.phone, `%${query}%`))!);
+    conditions.push(
+      or(
+        ilike(patients.name, `%${query}%`),
+        ilike(patients.phone, `%${query}%`),
+        ilike(patients.email, `%${query}%`),
+      )!,
+    );
   }
   if (stageFilter) {
     conditions.push(eq(patients.stage, stageFilter));
@@ -66,7 +79,7 @@ export default async function PacientesPage({
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          {totalCount > 0 ? <PatientFilters q={query} stage={stageFilter} /> : null}
+          {totalCount > 0 ? <PatientFilters q={query} stage={stageFilter} stageOptions={stageOptions} /> : null}
 
           {totalCount === 0 ? (
             <div className="empty">
@@ -101,7 +114,7 @@ export default async function PacientesPage({
                         </Link>
                       </td>
                       <td>
-                        <span className={`badge ${stageColor[p.stage as Stage]}`}>{stageLabel[p.stage as Stage]}</span>
+                        <span className={`badge ${labels.get(p.stage)?.badge ?? colorBadge("slate")}`}>{labels.get(p.stage)?.label ?? p.stage}</span>
                       </td>
                       <td className="text-muted">{formatPhone(p.phone)}</td>
                       <td className="text-faint">{p.clinicName}</td>

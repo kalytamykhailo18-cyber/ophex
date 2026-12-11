@@ -127,6 +127,9 @@ body {
   .btn-sm {
     @apply px-3 py-2 text-[13px];
   }
+  .btn-xs {
+    @apply rounded-lg px-2.5 py-1 text-xs;
+  }
   .btn-primary {
     @apply bg-brand text-white shadow-[var(--shadow-card)] hover:bg-brand-600;
   }
@@ -160,6 +163,13 @@ body {
   }
   .textarea {
     @apply leading-relaxed;
+  }
+  /* Compact field sizes (defined after .input so they win when combined). */
+  .input-sm {
+    @apply rounded-lg px-3 py-2 text-[13px];
+  }
+  .input-xs {
+    @apply rounded-lg px-2 py-1 text-xs;
   }
 
   /* Badges / status pills */

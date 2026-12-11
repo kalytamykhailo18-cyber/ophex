@@ -2,10 +2,13 @@ import "dotenv/config";
 import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { db } from "./index";
+import { DEFAULT_SYSTEM_STAGES } from "../lib/pipelines";
 import {
   companies,
   clinics,
   users,
+  teams,
+  teamMembers,
   patients,
   appointments,
   encounters,
@@ -21,12 +24,33 @@ import {
   procedures,
   procedureMaterials,
   stockItems,
+  stockMovements,
+  pipelines,
+  pipelineStages,
+  dashboardLayouts,
+  quickReplies,
+  integrations,
+  notificationPrefs,
+  retentionPolicies,
+  subscriptions,
+  invoices,
+  platformOperators,
+  platformAuditLogs,
+  platformSupportNotes,
+  platformPlans,
+  platformAnnouncements,
+  featureFlags,
+  platformMigrations,
+  platformDataOps,
   documents,
   referrals,
   clinicalTemplates,
   clinicalFavorites,
   waConversations,
   waMessages,
+  whatsappChannels,
+  whatsappTemplates,
+  assignmentSettings,
   payments,
   automations,
   tasks,
@@ -47,6 +71,8 @@ import {
   savedReports,
   reportSchedules,
   customFields,
+  tags,
+  patientTags,
 } from "./schema";
 
 // Formata uma data como 'YYYY-MM-DD' para colunas date.
@@ -61,6 +87,8 @@ async function main() {
   console.log("Limpando dados antigos...");
   await db.delete(waMessages);
   await db.delete(waConversations);
+  await db.delete(whatsappChannels);
+  await db.delete(assignmentSettings);
   await db.delete(payments);
   await db.delete(automations);
   await db.delete(availabilityRules);
@@ -70,6 +98,7 @@ async function main() {
   await db.delete(documents);
   await db.delete(procedureMaterials);
   await db.delete(procedures);
+  await db.delete(stockMovements);
   await db.delete(stockItems);
   await db.delete(problems);
   await db.delete(medications);
@@ -83,6 +112,21 @@ async function main() {
   await db.delete(encounters);
   await db.delete(appointments);
   await db.delete(patients);
+  await db.delete(pipelineStages);
+  await db.delete(pipelines);
+  await db.delete(dashboardLayouts);
+  await db.delete(quickReplies);
+  await db.delete(integrations);
+  await db.delete(notificationPrefs);
+  await db.delete(retentionPolicies);
+  await db.delete(platformAuditLogs);
+  await db.delete(platformSupportNotes);
+  await db.delete(platformAnnouncements);
+  await db.delete(featureFlags);
+  await db.delete(platformDataOps);
+  await db.delete(platformMigrations);
+  await db.delete(platformOperators);
+  await db.delete(platformPlans);
   await db.delete(users);
   await db.delete(clinics);
   await db.delete(companies);
@@ -92,7 +136,12 @@ async function main() {
   // Empresa principal com duas clínicas.
   const [demo] = await db
     .insert(companies)
-    .values({ name: "Clínica Demo" })
+    .values({
+      name: "Clínica Demo",
+      specialty: "ortopedia",
+      onboardingStep: 6,
+      onboardingCompletedAt: new Date(),
+    })
     .returning();
 
   const [centro, shopping] = await db
@@ -120,6 +169,8 @@ async function main() {
         },
         publicBooking: true,
         publicPayment: false,
+        publicSlug: "clinica-demo",
+        onlineAutoConfirm: false,
       },
       { companyId: demo.id, name: "Unidade Shopping" },
     ])
@@ -174,10 +225,42 @@ async function main() {
     ])
     .returning();
 
+  // Equipes / setores do demo (Fase 0). Recepção (secretaria + gerente, para
+  // distribuição) e Clínica (médico). Provam o agrupamento de pessoas por setor.
+  const [eqRecepcao, eqClinica] = await db
+    .insert(teams)
+    .values([
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        name: "Recepção",
+        description: "Atendimento de balcão e triagem do WhatsApp.",
+        forDistribution: true,
+      },
+      {
+        companyId: demo.id,
+        clinicId: centro.id,
+        name: "Clínica",
+        description: "Profissionais que atendem os pacientes.",
+        forDistribution: false,
+      },
+    ])
+    .returning();
+  await db.insert(teamMembers).values([
+    { companyId: demo.id, teamId: eqRecepcao.id, userId: secCentro.id },
+    { companyId: demo.id, teamId: eqRecepcao.id, userId: gerCentro.id },
+    { companyId: demo.id, teamId: eqClinica.id, userId: drCentro.id },
+  ]);
+
   // Segunda empresa, para provar o isolamento entre inquilinos.
   const [outra] = await db
     .insert(companies)
-    .values({ name: "Outra Empresa" })
+    .values({
+      name: "Outra Empresa",
+      specialty: "clinica_geral",
+      onboardingStep: 6,
+      onboardingCompletedAt: new Date(),
+    })
     .returning();
   const [outraClinica] = await db
     .insert(clinics)
@@ -192,6 +275,37 @@ async function main() {
     role: "owner",
   });
 
+  // Funis padrão (spec 14.4). Cada empresa nasce com o funil padrão, cujas etapas
+  // de sistema espelham o funil atual (chaves iguais ao que patients.stage guarda).
+  for (const company of [demo, outra]) {
+    const [pipe] = await db.insert(pipelines).values({ companyId: company.id, name: "Funil padrão", isDefault: true, sortOrder: 0 }).returning({ id: pipelines.id });
+    await db.insert(pipelineStages).values(
+      DEFAULT_SYSTEM_STAGES.map((s, i) => ({ companyId: company.id, pipelineId: pipe.id, key: s.key, label: s.label, color: s.color, kind: s.kind, sortOrder: i + 1, isSystem: true })),
+    );
+  }
+  // Um segundo funil para a demo, para exercitar múltiplos funis no editor.
+  const [posVenda] = await db.insert(pipelines).values({ companyId: demo.id, name: "Pós-venda", sortOrder: 1 }).returning({ id: pipelines.id });
+  await db.insert(pipelineStages).values([
+    { companyId: demo.id, pipelineId: posVenda.id, key: "retorno_agendado", label: "Retorno agendado", color: "blue", kind: "open", sortOrder: 1 },
+    { companyId: demo.id, pipelineId: posVenda.id, key: "concluido", label: "Concluído", color: "emerald", kind: "won", sortOrder: 2 },
+  ]);
+
+  // Respostas rápidas (spec 14.9): duas compartilhadas da clínica e uma pessoal.
+  await db.insert(quickReplies).values([
+    { companyId: demo.id, scope: "shared", ownerId: null, folder: "Saudações", shortcut: "ola", title: "Saudação inicial", body: "Olá {{primeiro_nome}}, aqui é da {{clinica}}. Como posso ajudar?" },
+    { companyId: demo.id, scope: "shared", ownerId: null, folder: "Agendamento", shortcut: "lembrete", title: "Lembrete de consulta", body: "{{primeiro_nome}}, lembrando da sua consulta em {{proxima_consulta}}. Posso confirmar?" },
+    { companyId: demo.id, scope: "personal", ownerId: secCentro.id, folder: "Geral", shortcut: "obrigado", title: "Agradecimento", body: "Obrigada pelo contato, {{primeiro_nome}}!" },
+  ]);
+
+  // Integrações (spec 14.10): estados variados para a tela já nascer realista —
+  // WhatsApp aguardando aprovação da Meta, Asaas conectado, Stripe com erro.
+  const integNow = new Date();
+  await db.insert(integrations).values([
+    { companyId: demo.id, key: "whatsapp", status: "pending", externalPending: true, credentialLast4: "7788", credentialHash: "seed", credentialSetAt: integNow, statusDetail: "A Meta precisa aprovar o número e a conta comercial. Isso leva de algumas horas a alguns dias e não é um erro do sistema." },
+    { companyId: demo.id, key: "asaas", status: "connected", credentialLast4: "a1b2", credentialHash: "seed", credentialSetAt: integNow, connectedAt: integNow, webhookToken: "seed-asaas-webhook-0000-0000-000000000001", statusDetail: "Conectado." },
+    { companyId: demo.id, key: "stripe", status: "error", credentialLast4: "9900", credentialHash: "seed", credentialSetAt: integNow, statusDetail: "Token expirado. Reautentique para voltar a cobrar a assinatura." },
+  ]);
+
   // Pacientes, distribuídos pelas etapas do funil (CRM).
   const [p1, p2, p3, p4, p5] = await db
     .insert(patients)
@@ -201,6 +315,7 @@ async function main() {
         clinicId: centro.id,
         name: "Maria Silva",
         phone: "5562999990001",
+        email: "maria.silva@email.com",
         birthDate: "1985-04-12",
         sex: "female",
         allergies: "Dipirona, Penicilina",
@@ -230,6 +345,7 @@ async function main() {
         clinicId: centro.id,
         name: "Carlos Mendes",
         phone: "5562999990004",
+        email: "carlos.mendes@email.com",
         birthDate: "1979-09-20",
         sex: "male",
         allergies: "Dipirona",
@@ -262,6 +378,19 @@ async function main() {
       },
     ])
     .returning();
+
+  // Etiquetas (tags) de contato, com duas já aplicadas para demonstrar o filtro.
+  const [tagVip, tagConvenio] = await db
+    .insert(tags)
+    .values([
+      { companyId: demo.id, name: "VIP", color: "#b45309" },
+      { companyId: demo.id, name: "Convênio", color: "#2563eb" },
+    ])
+    .returning();
+  await db.insert(patientTags).values([
+    { companyId: demo.id, patientId: p1.id, tagId: tagVip.id }, // Maria Silva
+    { companyId: demo.id, patientId: p4.id, tagId: tagConvenio.id }, // Carlos Mendes
+  ]);
 
   // Agendamentos de hoje.
   const now = new Date();
@@ -323,11 +452,24 @@ async function main() {
   const seededStock = await db
     .insert(stockItems)
     .values([
-      { companyId: demo.id, clinicId: centro.id, name: "Agulha 22G", unit: "unid.", quantity: 40 },
-      { companyId: demo.id, clinicId: centro.id, name: "Seringa 10ml", unit: "unid.", quantity: 25 },
-      { companyId: demo.id, clinicId: centro.id, name: "Corticoide injetável", unit: "ampola", quantity: 3 },
+      { companyId: demo.id, clinicId: centro.id, name: "Agulha 22G", unit: "unid.", quantity: 40, lowStockThreshold: 10, supplier: "Cirúrgica Paulista" },
+      { companyId: demo.id, clinicId: centro.id, name: "Seringa 10ml", unit: "unid.", quantity: 25, lowStockThreshold: 10, supplier: "Cirúrgica Paulista" },
+      // Abaixo do nível mínimo de propósito: aciona o alerta de estoque baixo.
+      { companyId: demo.id, clinicId: centro.id, name: "Corticoide injetável", unit: "ampola", quantity: 3, lowStockThreshold: 5, supplier: "Distribuidora Med" },
     ])
     .returning({ id: stockItems.id, name: stockItems.name });
+
+  // Histórico de movimentações manuais (spec 14.11): uma entrada de reposição e um
+  // ajuste de contagem, para a tela já nascer com histórico.
+  const agulhaStock = seededStock.find((s) => s.name === "Agulha 22G");
+  const corticoideStock = seededStock.find((s) => s.name === "Corticoide injetável");
+  if (agulhaStock && corticoideStock) {
+    await db.insert(stockMovements).values([
+      { companyId: demo.id, clinicId: centro.id, stockItemId: agulhaStock.id, kind: "in", delta: 50, resultingLevel: 50, reason: "Compra de reposição", actorId: ownerCentro.id, actorName: ownerCentro.name, createdAt: new Date(now.getTime() - 20 * 24 * 60 * 60 * 1000) },
+      { companyId: demo.id, clinicId: centro.id, stockItemId: agulhaStock.id, kind: "adjustment", delta: -10, resultingLevel: 40, reason: "Acerto de contagem física", actorId: ownerCentro.id, actorName: ownerCentro.name, createdAt: new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000) },
+      { companyId: demo.id, clinicId: centro.id, stockItemId: corticoideStock.id, kind: "in", delta: 5, resultingLevel: 5, reason: "Compra de reposição", actorId: ownerCentro.id, actorName: ownerCentro.name, createdAt: new Date(now.getTime() - 15 * 24 * 60 * 60 * 1000) },
+    ]);
+  }
 
   // Prontuário: alguns atendimentos registrados para a Maria.
   await db.insert(encounters).values([
@@ -643,6 +785,37 @@ async function main() {
     completedAt: new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000),
   });
 
+  // WhatsApp: número oficial conectado (sandbox) por onde o inbox envia/recebe.
+  const [waChannel] = await db
+    .insert(whatsappChannels)
+    .values({
+      companyId: demo.id,
+      clinicId: centro.id,
+      label: "WhatsApp principal",
+      mode: "sandbox",
+      displayPhone: "+55 62 99999-0000",
+      status: "connected",
+      statusDetail: "Número sandbox pronto para testes.",
+      verifyToken: "seedverifytoken000000001",
+      connectedAt: integNow,
+    })
+    .returning({ id: whatsappChannels.id });
+
+  // Modelo de marketing aprovado (Fase 5 §5.3): um broadcast "frio" exige um
+  // modelo aprovado pela Meta. O demo nasce com um pronto para uso em campanhas.
+  await db.insert(whatsappTemplates).values({
+    companyId: demo.id,
+    name: "retorno_cuidado",
+    category: "marketing",
+    language: "pt_BR",
+    bodyText: "Olá {nome}! Faz um tempo que não cuidamos de você por aqui. Que tal agendar um retorno? Responda esta mensagem e combinamos o melhor horário.",
+    status: "approved",
+    approvedAt: integNow,
+  });
+
+  // Janela de atendimento de 24h aberta (última mensagem recebida recente).
+  const windowOpen = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+
   // WhatsApp: conversas de exemplo no inbox.
   const [conv1, conv2] = await db
     .insert(waConversations)
@@ -650,25 +823,57 @@ async function main() {
       {
         companyId: demo.id,
         clinicId: centro.id,
+        channelId: waChannel.id,
         patientId: p3.id,
         contactName: "Ana Costa",
         phone: "5562999990003",
         unread: true,
         lastMessageAt: new Date(now.getTime() - 20 * 60 * 1000),
+        windowExpiresAt: windowOpen,
       },
       {
         companyId: demo.id,
         clinicId: centro.id,
+        channelId: waChannel.id,
         patientId: p4.id,
         contactName: "Carlos Mendes",
         phone: "5562999990004",
         unread: false,
         lastMessageAt: new Date(now.getTime() - 3 * 60 * 60 * 1000),
+        windowExpiresAt: windowOpen,
       },
     ])
     .returning();
 
   await db.insert(waMessages).values([
+    {
+      companyId: demo.id,
+      conversationId: conv1.id,
+      direction: "in",
+      body: "Boa tarde!",
+      createdAt: new Date(now.getTime() - 40 * 60 * 1000),
+    },
+    {
+      companyId: demo.id,
+      conversationId: conv1.id,
+      direction: "out",
+      body: "Boa tarde, Ana! Aqui é da Clínica. Como posso ajudar?",
+      createdAt: new Date(now.getTime() - 38 * 60 * 1000),
+    },
+    {
+      companyId: demo.id,
+      conversationId: conv1.id,
+      direction: "in",
+      body: "Queria saber sobre uma avaliação.",
+      createdAt: new Date(now.getTime() - 34 * 60 * 1000),
+    },
+    {
+      companyId: demo.id,
+      conversationId: conv1.id,
+      direction: "out",
+      body: "Claro! Me conta um pouco do que você precisa, por favor.",
+      createdAt: new Date(now.getTime() - 30 * 60 * 1000),
+    },
     {
       companyId: demo.id,
       conversationId: conv1.id,
@@ -714,6 +919,7 @@ async function main() {
       patientId: p1.id,
       description: "Consulta de retorno",
       amountCents: 35000,
+      amountPaidCents: 35000,
       method: "pix",
       status: "paid",
       paidAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000),
@@ -1299,7 +1505,104 @@ async function main() {
     );
   }
 
+  // Assinaturas das empresas (spec 9.3 / back-office 15): a demo ativa no
+  // Profissional, a outra em teste no Essencial com o teste perto de acabar,
+  // pra a lista de inquilinos já nascer com situações realistas.
+  const platNow = new Date();
+  const seededSubs = await db
+    .insert(subscriptions)
+    .values([
+      { companyId: demo.id, plan: "profissional", status: "trialing", priceCents: 34700, trialEndsAt: new Date(platNow.getTime() + 10 * 24 * 60 * 60 * 1000) },
+      { companyId: outra.id, plan: "essencial", status: "trialing", priceCents: 19700, trialEndsAt: new Date(platNow.getTime() + 5 * 24 * 60 * 60 * 1000) },
+    ])
+    .returning({ id: subscriptions.id, companyId: subscriptions.companyId, priceCents: subscriptions.priceCents });
+
+  // Faturas por empresa (spec 15.3): uma do período de teste (paga, R$ 0) e uma
+  // em aberto do próximo ciclo, pra o faturamento da plataforma nascer com dados.
+  for (const s of seededSubs) {
+    await db.insert(invoices).values([
+      { companyId: s.companyId, subscriptionId: s.id, reference: "Período de teste", amountCents: 0, status: "paid", issuedAt: new Date(platNow.getTime() - 2 * 24 * 60 * 60 * 1000), paidAt: new Date(platNow.getTime() - 2 * 24 * 60 * 60 * 1000) },
+      { companyId: s.companyId, subscriptionId: s.id, reference: "Mensalidade do próximo ciclo", amountCents: s.priceCents, status: "open", issuedAt: platNow },
+    ]);
+  }
+
+  // Catálogo comercial de planos do back-office (spec 15.2), espelhando o
+  // catálogo estático de billing. Essencial é o plano padrão (inicial).
+  await db.insert(platformPlans).values([
+    { key: "essencial", name: "Essencial", priceCents: 19700, maxUsers: 3, maxMessages: 500, maxAi: 50, maxFiles: 200, features: [], trialDays: 14, isDefault: true, sortOrder: 1 },
+    { key: "profissional", name: "Profissional", priceCents: 34700, maxUsers: 10, maxMessages: 2000, maxAi: 300, maxFiles: 1000, features: ["ai_clinical", "agent_builder", "automations"], trialDays: 14, sortOrder: 2 },
+    { key: "premium", name: "Premium", priceCents: 49700, maxUsers: 30, maxMessages: 8000, maxAi: 1500, maxFiles: 5000, features: ["ai_clinical", "agent_builder", "automations", "report_builder", "instagram", "google_calendar", "multi_clinic", "api_access"], trialDays: 14, sortOrder: 3 },
+  ]);
+
+  // Operadores da plataforma (spec 15): contas do back-office, separadas dos
+  // usuários das clínicas. Admin (acesso total) e suporte (ver + acesso de apoio).
+  const opHash = await bcrypt.hash("operador1234", 10);
+  const operatorRows = await db
+    .insert(platformOperators)
+    .values([
+      { name: "Equipe Ophex", email: "admin@ophex.test", passwordHash: opHash, role: "admin" },
+      { name: "Suporte Ophex", email: "suporte@ophex.test", passwordHash: opHash, role: "support" },
+      { name: "Financeiro Ophex", email: "financeiro@ophex.test", passwordHash: opHash, role: "billing" },
+      { name: "Engenharia Ophex", email: "eng@ophex.test", passwordHash: opHash, role: "engineering" },
+    ])
+    .returning({ id: platformOperators.id, name: platformOperators.name, email: platformOperators.email });
+  const suporteOp = operatorRows.find((o) => o.email === "suporte@ophex.test");
+
+  // Nota de suporte inicial (spec 15.5): histórico de atendimento, metadados.
+  if (suporteOp) {
+    await db.insert(platformSupportNotes).values({
+      companyId: demo.id,
+      operatorId: suporteOp.id,
+      operatorName: suporteOp.name,
+      body: "Primeiro contato de onboarding feito. Cliente ciente dos limites do plano.",
+    });
+  }
+
+  // Anúncios e feature flags da plataforma (spec 15.6). Um anúncio publicado
+  // para todos (a Clínica Demo vê no painel) e um só para o plano Premium (a
+  // Demo, que é Profissional, não deve ver). Uma flag em etapas ligada só para a
+  // Demo, com rótulo visível — a Demo vê a pílula "em teste", a Outra não.
+  await db.insert(platformAnnouncements).values([
+    { title: "Novidades do Ophex", body: "Estamos sempre melhorando a plataforma. Fique de olho nos avisos por aqui.", level: "update", targetPlans: [], targetRoles: [], publishedAt: new Date(), createdByName: "Equipe Ophex" },
+    { title: "Recursos exclusivos do Premium", body: "Quem está no plano Premium ganhou novos relatórios avançados.", level: "info", targetPlans: ["premium"], targetRoles: [], publishedAt: new Date(), createdByName: "Equipe Ophex" },
+  ]);
+  await db.insert(featureFlags).values({
+    key: "nova_agenda",
+    label: "Nova agenda",
+    description: "Reformulação da tela de agenda, em liberação gradual.",
+    state: "cohort",
+    targetPlans: [],
+    targetCompanyIds: [demo.id],
+    tenantLabel: "Nova agenda",
+    updatedByName: "Equipe Ophex",
+  });
+
+  // Saúde e operações (spec 15.7). Uma execução "parada" (running há horas) para
+  // a operação de destravar ter o que agir; migrações em vários estados para o
+  // monitor (uma em andamento, uma pausada, uma concluída).
+  await db.insert(automationRuns).values({
+    companyId: demo.id,
+    automationId: autoLembrete.id,
+    contactLabel: "Fila Travada",
+    trigger: "appointment_reminder",
+    status: "running",
+    summary: "Travado aguardando processamento",
+    position: "Passo 1 de 2 — em processamento",
+    steps: [{ kind: "message", label: "Enviar lembrete", result: "waiting", reason: "Preso na fila.", at: isoAgo(3) }],
+    createdAt: hAgo(3),
+  });
+  await db.insert(platformMigrations).values([
+    { name: "Reindexar conversas", description: "Recriando índices de busca das conversas.", state: "running", progress: 60, note: "Lote 6 de 10." },
+    { name: "Backfill de custos de IA", description: "Preenchendo o custo histórico por evento de IA.", state: "paused", progress: 35, note: "Pausada para validação." },
+    { name: "Migração de fuso dos agendamentos", description: "Normalização para America/Sao_Paulo.", state: "done", progress: 100 },
+  ]);
+
+  // Regra de distribuição de leads da Demo (spec §17): rodízio entre quem tem
+  // acesso ao inbox. As conversas semeadas ficam sem responsável (fila inicial).
+  await db.insert(assignmentSettings).values({ companyId: demo.id, mode: "round_robin" });
+
   console.log("Seed concluído.");
+  console.log("Operador: admin@ophex.test / operador1234 (e suporte@ophex.test).");
   console.log("Login: dono@demo.test / demo1234 (e admin.centro@, medico@, secretaria@).");
   console.log("Isolamento: dono@outra.test / demo1234 (não deve ver dados da Clínica Demo).");
   process.exit(0);

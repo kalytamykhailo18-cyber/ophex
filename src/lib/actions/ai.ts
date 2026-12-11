@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { waConversations, waMessages, patients } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { chat, transcribe, aiConfigured, parseJsonLoose, AiNotConfigured } from "@/lib/ai";
+import { copilotSuggestReplyFromConversation } from "@/lib/ai/copilot";
 
 export type SuggestResult = {
   configured: boolean;
@@ -17,7 +18,20 @@ export type SuggestResult = {
 export async function suggestReply(conversationId: string): Promise<SuggestResult> {
   const user = await requireUser();
   await assertCap(user, "inbox.view");
-  if (!aiConfigured()) return { configured: false };
+
+  // Copiloto da equipe (§8.2): mesmo sem LLM conectado, o atendente recebe uma
+  // sugestão determinística que ele edita e envia. Nunca é enviada sozinha.
+  if (!aiConfigured()) {
+    const owns = await db
+      .select({ id: waConversations.id })
+      .from(waConversations)
+      .where(and(eq(waConversations.id, conversationId), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
+      .limit(1);
+    if (!owns[0]) return { configured: true, error: "Conversa não encontrada." };
+    const s = await copilotSuggestReplyFromConversation(user, conversationId);
+    if (!s) return { configured: true, error: "Sem mensagens para sugerir uma resposta." };
+    return { configured: true, reply: s.reply, qualification: s.qualification };
+  }
 
   const conv = await db
     .select({

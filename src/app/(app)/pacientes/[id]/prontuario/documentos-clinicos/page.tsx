@@ -1,0 +1,169 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { and, asc, desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { patients, clinics, documentTemplates, clinicalDocuments } from "@/db/schema";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { issueClinicalDocument, requestDocSignature, simulateDocSignature, markDocSent, cancelClinicalDocument } from "@/lib/actions/clinical-documents";
+import { docKindLabel, docStatusLabel, docStatusBadge, renderTemplate, type DocKind } from "@/lib/clinical-documents";
+import PageHeader from "@/components/PageHeader";
+
+export const metadata = { title: "Documentos clínicos" };
+
+const KINDS: DocKind[] = ["certificate", "declaration", "report", "other"];
+const dtime = (d: Date) => d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+export default async function DocumentosClinicosPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ tpl?: string; doc?: string; err?: string }>;
+}) {
+  const user = await requireUser();
+  await requireCap(user, "patients.view");
+  const canViewClinical = user.role === "doctor" || user.role === "admin" || user.role === "owner";
+  if (!canViewClinical) redirect("/sem-permissao");
+  const canAuthor = user.role === "doctor";
+  const { id } = await params;
+  const { tpl, doc: docP, err } = await searchParams;
+
+  const patRows = await db
+    .select({ id: patients.id, name: patients.name, clinicId: patients.clinicId })
+    .from(patients)
+    .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)))
+    .limit(1);
+  const patient = patRows[0];
+  if (!patient) notFound();
+  const clinicName = (await db.select({ name: clinics.name }).from(clinics).where(eq(clinics.id, patient.clinicId)).limit(1))[0]?.name ?? "";
+
+  const templates = await db
+    .select({ id: documentTemplates.id, kind: documentTemplates.kind, title: documentTemplates.title, body: documentTemplates.body })
+    .from(documentTemplates)
+    .where(and(eq(documentTemplates.active, true), eq(documentTemplates.companyId, user.companyId)))
+    .orderBy(asc(documentTemplates.title));
+
+  const docs = await db
+    .select({ id: clinicalDocuments.id, kind: clinicalDocuments.kind, title: clinicalDocuments.title, body: clinicalDocuments.body, status: clinicalDocuments.status, issuedByName: clinicalDocuments.issuedByName, signatureRef: clinicalDocuments.signatureRef, signatureError: clinicalDocuments.signatureError, signedAt: clinicalDocuments.signedAt, sentAt: clinicalDocuments.sentAt, createdAt: clinicalDocuments.createdAt })
+    .from(clinicalDocuments)
+    .where(and(eq(clinicalDocuments.patientId, id), tenantFilter(user, clinicalDocuments.companyId, clinicalDocuments.clinicId)))
+    .orderBy(desc(clinicalDocuments.createdAt));
+
+  const today = new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" });
+  const ctx = { paciente: patient.name, data: today, profissional: user.name, clinica: clinicName };
+  const picked = tpl ? templates.find((t) => t.id === tpl) : null;
+  const prefill = picked
+    ? { templateId: picked.id, kind: picked.kind as DocKind, title: picked.title, body: renderTemplate(picked.body, ctx) }
+    : { templateId: "", kind: "certificate" as DocKind, title: "", body: "" };
+
+  const selected = docP ? docs.find((d) => d.id === docP) : null;
+
+  return (
+    <div data-clinical-docs>
+      <PageHeader title="Documentos clínicos" subtitle={patient.name}>
+        <Link href={`/pacientes/${id}/prontuario`} className="btn btn-outline">Voltar ao prontuário</Link>
+      </PageHeader>
+
+      {err === "perfil" ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">Apenas o profissional emite ou assina documentos.</p> : null}
+      {err === "dados" ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">Informe o título e o corpo do documento.</p> : null}
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        <div className="lg:col-span-2 space-y-5">
+          {/* Emitir */}
+          {canAuthor ? (
+            <div className="card card-pad" data-doc-issue>
+              <h2 className="section-title mb-3">Emitir documento</h2>
+              {templates.length > 0 ? (
+                <div className="mb-3 flex flex-wrap items-center gap-2" data-doc-templates-picker>
+                  <span className="text-xs text-faint">Usar modelo:</span>
+                  {templates.map((t) => (
+                    <Link key={t.id} href={`/pacientes/${id}/prontuario/documentos-clinicos?tpl=${t.id}`} className={`rounded border px-2 py-0.5 text-xs ${picked?.id === t.id ? "border-brand bg-brand-50 text-brand" : "border-line text-muted hover:text-brand"}`} data-doc-template-use={t.id}>{t.title}</Link>
+                  ))}
+                </div>
+              ) : (
+                <p className="mb-3 text-xs text-muted">Nenhum modelo cadastrado. A gestão cria modelos em Administração › Modelos de documentos. Você ainda pode emitir um documento livre.</p>
+              )}
+              <form action={issueClinicalDocument} className="space-y-3" data-doc-issue-form>
+                <input type="hidden" name="patientId" value={id} />
+                <input type="hidden" name="templateId" value={prefill.templateId} />
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label className="block text-xs">Tipo
+                    <select name="kind" defaultValue={prefill.kind} className="select select-sm w-full" data-doc-kind>
+                      {KINDS.map((k) => <option key={k} value={k}>{docKindLabel[k]}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-xs sm:col-span-2">Título
+                    <input name="title" defaultValue={prefill.title} maxLength={160} className="input input-sm w-full" data-doc-title />
+                  </label>
+                </div>
+                <label className="block text-xs">Texto do documento
+                  <textarea name="body" defaultValue={prefill.body} rows={7} className="input w-full text-sm" data-doc-body />
+                </label>
+                <button type="submit" className="btn btn-sm btn-primary" data-doc-issue-save>Emitir documento</button>
+              </form>
+            </div>
+          ) : (
+            <p className="card card-pad text-sm text-muted">Somente o profissional emite documentos clínicos. Você pode consultar e imprimir os já emitidos.</p>
+          )}
+
+          {/* Documento selecionado (impressão) */}
+          {selected ? (
+            <div className="card card-pad" data-doc-view data-doc-status={selected.status}>
+              <div className="flex items-center justify-between">
+                <h2 className="section-title">{selected.title}</h2>
+                <span className={`badge ${docStatusBadge[selected.status] ?? "badge-muted"}`} data-doc-badge><span className="dot" /> {docStatusLabel[selected.status] ?? selected.status}</span>
+              </div>
+              <p className="mt-1 text-xs text-faint">{docKindLabel[selected.kind]} · emitido por {selected.issuedByName ?? "—"} · {dtime(selected.createdAt)}</p>
+              <div className="mt-3 whitespace-pre-wrap rounded-lg border border-line bg-surface-2 p-4 text-sm text-ink" data-doc-printable>{selected.body}</div>
+              {selected.status === "signed" ? <p className="mt-2 text-xs text-success" data-doc-sigref>Assinado digitalmente · ref {selected.signatureRef} · {selected.signedAt ? dtime(selected.signedAt) : ""}</p> : null}
+              {selected.status === "signature_failed" ? <p className="mt-2 text-xs text-danger">{selected.signatureError}</p> : null}
+              {selected.sentAt ? <p className="mt-1 text-xs text-faint">Enviado em {dtime(selected.sentAt)}</p> : null}
+
+              {canAuthor ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                  {(selected.status === "issued" || selected.status === "signature_failed") ? (
+                    <form action={requestDocSignature}><input type="hidden" name="id" value={selected.id} /><button type="submit" className="btn btn-sm btn-outline" data-doc-sign-request>Assinar (Memed/ICP)</button></form>
+                  ) : null}
+                  {selected.status === "signature_pending" ? (
+                    <>
+                      <form action={simulateDocSignature}><input type="hidden" name="id" value={selected.id} /><input type="hidden" name="outcome" value="signed" /><button type="submit" className="btn btn-sm btn-primary" data-doc-sign-confirm>Confirmar assinatura (simulado)</button></form>
+                      <span className="text-xs text-faint">Aguardando o provedor. A assinatura real chega por retorno do Memed/ICP quando as credenciais estiverem configuradas.</span>
+                    </>
+                  ) : null}
+                  {selected.status !== "cancelled" ? (
+                    <>
+                      <form action={markDocSent}><input type="hidden" name="id" value={selected.id} /><button type="submit" className="btn btn-sm btn-ghost" data-doc-send>Registrar envio</button></form>
+                      <form action={cancelClinicalDocument}><input type="hidden" name="id" value={selected.id} /><button type="submit" className="btn btn-sm btn-ghost" data-doc-cancel>Cancelar</button></form>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Emitidos */}
+        <div className="space-y-2">
+          <h2 className="section-title">Documentos emitidos</h2>
+          {docs.length === 0 ? (
+            <p className="card card-pad text-sm text-muted">Nenhum documento emitido.</p>
+          ) : (
+            <ul className="space-y-2" data-doc-list>
+              {docs.map((d) => (
+                <li key={d.id}>
+                  <Link href={`/pacientes/${id}/prontuario/documentos-clinicos?doc=${d.id}`} className={`card card-pad block hover:border-brand-100 ${selected?.id === d.id ? "border-brand" : ""}`} data-doc-item data-doc-item-status={d.status}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-medium text-ink">{d.title}</span>
+                      <span className={`badge ${docStatusBadge[d.status] ?? "badge-muted"}`}>{docStatusLabel[d.status] ?? d.status}</span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-faint">{docKindLabel[d.kind]} · {dtime(d.createdAt)}</p>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

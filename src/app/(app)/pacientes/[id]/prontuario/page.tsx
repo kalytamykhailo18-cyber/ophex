@@ -633,6 +633,18 @@ export default async function ProntuarioPage({
             <Link href={`/pacientes/${id}/prontuario/documentos`} className="mt-3 inline-block text-xs text-brand hover:underline">Abrir galeria de documentos</Link>
           </div>
 
+          <div className="card card-pad" data-odontograma-card>
+            <h3 className="text-sm font-semibold text-ink">Odontograma</h3>
+            <p className="mt-2 text-xs text-muted">Mapa dentário com a condição e a evolução de cada dente.</p>
+            <Link href={`/pacientes/${id}/prontuario/odontograma`} className="mt-3 inline-block text-xs text-brand hover:underline" data-odontograma-link>Abrir odontograma</Link>
+          </div>
+
+          <div className="card card-pad" data-clinical-docs-card>
+            <h3 className="text-sm font-semibold text-ink">Documentos clínicos</h3>
+            <p className="mt-2 text-xs text-muted">Atestados, declarações e relatórios a partir de modelos, impressos ou assinados.</p>
+            <Link href={`/pacientes/${id}/prontuario/documentos-clinicos`} className="mt-3 inline-block text-xs text-brand hover:underline" data-clinical-docs-link>Abrir documentos clínicos</Link>
+          </div>
+
           <div className="card card-pad">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-ink">Encaminhamentos</h3>

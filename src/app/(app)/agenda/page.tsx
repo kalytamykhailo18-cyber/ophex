@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { and, asc, eq, gte, lt } from "drizzle-orm";
 import { db } from "@/db";
-import { appointments, patients, clinics, users, rooms, services } from "@/db/schema";
+import { appointments, patients, clinics, users, rooms, services, appointmentWaitlist } from "@/db/schema";
 import type { ApptStatus } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { apptStatusLabel, apptStatusBadge } from "@/lib/stages";
 import { waLink, confirmationMessage } from "@/lib/whatsapp";
 import { setAppointmentStatus } from "@/lib/actions/appointments";
 import { freeSlots } from "@/lib/availability";
+import { waitlistCount } from "@/lib/waitlist";
 import AppointmentForm from "@/components/AppointmentForm";
 import DateNav from "@/components/agenda/DateNav";
 import PageHeader from "@/components/PageHeader";
@@ -35,6 +36,17 @@ function dayBounds(d: Date) {
   end.setDate(end.getDate() + 1);
   return { start, end };
 }
+// Semana de segunda a domingo que contém a data selecionada.
+function weekBounds(d: Date) {
+  const start = new Date(d);
+  start.setHours(0, 0, 0, 0);
+  const dow = (start.getDay() + 6) % 7; // 0 = segunda
+  start.setDate(start.getDate() - dow);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 7);
+  return { start, end };
+}
+type AgendaView = "day" | "week" | "professional";
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const hhmm = (d: Date) => d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
@@ -72,19 +84,22 @@ function actionsFor(status: ApptStatus, isManagement: boolean): { status: ApptSt
 export default async function AgendaPage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string }>;
+  searchParams: Promise<{ date?: string; paciente?: string; espera?: string; view?: string }>;
 }) {
   const user = await requireUser();
   await requireCap(user, "agenda.view");
-  const { date } = await searchParams;
+  const { date, paciente, espera, view: viewParam } = await searchParams;
+  const view: AgendaView = viewParam === "week" || viewParam === "professional" ? viewParam : "day";
 
   const selected = parseDate(date);
   const selISO = toISODate(selected);
   const todayISO = toISODate(new Date());
   const isToday = selISO === todayISO;
-  const prevISO = toISODate(new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() - 1));
-  const nextISO = toISODate(new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() + 1));
-  const { start, end } = dayBounds(selected);
+  const step = view === "week" ? 7 : 1;
+  const prevISO = toISODate(new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() - step));
+  const nextISO = toISODate(new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() + step));
+  // A faixa consultada depende da visão: a semana inteira para "week", senão o dia.
+  const { start, end } = view === "week" ? weekBounds(selected) : dayBounds(selected);
 
   const isManagement = user.role === "owner" || user.role === "admin" || user.role === "manager";
   const isOwnerAdmin = user.role === "owner" || user.role === "admin";
@@ -147,10 +162,67 @@ export default async function AgendaPage({
     slotsByDoctor[d.id] = await freeSlots(user, { doctorId: d.id, date: selected });
   }
 
+  // Contagem da fila de espera (badge no cabeçalho).
+  const waiting = await waitlistCount(user);
+
+  // Encaixe da lista de espera: quando a agenda é aberta com ?espera=<id>, pré-
+  // preenche o paciente/profissional/serviço da entrada que ainda aguarda.
+  let prefill: { patientId?: string; doctorId?: string; serviceId?: string; waitlistId?: string; waitlistName?: string } = {};
+  if (espera && /^[0-9a-f-]{36}$/i.test(espera)) {
+    const w = await db
+      .select({ id: appointmentWaitlist.id, patientId: appointmentWaitlist.patientId, doctorId: appointmentWaitlist.doctorId, serviceId: appointmentWaitlist.serviceId, name: patients.name })
+      .from(appointmentWaitlist)
+      .innerJoin(patients, eq(appointmentWaitlist.patientId, patients.id))
+      .where(and(eq(appointmentWaitlist.id, espera), eq(appointmentWaitlist.status, "waiting"), tenantFilter(user, appointmentWaitlist.companyId, appointmentWaitlist.clinicId)))
+      .limit(1);
+    if (w[0]) {
+      prefill = { patientId: w[0].patientId, doctorId: w[0].doctorId ?? undefined, serviceId: w[0].serviceId ?? undefined, waitlistId: w[0].id, waitlistName: w[0].name };
+    }
+  } else if (paciente && /^[0-9a-f-]{36}$/i.test(paciente) && patientOpts.some((p) => p.id === paciente)) {
+    prefill = { patientId: paciente };
+  }
+
   const dateStr = cap(selected.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" }));
   const confirmed = list.filter((a) => a.status === "confirmed").length;
   const pending = list.filter((a) => a.status === "scheduled").length;
-  const subtitle = isToday ? `Hoje · ${dateStr}` : dateStr;
+
+  // Dados derivados por visão.
+  type Appt = (typeof list)[number];
+  const { start: weekStart } = weekBounds(selected);
+  const weekDays = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(weekStart);
+    d.setDate(d.getDate() + i);
+    return d;
+  });
+  const byDay: Record<string, Appt[]> = {};
+  for (const a of list) {
+    const k = toISODate(a.startsAt);
+    (byDay[k] ??= []).push(a);
+  }
+  // Agrupamento por profissional (visão do dia selecionado).
+  const doctorGroups = doctors.map((d) => ({ name: d.name, appts: list.filter((a) => a.doctorName === d.name), free: slotsByDoctor[d.id]?.length ?? 0 }));
+  const noDoctorAppts = list.filter((a) => !a.doctorName);
+
+  const shortFmt = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+  const weekEndLabel = shortFmt(weekDays[6]);
+  const subtitle = view === "week"
+    ? `Semana de ${shortFmt(weekDays[0])} a ${weekEndLabel}`
+    : isToday ? `Hoje · ${dateStr}` : dateStr;
+
+  // Cartão compacto para as colunas das visões semana e profissional.
+  const compactCard = (a: Appt) => {
+    const closed = a.status === "done" || a.status === "canceled";
+    return (
+      <Link key={a.id} href={`/agenda/${a.id}`} className={`block rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs transition hover:border-brand ${closed ? "opacity-60" : ""}`}>
+        <div className="flex items-center justify-between gap-1">
+          <span className="font-semibold text-ink">{hhmm(a.startsAt)}</span>
+          <span className={`badge ${apptStatusBadge[a.status]} text-[10px]`}>{apptStatusLabel[a.status]}</span>
+        </div>
+        <div className="mt-0.5 truncate font-medium text-ink">{a.patientName}</div>
+        {a.serviceName ? <div className="truncate text-faint">{a.serviceName}</div> : null}
+      </Link>
+    );
+  };
 
   return (
     <div>
@@ -165,7 +237,23 @@ export default async function AgendaPage({
               <Link href="/configuracoes/disponibilidade" className="btn btn-sm btn-outline">Disponibilidade</Link>
             </>
           ) : null}
-          <DateNav date={selISO} prev={prevISO} next={nextISO} today={todayISO} isToday={isToday} />
+          <Link href="/agenda/espera" className="btn btn-sm btn-outline">
+            Lista de espera{waiting > 0 ? <span className="ml-1 rounded-full bg-brand px-1.5 text-[11px] font-semibold text-white">{waiting}</span> : null}
+          </Link>
+          <div className="inline-flex overflow-hidden rounded-lg border border-line" role="tablist" aria-label="Visão da agenda">
+            {([["day", "Dia"], ["week", "Semana"], ["professional", "Profissional"]] as const).map(([v, label]) => (
+              <Link
+                key={v}
+                href={`/agenda?date=${selISO}${v === "day" ? "" : `&view=${v}`}`}
+                role="tab"
+                aria-selected={view === v}
+                className={`btn btn-sm rounded-none border-0 ${view === v ? "btn-primary" : "btn-ghost"}`}
+              >
+                {label}
+              </Link>
+            ))}
+          </div>
+          <DateNav date={selISO} prev={prevISO} next={nextISO} today={todayISO} isToday={isToday} view={view} />
         </div>
       </PageHeader>
 
@@ -178,7 +266,55 @@ export default async function AgendaPage({
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          {list.length === 0 ? (
+          {view === "week" ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {weekDays.map((d) => {
+                const k = toISODate(d);
+                const dayAppts = (byDay[k] ?? []).slice().sort((a, b) => (a.startsAt < b.startsAt ? -1 : 1));
+                const isSel = k === selISO;
+                return (
+                  <div key={k} className={`card card-pad ${isSel ? "ring-1 ring-brand" : ""}`}>
+                    <Link href={`/agenda?date=${k}`} className="mb-2 block">
+                      <div className="text-xs font-semibold text-ink">{cap(d.toLocaleDateString("pt-BR", { weekday: "short" }))}</div>
+                      <div className="text-[11px] text-faint">{shortFmt(d)}</div>
+                    </Link>
+                    <div className="space-y-1.5">
+                      {dayAppts.length === 0 ? <p className="text-[11px] text-faint">—</p> : dayAppts.map((a) => compactCard(a))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : view === "professional" ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {doctorGroups.length === 0 ? (
+                <div className="empty col-span-full">
+                  <IconCalendar className="mb-2 h-6 w-6 text-faint" />
+                  <p className="text-sm font-medium text-ink">Nenhum profissional com agenda</p>
+                </div>
+              ) : (
+                <>
+                  {doctorGroups.map((g) => (
+                    <div key={g.name} className="card card-pad">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-ink">{g.name}</span>
+                        <span className="badge badge-muted text-[10px]">{g.free} {g.free === 1 ? "vaga" : "vagas"}</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {g.appts.length === 0 ? <p className="text-[11px] text-faint">Sem consultas neste dia</p> : g.appts.map((a) => compactCard(a))}
+                      </div>
+                    </div>
+                  ))}
+                  {noDoctorAppts.length > 0 ? (
+                    <div className="card card-pad">
+                      <div className="mb-2 text-sm font-semibold text-ink">Sem profissional</div>
+                      <div className="space-y-1.5">{noDoctorAppts.map((a) => compactCard(a))}</div>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ) : list.length === 0 ? (
             <div className="empty">
               <IconCalendar className="mb-2 h-6 w-6 text-faint" />
               <p className="text-sm font-medium text-ink">
@@ -247,7 +383,7 @@ export default async function AgendaPage({
         </div>
 
         <div>
-          <AppointmentForm key={selISO} patients={patientOpts} doctors={doctors} rooms={roomOpts} services={serviceOpts} slotsByDoctor={slotsByDoctor} dateLabel={dateStr} />
+          <AppointmentForm key={selISO} patients={patientOpts} doctors={doctors} rooms={roomOpts} services={serviceOpts} slotsByDoctor={slotsByDoctor} dateLabel={dateStr} initialPatientId={prefill.patientId} initialDoctorId={prefill.doctorId} initialServiceId={prefill.serviceId} waitlistId={prefill.waitlistId} waitlistName={prefill.waitlistName} />
         </div>
       </div>
     </div>

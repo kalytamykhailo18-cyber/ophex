@@ -14,6 +14,10 @@ export const TRIGGER_CATALOG: { key: AutomationTrigger; label: string; contextNo
   { key: "birthday", label: "Aniversário do contato", contextNote: "Usa a data de nascimento do contato." },
   { key: "lead_reactivation", label: "Lead parado", contextNote: "Usa a última interação e a etapa do funil." },
   { key: "no_show_recovery", label: "Falta na consulta", contextNote: "Usa a consulta marcada como falta." },
+  { key: "payment_overdue", label: "Cobrança vencida", contextNote: "Usa a cobrança vencida e o contato. Ex.: lembrete de pagamento." },
+  { key: "payment_paid", label: "Pagamento confirmado", contextNote: "Usa o pagamento confirmado pelo webhook. Ex.: confirmar e agradecer." },
+  { key: "new_lead", label: "Novo lead", contextNote: "Usa o contato recém-criado como lead. Ex.: boas-vindas e qualificação." },
+  { key: "stage_change", label: "Mudança de etapa", contextNote: "Usa a mudança de etapa no funil. Ex.: acionar ao chegar em uma etapa." },
 ];
 export const triggerCatalogLabel = (t: string) => TRIGGER_CATALOG.find((x) => x.key === t)?.label ?? t;
 

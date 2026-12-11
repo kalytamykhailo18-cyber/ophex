@@ -127,6 +127,21 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
           <div className="card space-y-3 p-5">
             <h2 className="text-sm font-semibold">Páginas públicas</h2>
             <PublicToggle clinicId={selectedId} field="booking" on={clinic.publicBooking} title="Agendamento online" desc="Deixe o paciente marcar sozinho pelos horários disponíveis." />
+            {clinic.publicBooking && clinic.publicSlug ? (
+              <div className="rounded-lg bg-surface-2 p-3 text-xs">
+                <p className="mb-1 font-medium opacity-70">Link público da clínica</p>
+                <code className="block break-all rounded bg-black/5 px-2 py-1 text-[11px]">/agendar/{clinic.publicSlug}</code>
+                <div className="mt-2">
+                  <PublicToggle
+                    clinicId={selectedId}
+                    field="autoconfirm"
+                    on={clinic.onlineAutoConfirm}
+                    title="Confirmar automaticamente"
+                    desc={clinic.onlineAutoConfirm ? "As marcações online já entram confirmadas." : "As marcações online entram como solicitadas e aguardam o balcão confirmar."}
+                  />
+                </div>
+              </div>
+            ) : null}
             <PublicToggle clinicId={selectedId} field="payment" on={clinic.publicPayment} title="Página de pagamento" desc="Uma página pública para o paciente pagar uma cobrança." />
             <p className="text-[11px] opacity-50">O funcionamento real do agendamento online depende das regras em Disponibilidade; o pagamento depende do provedor conectado em Canais e integrações.</p>
           </div>

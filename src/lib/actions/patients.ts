@@ -7,17 +7,20 @@ import { db } from "@/db";
 import {
   patients,
   clinics,
-  patientStageEnum,
   appointments,
   encounters,
   payments,
   waConversations,
   contactEvents,
+  pipelineStages,
 } from "@/db/schema";
 import { requireUser, assertCap, assertClinicInScope, tenantFilter } from "@/lib/guard";
 import { logContactEvent } from "@/lib/contact-events";
 import { logAudit } from "@/lib/audit";
-import { stageLabel, type Stage } from "@/lib/stages";
+import { activeStageKeys, stageLabelMap, getDefaultPipeline } from "@/lib/pipelines-server";
+
+// Chave de etapa: slug minúsculo (casa com pipeline_stages.key).
+const stageSlug = z.string().min(1).max(40).regex(/^[a-z0-9_]+$/);
 
 // Arquivar e mesclar são ações administrativas de alto impacto; médico não as faz.
 function isManagement(role: string): boolean {
@@ -74,28 +77,46 @@ export async function createPatient(
   return { ok: true };
 }
 
-const stageSchema = z.enum(patientStageEnum.enumValues);
-
 export async function setPatientStage(formData: FormData): Promise<void> {
   const user = await requireUser();
   await assertCap(user, "crm.view");
   const id = String(formData.get("id") ?? "");
-  const stage = stageSchema.safeParse(formData.get("stage"));
+  const stage = stageSlug.safeParse(formData.get("stage"));
   if (!id || !stage.success) return;
+  const reason = String(formData.get("reason") ?? "").trim().slice(0, 120);
+  // Só aceita uma etapa que existe e está ativa na empresa.
+  const valid = await activeStageKeys(user);
+  if (!valid.has(stage.data)) return;
 
   // Lê a etapa atual (dentro do escopo do inquilino) para registrar a transição
   // na linha do tempo e evitar um evento ruidoso quando nada muda.
   const current = await db
-    .select({ stage: patients.stage, companyId: patients.companyId, clinicId: patients.clinicId })
+    .select({ stage: patients.stage, companyId: patients.companyId, clinicId: patients.clinicId, pipelineId: patients.pipelineId })
     .from(patients)
     .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   const row = current[0];
   if (!row) return;
 
+  // Tipo da etapa de destino no funil do contato (padrão quando sem funil): decide
+  // se capturamos ou limpamos o motivo da perda (§6.2).
+  const pipelineId = row.pipelineId ?? (await getDefaultPipeline(user))?.id ?? null;
+  let targetKind: string | null = null;
+  if (pipelineId) {
+    const [tgt] = await db
+      .select({ kind: pipelineStages.kind })
+      .from(pipelineStages)
+      .where(and(eq(pipelineStages.companyId, user.companyId), eq(pipelineStages.pipelineId, pipelineId), eq(pipelineStages.key, stage.data)))
+      .limit(1);
+    targetKind = tgt?.kind ?? null;
+  }
+  // Entrou numa etapa de perda: guarda o motivo (nulo se não informado). Saiu de
+  // perda: limpa o motivo para não contaminar o relatório.
+  const lossReason = targetKind === "lost" ? (reason || null) : null;
+
   await db
     .update(patients)
-    .set({ stage: stage.data })
+    .set({ stage: stage.data, lossReason })
     .where(
       and(
         eq(patients.id, id),
@@ -104,13 +125,15 @@ export async function setPatientStage(formData: FormData): Promise<void> {
     );
 
   if (row.stage !== stage.data) {
+    const labels = await stageLabelMap(user);
+    const nameOf = (k: string) => labels.get(k)?.label ?? k;
     await logContactEvent({
       companyId: row.companyId,
       clinicId: row.clinicId,
       patientId: id,
       actor: { id: user.id, name: user.name },
       kind: "stage_change",
-      detail: `Etapa alterada de ${stageLabel[row.stage as Stage]} para ${stageLabel[stage.data as Stage]}.`,
+      detail: `Etapa alterada de ${nameOf(row.stage)} para ${nameOf(stage.data)}.`,
     });
   }
 
@@ -402,7 +425,7 @@ export async function addContactNote(
 
 const reorderSchema = z.object({
   id: z.string().uuid(),
-  stage: z.enum(patientStageEnum.enumValues),
+  stage: stageSlug,
   // Ordem final da coluna de destino (ids de cima para baixo), incluindo o cartão movido.
   ids: z.array(z.string().uuid()).min(1).max(500),
 });
@@ -424,6 +447,8 @@ export async function reorderPatients(formData: FormData): Promise<void> {
     ids: parsedIds,
   });
   if (!parsed.success) return;
+  const valid = await activeStageKeys(user);
+  if (!valid.has(parsed.data.stage)) return;
 
   const { id, stage, ids } = parsed.data;
 

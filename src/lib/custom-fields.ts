@@ -16,6 +16,17 @@ export function isFieldType(v: string): boolean {
   return FIELD_TYPES.some((t) => t.value === v);
 }
 
+// A que registros os campos personalizados podem ser anexados (Fase 6.1). A chave
+// bate com a coluna `entity` em customFields; a arquitetura aceita novos registros
+// adicionando aqui (e um `setXCustomValues` na respectiva tela).
+export const CUSTOM_FIELD_ENTITIES: { value: string; label: string; one: string; plural: string }[] = [
+  { value: "contact", label: "Contato", one: "do contato", plural: "contatos" },
+  { value: "appointment", label: "Agendamento", one: "do agendamento", plural: "agendamentos" },
+];
+export const DEFAULT_ENTITY = "contact";
+export const isCustomFieldEntity = (v: string): boolean => CUSTOM_FIELD_ENTITIES.some((e) => e.value === v);
+export const entityLabel = (v: string) => CUSTOM_FIELD_ENTITIES.find((e) => e.value === v)?.label ?? v;
+
 // Gera uma chave estável a partir do rótulo: minúsculas, sem acento, só [a-z0-9_].
 export function slugifyKey(label: string): string {
   return label

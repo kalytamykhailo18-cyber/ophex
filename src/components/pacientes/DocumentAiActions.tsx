@@ -1,0 +1,69 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { interpretAttachmentAction, sendDocumentToPatientAction } from "@/lib/actions/ai-clinical";
+
+// §9.1/§9.2 — ações de IA sobre um anexo do prontuário, na ótica da equipe.
+// Interpretar: resumo para revisão humana (nunca decisão clínica).
+// Enviar ao paciente: só documento administrativo, com permissão e consentimento
+// conferidos no backend (o botão apenas dispara; o gate decide).
+export default function DocumentAiActions({
+  documentId,
+  patientId,
+  administrative,
+}: {
+  documentId: string;
+  patientId: string;
+  administrative: boolean;
+}) {
+  const [summary, setSummary] = useState<string | null>(null);
+  const [confNote, setConfNote] = useState<string | null>(null);
+  const [sendMsg, setSendMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [interpreting, startInterpret] = useTransition();
+  const [sending, startSend] = useTransition();
+
+  function interpret() {
+    setSummary(null);
+    setConfNote(null);
+    startInterpret(async () => {
+      const r = await interpretAttachmentAction(documentId);
+      if (!r.ok || !r.interpretation) { setSummary(r.error ?? "Falha."); return; }
+      setSummary(r.interpretation.summary);
+      setConfNote(r.interpretation.confidenceNote);
+    });
+  }
+
+  function send() {
+    setSendMsg(null);
+    startSend(async () => {
+      const r = await sendDocumentToPatientAction(documentId, patientId);
+      setSendMsg(r.ok ? { ok: true, text: "Documento liberado ao paciente." } : { ok: false, text: r.error ?? "Falha." });
+    });
+  }
+
+  return (
+    <div className="mt-1" data-doc-ai={documentId}>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={interpret} disabled={interpreting} className="btn btn-sm btn-ghost" data-doc-interpret>
+          {interpreting ? "Interpretando..." : "Interpretar com IA"}
+        </button>
+        {administrative ? (
+          <button type="button" onClick={send} disabled={sending} className="btn btn-sm btn-ghost" data-doc-send>
+            {sending ? "Enviando..." : "Enviar ao paciente"}
+          </button>
+        ) : null}
+      </div>
+      {summary ? (
+        <div className="mt-1 rounded-lg bg-surface-2 p-2 text-xs" data-doc-interpretation>
+          <p>{summary}</p>
+          {confNote ? <p className="mt-1 text-faint" data-doc-confidence>{confNote}</p> : null}
+        </div>
+      ) : null}
+      {sendMsg ? (
+        <p className={`mt-1 text-xs ${sendMsg.ok ? "text-success" : "text-danger"}`} data-doc-send-result data-doc-send-ok={sendMsg.ok ? "1" : "0"}>
+          {sendMsg.text}
+        </p>
+      ) : null}
+    </div>
+  );
+}

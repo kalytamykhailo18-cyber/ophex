@@ -6,9 +6,13 @@ import { patients, clinics, appointments, encounters, payments, waConversations 
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { hasCap } from "@/lib/rbac";
 import { waLink } from "@/lib/whatsapp";
-import { STAGE_ORDER, stageLabel, stageColor, apptStatusLabel, apptStatusBadge, type Stage } from "@/lib/stages";
+import { apptStatusLabel, apptStatusBadge } from "@/lib/stages";
+import { getDefaultPipeline, listStages, stageLabelMap } from "@/lib/pipelines-server";
+import { colorBadge } from "@/lib/pipelines";
 import { setPatientStage, archivePatient, restorePatient } from "@/lib/actions/patients";
 import MergePanel from "@/components/MergePanel";
+import TagEditor from "@/components/pacientes/TagEditor";
+import { listTags, tagsForPatient } from "@/lib/tags";
 import { formatPhone, brl } from "@/lib/format";
 import EncounterForm from "@/components/EncounterForm";
 import AiConsult from "@/components/AiConsult";
@@ -17,9 +21,11 @@ import Tabs from "@/components/Tabs";
 import PatientDetailsForm from "@/components/PatientDetailsForm";
 import { listFieldDefs } from "@/lib/custom-fields-server";
 import { setPatientCustomValues } from "@/lib/actions/custom-fields";
-import { formatValue, editValue } from "@/lib/custom-fields";
+import { listInsurers, listPlans } from "@/lib/insurers-server";
+import { setPatientInsurance } from "@/lib/actions/insurers";
+import CustomFieldsCard from "@/components/CustomFieldsCard";
 import { buildTimeline } from "@/lib/timeline";
-import { IconChevron, IconPhone, IconActivity, IconCalendar, IconMessage, IconHeart } from "@/components/icons";
+import { IconChevron, IconPhone, IconActivity, IconCalendar, IconMessage, IconHeart, IconLock } from "@/components/icons";
 
 function initials(name: string) {
   const p = name.trim().split(/\s+/);
@@ -53,12 +59,21 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
       allergies: patients.allergies,
       notes: patients.notes,
       stage: patients.stage,
+      pipelineId: patients.pipelineId,
       source: patients.source,
+      lossReason: patients.lossReason,
       payerType: patients.payerType,
       insuranceName: patients.insuranceName,
+      insurerId: patients.insurerId,
+      insurancePlanId: patients.insurancePlanId,
+      insuranceCardNumber: patients.insuranceCardNumber,
+      insuranceCardValidThru: patients.insuranceCardValidThru,
+      insuranceHolderName: patients.insuranceHolderName,
       responsibleName: patients.responsibleName,
       responsiblePhone: patients.responsiblePhone,
       consentStatus: patients.consentStatus,
+      lgpdStatus: patients.lgpdStatus,
+      anonymizedAt: patients.anonymizedAt,
       archivedAt: patients.archivedAt,
       createdAt: patients.createdAt,
       customValues: patients.customValues,
@@ -71,6 +86,14 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
   const patient = rows[0];
   if (!patient) notFound();
+
+  // Etapas do funil do contato (ou padrão) para o seletor e o rótulo (§14.4).
+  const def = await getDefaultPipeline(user);
+  const stagePipelineId = patient.pipelineId ?? def?.id ?? null;
+  const stageDefs = stagePipelineId ? await listStages(user, stagePipelineId, { activeOnly: true }) : [];
+  const [patientTagList, tagCatalog] = await Promise.all([tagsForPatient(user, patient.id), listTags(user)]);
+  const stageLabels = await stageLabelMap(user);
+  const currentStage = stageLabels.get(patient.stage);
 
   const [appts, recs, pays] = await Promise.all([
     db
@@ -108,6 +131,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const isManagement = user.role === "owner" || user.role === "admin" || user.role === "manager";
   // Campos personalizados a exibir no 360 (spec 14.4).
   const customFieldDefs = await listFieldDefs(user, { activeOnly: true, for360: true });
+  // Convênios ativos da empresa, para o cartão de convênio do paciente (Fase 7 §2.1).
+  const [insurerOpts, planOpts] = await Promise.all([listInsurers(user, { activeOnly: true }), listPlans(user, { activeOnly: true })]);
 
   // Candidatos para mesclar: outros contatos ativos no escopo do usuário.
   const mergeCandidates = isManagement
@@ -122,7 +147,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
   const convs = showConversations
     ? await db
-        .select({ id: waConversations.id, contactName: waConversations.contactName, phone: waConversations.phone, lastMessageAt: waConversations.lastMessageAt })
+        .select({ id: waConversations.id, contactName: waConversations.contactName, phone: waConversations.phone, platform: waConversations.platform, externalId: waConversations.externalId, lastMessageAt: waConversations.lastMessageAt })
         .from(waConversations)
         .where(and(eq(waConversations.patientId, id), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
         .orderBy(desc(waConversations.lastMessageAt))
@@ -176,8 +201,61 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
       />
 
       {customFieldDefs.length > 0 ? (
-        <CustomFieldsCard defs={customFieldDefs} values={patient.customValues ?? {}} canEdit={canEditDetails} patientId={patient.id} err={cfErr} />
+        <CustomFieldsCard defs={customFieldDefs} values={patient.customValues ?? {}} canEdit={canEditDetails} action={setPatientCustomValues} hidden={{ name: "patientId", value: patient.id }} err={cfErr} />
       ) : null}
+
+      {/* Convênio (Fase 7 §2.1): operadora, plano e carteirinha do paciente. */}
+      <div className="card card-pad space-y-4" data-insurance-card>
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Convênio</div>
+        {canEditDetails ? (
+          <form action={setPatientInsurance} className="space-y-3" data-insurance-form>
+            <input type="hidden" name="patientId" value={patient.id} />
+            <label className="block text-xs">Tipo de pagador
+              <select name="payerType" defaultValue={patient.payerType} className="select select-sm w-full" data-payer-type>
+                <option value="private">Particular</option>
+                <option value="insurance">Convênio</option>
+              </select>
+            </label>
+            <label className="block text-xs">Plano
+              <select name="insurancePlanId" defaultValue={patient.insurancePlanId ?? ""} className="select select-sm w-full" data-insurance-plan>
+                <option value="">Sem plano específico</option>
+                {planOpts.map((pl) => {
+                  const ins = insurerOpts.find((i) => i.id === pl.insurerId);
+                  return <option key={pl.id} value={pl.id}>{(ins?.name ?? "") + " — " + pl.name}</option>;
+                })}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-xs">Carteirinha
+                <input name="cardNumber" defaultValue={patient.insuranceCardNumber ?? ""} maxLength={60} className="input input-sm w-full" data-insurance-card-number />
+              </label>
+              <label className="block text-xs">Validade
+                <input name="cardValidThru" defaultValue={patient.insuranceCardValidThru ?? ""} maxLength={20} placeholder="MM/AAAA" className="input input-sm w-full" />
+              </label>
+            </div>
+            <label className="block text-xs">Titular (se diferente do paciente)
+              <input name="holderName" defaultValue={patient.insuranceHolderName ?? ""} maxLength={120} className="input input-sm w-full" />
+            </label>
+            {insurerOpts.length === 0 ? <p className="text-[11px] text-faint">Nenhuma operadora cadastrada. Cadastre em Configurações › Convênios.</p> : null}
+            <button type="submit" className="btn btn-sm btn-primary">Salvar convênio</button>
+          </form>
+        ) : (
+          <div className="text-sm text-muted" data-insurance-readonly>
+            {patient.payerType === "insurance"
+              ? `Convênio${patient.insuranceName ? `: ${patient.insuranceName}` : ""}${patient.insuranceCardNumber ? ` · carteirinha ${patient.insuranceCardNumber}` : ""}`
+              : "Particular"}
+          </div>
+        )}
+      </div>
+
+      {/* Pacotes de sessões (Fase 7 §4.2): pacotes contratados e saldo. */}
+      <Link href={`/pacientes/${patient.id}/pacotes`} className="card card-pad flex items-center justify-between gap-3 hover:border-brand-100" data-packages-link>
+        <div>
+          <div className="text-sm font-semibold text-ink">Pacotes de sessões</div>
+          <p className="text-xs text-muted">Sessões contratadas e usadas (ex.: fisioterapia): acompanhe o saldo.</p>
+        </div>
+        <IconChevron className="h-5 w-5 text-faint" />
+      </Link>
 
       {canEditDetails ? (
         <div className="card card-pad space-y-4">
@@ -224,12 +302,15 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           <ul className="space-y-2">
             {convs.map((c) => (
               <li key={c.id}>
-                <Link href={`/mensagens?c=${c.id}`} className="card card-pad flex items-center justify-between gap-3 hover:border-brand-100">
+                <Link href={`/mensagens?c=${c.id}`} data-conv-platform={c.platform} className="card card-pad flex items-center justify-between gap-3 hover:border-brand-100">
                   <div className="flex items-center gap-3">
                     <span className="avatar">{initials(c.contactName)}</span>
                     <div>
-                      <div className="text-sm font-semibold text-ink">{c.contactName}</div>
-                      <div className="text-xs text-faint">{formatPhone(c.phone)}</div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-ink">{c.contactName}</span>
+                        <span className="badge badge-muted text-[9px]">{c.platform === "instagram" ? "Instagram" : c.platform === "email" ? "E-mail" : "WhatsApp"}</span>
+                      </div>
+                      <div className="text-xs text-faint">{c.platform === "instagram" ? "Instagram Direct" : c.platform === "email" ? c.externalId : formatPhone(c.phone)}</div>
                     </div>
                   </div>
                   <span className="text-[11px] text-faint">{c.lastMessageAt.toLocaleDateString("pt-BR")}</span>
@@ -367,6 +448,18 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
         </div>
       ) : null}
 
+      {patient.lgpdStatus === "anonymized" ? (
+        <div className="mt-3 flex items-start gap-2 rounded-xl border border-line bg-surface-2 px-4 py-2.5">
+          <IconLock className="mt-0.5 h-5 w-5 shrink-0 text-faint" />
+          <div>
+            <div className="text-sm font-semibold text-ink">Titular anonimizado (LGPD)</div>
+            <div className="text-xs text-muted">
+              Os dados pessoais foram removidos a pedido{patient.anonymizedAt ? ` em ${patient.anonymizedAt.toLocaleDateString("pt-BR")}` : ""}. O prontuário e o financeiro foram preservados por retenção legal.
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {patient.archivedAt ? (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warn-100 bg-warn-50 px-4 py-2.5">
           <span className="text-sm font-medium text-warn">Contato arquivado — oculto das listas ativas.</span>
@@ -399,7 +492,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className={`badge ${stageColor[patient.stage as Stage]}`}>{stageLabel[patient.stage as Stage]}</span>
+            <span className={`badge ${currentStage?.badge ?? colorBadge("slate")}`}>{currentStage?.label ?? patient.stage}</span>
             {wa ? (
               <a href={wa} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-wa"><IconPhone className="h-4 w-4" /> WhatsApp</a>
             ) : null}
@@ -410,12 +503,38 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           <input type="hidden" name="id" value={patient.id} />
           <label className="text-xs font-medium text-muted">Etapa no funil</label>
           <select name="stage" defaultValue={patient.stage} className="select max-w-[200px] py-2">
-            {STAGE_ORDER.map((s) => (
-              <option key={s} value={s}>{stageLabel[s]}</option>
+            {stageDefs.map((s) => (
+              <option key={s.key} value={s.key}>{s.label}</option>
             ))}
+            {!stageDefs.some((s) => s.key === patient.stage) && (
+              <option value={patient.stage}>{currentStage?.label ?? patient.stage}</option>
+            )}
           </select>
+          {/* Motivo da perda (§6.2): usado quando a etapa escolhida é do tipo perda.
+              Pré-preenche o motivo atual; alimenta o relatório de perdas por motivo. */}
+          <input
+            name="reason"
+            defaultValue={patient.lossReason ?? ""}
+            list="loss-reasons"
+            maxLength={120}
+            placeholder="Motivo (se perda)"
+            aria-label="Motivo da perda"
+            className="input input-sm max-w-[220px]"
+          />
+          <datalist id="loss-reasons">
+            <option value="Preço" />
+            <option value="Sem resposta" />
+            <option value="Escolheu concorrente" />
+            <option value="Fora da área de atuação" />
+            <option value="Desistiu do tratamento" />
+          </datalist>
           <button type="submit" className="btn btn-sm btn-outline">Atualizar</button>
         </form>
+        {patient.lossReason && stageDefs.some((s) => s.key === patient.stage && s.kind === "lost") && (
+          <p className="mt-1 text-xs text-rose-700" data-current-loss-reason>Motivo da perda: {patient.lossReason}</p>
+        )}
+
+        <TagEditor patientId={patient.id} tags={patientTagList} catalog={tagCatalog} />
       </div>
 
       {/* Resumo rápido. Os totais financeiros só aparecem para quem tem finance.view. */}
@@ -459,69 +578,3 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   );
 }
 
-// Campos personalizados do contato (spec 14.4): exibe e, para quem edita, grava
-// os valores definidos em Configurações › Campos personalizados.
-function CustomFieldsCard({
-  defs,
-  values,
-  canEdit,
-  patientId,
-  err,
-}: {
-  defs: import("@/db/schema").CustomField[];
-  values: Record<string, string>;
-  canEdit: boolean;
-  patientId: string;
-  err?: string;
-}) {
-  if (!canEdit) {
-    return (
-      <div className="card card-pad space-y-2">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Campos personalizados</div>
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-          {defs.map((f) => (
-            <div key={f.id}>
-              <dt className="text-xs text-faint">{f.label}</dt>
-              <dd className="text-ink">{formatValue(f, values[f.key])}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    );
-  }
-  return (
-    <form action={setPatientCustomValues} className="card card-pad space-y-3">
-      <input type="hidden" name="patientId" value={patientId} />
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Campos personalizados</div>
-      {err ? <div className="rounded-lg bg-red-50 p-2 text-sm text-red-800">{err}</div> : null}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {defs.map((f) => {
-          const name = `cf_${f.key}`;
-          const cur = editValue(f, values[f.key]);
-          return (
-            <label key={f.id} className="block text-sm">
-              <span className="mb-1 block text-xs font-medium text-faint">{f.label}{f.required ? " *" : ""}</span>
-              {f.type === "select" ? (
-                <select name={name} defaultValue={cur} className="input input-sm w-full" required={f.required}>
-                  <option value="">—</option>
-                  {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
-                </select>
-              ) : (
-                <input
-                  name={name}
-                  defaultValue={cur}
-                  required={f.required}
-                  type={f.type === "number" || f.type === "currency" ? "number" : f.type === "date" ? "date" : f.type === "phone" ? "tel" : "text"}
-                  step={f.type === "currency" ? "0.01" : undefined}
-                  className="input input-sm w-full"
-                />
-              )}
-              {f.helpText ? <span className="mt-0.5 block text-[11px] text-faint">{f.helpText}</span> : null}
-            </label>
-          );
-        })}
-      </div>
-      <button type="submit" className="btn btn-sm btn-primary">Salvar campos</button>
-    </form>
-  );
-}

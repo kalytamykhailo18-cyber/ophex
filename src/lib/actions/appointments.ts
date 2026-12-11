@@ -4,10 +4,14 @@ import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { appointments, patients, users, rooms, services, serviceProfessionals, payments } from "@/db/schema";
+import { appointments, patients, users, rooms, services, serviceProfessionals, payments, paymentEvents, insurancePlans } from "@/db/schema";
 import { apptStatusEnum } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { checkBooking, VALID_TRANSITIONS, DEFAULT_DURATION_MIN } from "@/lib/availability";
+import { resolveWaitlistEntry } from "@/lib/waitlist";
+import { createProviderCharge } from "@/lib/actions/payments";
+import { syncAppointmentToCalendar } from "@/lib/calendar/sync";
+import { enqueueCapiEvent } from "@/lib/marketing/capi";
 import { logAudit } from "@/lib/audit";
 
 const createSchema = z.object({
@@ -18,9 +22,14 @@ const createSchema = z.object({
   serviceId: z.string().uuid().optional(),
   prepay: z.boolean().optional(),
   reason: z.string().optional(),
+  waitlistId: z.string().uuid().optional(),
+  // Recorrência (spec 7 / 14.8): série semanal ou quinzenal a partir do primeiro
+  // horário, por N ocorrências. "none" = agendamento único.
+  repeat: z.enum(["none", "weekly", "biweekly"]).optional(),
+  repeatCount: z.coerce.number().int().min(2).max(12).optional(),
 });
 
-export type ApptState = { error?: string; ok?: boolean } | undefined;
+export type ApptState = { error?: string; ok?: boolean; message?: string } | undefined;
 
 export async function createAppointment(
   _prev: ApptState,
@@ -36,6 +45,9 @@ export async function createAppointment(
     serviceId: formData.get("serviceId") || undefined,
     prepay: formData.get("prepay") === "on",
     reason: formData.get("reason") || undefined,
+    waitlistId: formData.get("waitlistId") || undefined,
+    repeat: formData.get("repeat") || undefined,
+    repeatCount: formData.get("repeatCount") || undefined,
   });
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
@@ -46,7 +58,7 @@ export async function createAppointment(
 
   // O paciente precisa estar no escopo do usuário; a clínica da consulta herda a do paciente.
   const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId, payerType: patients.payerType })
+    .select({ id: patients.id, clinicId: patients.clinicId, payerType: patients.payerType, insurancePlanId: patients.insurancePlanId })
     .from(patients)
     .where(and(eq(patients.id, parsed.data.patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
@@ -113,43 +125,112 @@ export async function createAppointment(
   const prepayManual = !service && parsed.data.prepay === true;
   const pending = prepayRequired || prepayOptional || prepayManual;
 
-  const [created] = await db
-    .insert(appointments)
-    .values({
-      companyId: user.companyId,
-      clinicId: patient.clinicId,
-      patientId: patient.id,
-      doctorId: parsed.data.doctorId,
-      roomId,
-      serviceId,
-      startsAt: start,
-      endsAt: new Date(start.getTime() + duration * 60 * 1000),
-      status: pending ? "pending_payment" : "scheduled",
-      reason: parsed.data.reason?.trim() || null,
-    })
-    .returning({ id: appointments.id });
+  // Monta a lista de horários da série. Sem recorrência, apenas o horário base.
+  // Com recorrência, cada ocorrência seguinte é validada isoladamente contra a
+  // disponibilidade; conflitos são pulados (relatados), nunca forçados.
+  const input = parsed.data;
+  const repeat = input.repeat ?? "none";
+  const stepDays = repeat === "weekly" ? 7 : repeat === "biweekly" ? 14 : 0;
+  const occurrences = repeat === "none" ? 1 : input.repeatCount ?? 2;
+  const seriesId = repeat === "none" ? null : crypto.randomUUID();
 
-  // Cobrança vinculada quando há pré-pagamento com serviço precificado. O preço
-  // segue o tipo de pagador do paciente (convênio x particular). O envio do link
-  // real (Asaas) entra na Fase 4; aqui a cobrança nasce pendente.
-  if (pending && service) {
-    const amount = patient.payerType === "insurance" && service.insurancePriceCents != null ? service.insurancePriceCents : service.priceCents;
-    if (amount > 0) {
-      await db.insert(payments).values({
+  // Insere uma ocorrência e, quando houver pré-pagamento precificado, a cobrança.
+  async function insertOccurrence(occStart: Date): Promise<string> {
+    const [row] = await db
+      .insert(appointments)
+      .values({
         companyId: user.companyId,
-        clinicId: patient.clinicId,
-        patientId: patient.id,
-        appointmentId: created.id,
-        description: service.name,
-        amountCents: amount,
-        method: "pix",
-        status: "pending",
-      });
+        clinicId: patient!.clinicId,
+        patientId: patient!.id,
+        doctorId: input.doctorId,
+        roomId,
+        serviceId,
+        startsAt: occStart,
+        endsAt: new Date(occStart.getTime() + duration * 60 * 1000),
+        status: pending ? "pending_payment" : "scheduled",
+        reason: input.reason?.trim() || null,
+        // Fase 7 §2.2: a consulta herda o tipo de pagador do paciente (particular x
+        // convênio) e, se convênio, o plano — a frente de caixa ajusta por consulta.
+        payerType: patient!.payerType,
+        insurancePlanId: patient!.payerType === "insurance" ? patient!.insurancePlanId : null,
+        seriesId,
+      })
+      .returning({ id: appointments.id });
+    if (pending && service) {
+      const amount = patient!.payerType === "insurance" && service.insurancePriceCents != null ? service.insurancePriceCents : service.priceCents;
+      if (amount > 0) {
+        const [charge] = await db
+          .insert(payments)
+          .values({
+            companyId: user.companyId,
+            clinicId: patient!.clinicId,
+            patientId: patient!.id,
+            appointmentId: row.id,
+            description: service.name,
+            amountCents: amount,
+            method: "pix",
+            status: "pending",
+          })
+          .returning({ id: payments.id });
+        // §5.1: toda cobrança gera registro na sua linha do tempo (aqui, o
+        // pré-pagamento nasce com o evento de criação, atribuído a quem agendou).
+        await db.insert(paymentEvents).values({
+          companyId: user.companyId,
+          paymentId: charge.id,
+          type: "created",
+          label: "Cobrança criada (pré-pagamento)",
+          detail: `${service.name} · pré-pagamento da consulta`,
+          amountCents: amount,
+          actorId: user.id,
+          actorName: user.name,
+        });
+        // Fase 4 §3: gera o link real da cobrança no provedor (Asaas) para o
+        // pré-pagamento, quando a conta está conectada. O webhook é que confirma.
+        await createProviderCharge({
+          companyId: user.companyId,
+          paymentId: charge.id,
+          method: "pix",
+          amountCents: amount,
+          dueDate: null,
+          description: service.name,
+        });
+      }
     }
+    // Fase 7 §1.4: espelha a consulta na agenda do Google do profissional (se conectada).
+    await syncAppointmentToCalendar(user.companyId, row.id);
+    // Fase 7 §1.5: evento de conversão Schedule para a Meta CAPI (respeita consentimento).
+    await enqueueCapiEvent(user.companyId, { eventName: "Schedule", patientId: patient!.id, sourceType: "appointment", sourceId: row.id });
+    return row.id;
+  }
+
+  // Base: já validada acima.
+  const baseId = await insertOccurrence(start);
+  let createdCount = 1;
+  let skipped = 0;
+  for (let i = 1; i < occurrences; i++) {
+    const occStart = new Date(start.getTime() + i * stepDays * 86400000);
+    const occCheck = await checkBooking(user, { doctorId: input.doctorId, startsAt: occStart, durationMin: duration, roomId });
+    if (occCheck.ok) {
+      await insertOccurrence(occStart);
+      createdCount++;
+    } else {
+      skipped++;
+    }
+  }
+
+  // Se este agendamento encaixou uma vaga da lista de espera, marca a entrada
+  // como atendida (best-effort; não derruba a consulta já criada).
+  if (parsed.data.waitlistId) {
+    await resolveWaitlistEntry(user, parsed.data.waitlistId, baseId);
+    revalidatePath("/agenda/espera");
   }
 
   revalidatePath("/agenda");
   revalidatePath("/dashboard");
+  if (repeat !== "none") {
+    const base = `Série criada: ${createdCount} ${createdCount === 1 ? "consulta" : "consultas"}`;
+    return { ok: true, message: skipped > 0 ? `${base}. ${skipped} ${skipped === 1 ? "horário em conflito foi pulado" : "horários em conflito foram pulados"}.` : `${base}.` };
+  }
   return { ok: true };
 }
 
@@ -263,6 +344,9 @@ export async function rescheduleAppointment(_prev: ApptState, formData: FormData
     .set({ startsAt: start, endsAt: new Date(start.getTime() + DEFAULT_DURATION_MIN * 60 * 1000), roomId })
     .where(and(eq(appointments.id, appt.id), tenantFilter(user, appointments.companyId, appointments.clinicId)));
 
+  // Fase 7 §1.4: o novo horário se reflete na agenda do Google do profissional.
+  await syncAppointmentToCalendar(user.companyId, appt.id);
+
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "appointment.reschedule", targetType: "appointment", detail: `Reagendou uma consulta para ${start.toLocaleString("pt-BR")}.` },
@@ -284,6 +368,44 @@ export async function setCheckIn(formData: FormData): Promise<void> {
     .update(appointments)
     .set({ checkInAt: new Date() })
     .where(and(eq(appointments.id, id), tenantFilter(user, appointments.companyId, appointments.clinicId)));
+  revalidateAppt();
+}
+
+// ---- Faturamento: particular x convênio por consulta (Fase 7 §2.2) -------
+export async function setAppointmentInsurance(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  await assertCap(user, "agenda.view");
+  const id = String(formData.get("id") ?? "");
+  if (!id) return;
+  const appt = await loadAppt(user, id);
+  if (!appt) return;
+  const payerType = String(formData.get("payerType") ?? "private") === "insurance" ? "insurance" : "private";
+
+  if (payerType === "private") {
+    await db
+      .update(appointments)
+      .set({ payerType: "private", insurancePlanId: null, authorizationCode: null })
+      .where(and(eq(appointments.id, id), tenantFilter(user, appointments.companyId, appointments.clinicId)));
+  } else {
+    const planId = String(formData.get("insurancePlanId") ?? "") || null;
+    let validPlan: string | null = null;
+    if (planId) {
+      const r = await db
+        .select({ id: insurancePlans.id })
+        .from(insurancePlans)
+        .where(and(eq(insurancePlans.id, planId), eq(insurancePlans.companyId, user.companyId)))
+        .limit(1);
+      if (r[0]) validPlan = r[0].id;
+    }
+    await db
+      .update(appointments)
+      .set({ payerType: "insurance", insurancePlanId: validPlan, authorizationCode: String(formData.get("authorizationCode") ?? "").trim() || null })
+      .where(and(eq(appointments.id, id), tenantFilter(user, appointments.companyId, appointments.clinicId)));
+  }
+  await logAudit(
+    { id: user.id, name: user.name, companyId: user.companyId },
+    { action: "appointment.insurance", targetType: "appointment", targetId: id, detail: `Marcou a consulta como ${payerType === "insurance" ? "convênio" : "particular"}.` },
+  );
   revalidateAppt();
 }
 

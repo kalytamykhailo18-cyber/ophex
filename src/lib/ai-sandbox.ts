@@ -6,6 +6,7 @@
 // simular sucesso — a má configuração fica visível antes de publicar.
 
 import { flowLabel, toolByKey } from "@/lib/ai-agents";
+import { has, CLINICAL, pickFlow, toolForFlow, argsFor } from "@/lib/ai/agent-plan";
 
 export type SandboxConfig = {
   role: string;
@@ -27,18 +28,8 @@ export type SandboxTurn = {
   handoff?: boolean;
 };
 
-const has = (s: string, words: string[]) => words.some((w) => s.includes(w));
-const CLINICAL = ["dor", "sintoma", "diagnóstico", "diagnostico", "remédio", "remedio", "dose", "febre", "machuc", "lesão", "lesao"];
-
-// Decide o flow a partir da mensagem (heurística determinística).
-function pickFlow(msg: string): string {
-  if (has(msg, ["cancelar", "desmarcar"])) return "scheduling";
-  if (has(msg, ["pagar", "pagamento", "pix", "boleto", "cartão", "cartao", "valor", "preço", "preco", "quanto custa"])) return "payment";
-  if (has(msg, ["agendar", "marcar", "horário", "horario", "consulta", "disponib", "remarcar"])) return "scheduling";
-  if (has(msg, ["retorno", "acompanh", "como estou", "pós", "pos "])) return "follow_up";
-  if (has(msg, ["oi", "olá", "ola", "bom dia", "boa tarde", "primeira vez", "novo"])) return "new_patient";
-  return "questions";
-}
+// As heurísticas de flow/ferramenta vivem em @/lib/ai/agent-plan (fonte única,
+// compartilhada com o runtime ao vivo). Aqui só compomos o resultado DRY-RUN.
 
 // Resultado dry-run que o backend devolveria para uma ferramenta (texto ilustrativo).
 function dryRunResult(key: string): string {
@@ -55,15 +46,6 @@ function dryRunResult(key: string): string {
     case "handoff_human": return "A conversa seria transferida para a fila humana.";
     default: return "Ação simulada. Nada foi executado.";
   }
-}
-
-// Qual ferramenta o flow tende a pedir.
-function toolForFlow(flow: string, msg: string): string | null {
-  if (flow === "scheduling") return has(msg, ["cancelar", "desmarcar"]) ? "cancel_appointment" : "check_availability";
-  if (flow === "payment") return has(msg, ["valor", "preço", "preco", "quanto"]) ? null : "generate_payment_link";
-  if (flow === "new_patient") return "qualify_lead";
-  if (flow === "follow_up") return "create_task";
-  return null;
 }
 
 export function simulateTurn(cfg: SandboxConfig, message: string): SandboxTurn {
@@ -114,17 +96,6 @@ export function simulateTurn(cfg: SandboxConfig, message: string): SandboxTurn {
   // Resposta composta por flow.
   turn.reply = replyForFlow(flow, cfg, turn);
   return turn;
-}
-
-function argsFor(key: string): string {
-  switch (key) {
-    case "check_availability": return "período: próximos 3 dias";
-    case "generate_payment_link": return "método: pix, valor: a confirmar";
-    case "cancel_appointment": return "consulta: a identificar";
-    case "qualify_lead": return "necessidade/urgência: a partir da conversa";
-    case "create_task": return "tarefa: acompanhar paciente";
-    default: return "";
-  }
 }
 
 function replyForFlow(flow: string, cfg: SandboxConfig, turn: SandboxTurn): string {

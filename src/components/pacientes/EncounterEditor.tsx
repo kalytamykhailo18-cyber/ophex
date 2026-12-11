@@ -11,6 +11,8 @@ type Draft = {
   assessment: string;
   plan: string;
   vitals: Record<string, string>;
+  // Retorno recomendado em N dias (§2.3). String para o input; "" = sem retorno.
+  returnInDays: string;
 };
 
 export type EncounterEditorProps = {
@@ -28,6 +30,7 @@ function buildFd(id: string, d: Draft): FormData {
   fd.set("objective", d.objective);
   fd.set("assessment", d.assessment);
   fd.set("plan", d.plan);
+  fd.set("returnInDays", d.returnInDays ?? "");
   for (const f of VITAL_FIELDS) fd.set(`vital_${f.key}`, d.vitals[f.key] ?? "");
   return fd;
 }
@@ -177,6 +180,27 @@ export default function EncounterEditor({ id, initial, previous }: EncounterEdit
           />
         </div>
       ))}
+
+      {/* Retorno recomendado (§2.3): o aviso de retorno é agendado a partir deste prazo. */}
+      <div className="card card-pad">
+        <label className="label" htmlFor="returnInDays">Retorno recomendado</label>
+        <p className="mb-1 text-[11px] text-faint">Em quantos dias o paciente deve retornar. Deixe em branco se não houver retorno. O aviso é enviado conforme o prazo se aproxima.</p>
+        <div className="flex items-center gap-2">
+          <input
+            id="returnInDays"
+            name="returnInDays"
+            type="number"
+            min={1}
+            max={3650}
+            inputMode="numeric"
+            value={draft.returnInDays}
+            onChange={(e) => update("returnInDays", e.target.value.replace(/\D+/g, ""))}
+            className="input w-28"
+            placeholder="ex.: 30"
+          />
+          <span className="text-sm text-muted">dias</span>
+        </div>
+      </div>
 
       {signState?.error ? (
         <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{signState.error}</p>

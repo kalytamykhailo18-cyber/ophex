@@ -92,6 +92,9 @@ export type CurrentUser = {
   // The effective, resolved capability set this user may act on. Guards check
   // this, never the raw base role. See resolveCapabilities below.
   capabilities: Capability[];
+  // Whether the company finished the onboarding wizard. The app gate sends an
+  // owner/admin of an unfinished company to /onboarding (Fase 0, §4).
+  onboardingComplete: boolean;
 };
 
 // Resolve the effective capabilities for a user:
@@ -122,6 +125,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       tokenVersion: users.tokenVersion,
       companyId: users.companyId,
       companyName: companies.name,
+      onboardingCompletedAt: companies.onboardingCompletedAt,
       clinicId: users.clinicId,
       customRoleId: users.customRoleId,
       customRoleName: roles.name,
@@ -153,5 +157,6 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     customRoleId: u.customRoleId ?? null,
     customRoleName: u.customRoleId ? u.customRoleName ?? null : null,
     capabilities: resolveCapabilities(u.role, customCaps),
+    onboardingComplete: u.onboardingCompletedAt !== null,
   };
 }

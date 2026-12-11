@@ -10,7 +10,13 @@ export const CHAT_PAGE = 30;
 export type ChatMsg = {
   id: string;
   direction: "in" | "out";
+  kind: "text" | "image" | "audio" | "document";
   body: string;
+  mediaUrl: string | null;
+  mediaType: string | null;
+  fileName: string | null;
+  status: "queued" | "sent" | "delivered" | "read" | "failed";
+  statusDetail: string | null;
   createdAt: Date;
 };
 
@@ -35,7 +41,13 @@ function selectMessages() {
     .select({
       id: waMessages.id,
       direction: waMessages.direction,
+      kind: waMessages.kind,
       body: waMessages.body,
+      mediaUrl: waMessages.mediaUrl,
+      mediaType: waMessages.mediaType,
+      fileName: waMessages.fileName,
+      status: waMessages.status,
+      statusDetail: waMessages.statusDetail,
       createdAt: waMessages.createdAt,
     })
     .from(waMessages);

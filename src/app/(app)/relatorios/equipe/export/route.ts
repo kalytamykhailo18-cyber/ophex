@@ -6,6 +6,7 @@ import { tenantFilter } from "@/lib/guard";
 import { db } from "@/db";
 import { tasks, appointments, users as usersTable } from "@/db/schema";
 import { rangeToDates, rangeLabel, isRange } from "@/lib/reports";
+import { responseTimesByUser, formatResponseTime } from "@/lib/reports-server";
 import { isOpenTask, isOverdue } from "@/lib/tasks";
 
 // CSV de produtividade da equipe (spec 13.6/13.0): auditado, honrando período e
@@ -40,12 +41,12 @@ export async function GET(req: Request) {
 
   const everyone = await db.select({ id: usersTable.id, name: usersTable.name, role: usersTable.role, active: usersTable.active, clinicId: usersTable.clinicId }).from(usersTable).where(eq(usersTable.companyId, user.companyId));
 
-  type Row = { id: string; name: string; active: boolean; done: number; open: number; overdue: number; appts: number; apptsDone: number };
+  type Row = { id: string; name: string; active: boolean; done: number; open: number; overdue: number; appts: number; apptsDone: number; replies: number; avgSeconds: number };
   const agg = new Map<string, Row>();
   const seed = (id: string) => {
     if (!agg.has(id)) {
       const u = everyone.find((e) => e.id === id);
-      agg.set(id, { id, name: u?.name ?? "Usuário removido", active: u?.active ?? false, done: 0, open: 0, overdue: 0, appts: 0, apptsDone: 0 });
+      agg.set(id, { id, name: u?.name ?? "Usuário removido", active: u?.active ?? false, done: 0, open: 0, overdue: 0, appts: 0, apptsDone: 0, replies: 0, avgSeconds: 0 });
     }
     return agg.get(id)!;
   };
@@ -66,6 +67,14 @@ export async function GET(req: Request) {
     if (a.status === "done") p.apptsDone += 1;
   }
 
+  const respStats = await responseTimesByUser(user, { start, end, clinicFilter });
+  for (const [userId, s] of respStats) {
+    if (!teamView && userId !== user.id) continue;
+    const p = seed(userId);
+    p.replies = s.replies;
+    p.avgSeconds = s.avgSeconds;
+  }
+
   let rows: Row[];
   if (teamView) {
     for (const u of everyone) {
@@ -73,17 +82,17 @@ export async function GET(req: Request) {
       if (user.clinicId && u.clinicId && u.clinicId !== user.clinicId) continue;
       if (u.active) seed(u.id);
     }
-    rows = [...agg.values()].filter((p) => p.active || p.done || p.open || p.overdue || p.appts);
+    rows = [...agg.values()].filter((p) => p.active || p.done || p.open || p.overdue || p.appts || p.replies);
     rows.sort((a, b) => b.done + b.appts - (a.done + a.appts) || b.overdue - a.overdue);
   } else {
     rows = [seed(user.id)];
   }
 
   const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
-  const lines: string[] = [["Pessoa", "Situação", "Tarefas concluídas", "Em aberto", "Atrasadas", "Consultas", "Consultas concluídas"].map(csvCell).join(";")];
-  lines.unshift(["Período: " + rangeLabel(range), "", "", "", "", "", ""].map(csvCell).join(";"));
+  const lines: string[] = [["Pessoa", "Situação", "Tarefas concluídas", "Em aberto", "Atrasadas", "Respondidas", "Tempo médio 1ª resposta", "Consultas", "Consultas concluídas"].map(csvCell).join(";")];
+  lines.unshift(["Período: " + rangeLabel(range), "", "", "", "", "", "", "", ""].map(csvCell).join(";"));
   for (const p of rows) {
-    lines.push([p.name, p.active ? "ativo" : "inativo", p.done, p.open, p.overdue, p.appts, p.apptsDone].map(csvCell).join(";"));
+    lines.push([p.name, p.active ? "ativo" : "inativo", p.done, p.open, p.overdue, p.replies, p.replies ? formatResponseTime(p.avgSeconds) : "—", p.appts, p.apptsDone].map(csvCell).join(";"));
   }
 
   await logAudit(user, { action: "report.export", targetType: "report", targetLabel: "equipe-produtividade", detail: `Exportou a produtividade da equipe (CSV, ${rangeLabel(range)})` });

@@ -2,13 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { STAGE_ORDER, stageLabel } from "@/lib/stages";
 
 /**
  * Search + stage filter for the patient list. Debounced text search by name or
  * phone, and a stage dropdown. Updates the URL query so the server re-queries.
+ * As etapas vêm do funil padrão configurado (§14.4).
  */
-export default function PatientFilters({ q, stage }: { q: string; stage: string }) {
+export default function PatientFilters({ q, stage, stageOptions }: { q: string; stage: string; stageOptions: { value: string; label: string }[] }) {
   const router = useRouter();
   const [text, setText] = useState(q);
   const first = useRef(true);
@@ -42,15 +42,15 @@ export default function PatientFilters({ q, stage }: { q: string; stage: string 
         type="search"
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="Buscar por nome ou telefone"
+        placeholder="Buscar por nome, telefone ou e-mail"
         className="input max-w-xs"
         aria-label="Buscar paciente"
       />
       <select value={stage} onChange={(e) => onStage(e.target.value)} className="select w-auto" aria-label="Filtrar por etapa">
         <option value="">Todas as etapas</option>
-        {STAGE_ORDER.map((s) => (
-          <option key={s} value={s}>
-            {stageLabel[s]}
+        {stageOptions.map((s) => (
+          <option key={s.value} value={s.value}>
+            {s.label}
           </option>
         ))}
       </select>

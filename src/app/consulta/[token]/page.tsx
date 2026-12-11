@@ -1,0 +1,99 @@
+import { loadByToken } from "@/lib/public-booking";
+import { VALID_TRANSITIONS } from "@/lib/availability";
+import type { ApptStatus } from "@/db/schema";
+import { apptStatusLabel } from "@/lib/stages";
+import PublicManage from "@/components/public/PublicManage";
+
+export const metadata = { title: "Sua consulta" };
+
+export default async function PublicConsultaPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ token: string }>;
+  searchParams: Promise<{ novo?: string }>;
+}) {
+  const { token } = await params;
+  const { novo } = await searchParams;
+  const appt = await loadByToken(token);
+
+  if (!appt) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center p-6 text-center">
+        <h1 className="text-lg font-semibold text-ink">Consulta não encontrada</h1>
+        <p className="mt-2 text-sm text-muted">Este link não é válido ou expirou. Entre em contato com a clínica.</p>
+      </main>
+    );
+  }
+
+  const brand = appt.brandColor || "#22385D";
+  const status = appt.status as ApptStatus;
+  const transitions = VALID_TRANSITIONS[status] ?? [];
+  const canConfirm = transitions.includes("confirmed");
+  const canCancel = transitions.includes("canceled");
+  const canReschedule = status !== "canceled" && status !== "done";
+
+  const when = appt.startsAt.toLocaleString("pt-BR", { weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" });
+
+  return (
+    <main className="mx-auto min-h-screen max-w-md p-4 sm:p-6">
+      <header className="mb-5 rounded-2xl p-5 text-white" style={{ backgroundColor: brand }}>
+        <div className="flex items-center gap-3">
+          {appt.logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={appt.logoUrl} alt="" className="h-11 w-11 rounded-lg bg-white/20 object-contain" />
+          ) : (
+            <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-white/20 text-base font-bold">{appt.clinicName.slice(0, 2).toUpperCase()}</span>
+          )}
+          <div>
+            <p className="text-base font-semibold leading-tight">{appt.clinicName}</p>
+            <p className="text-xs opacity-80">Sua consulta</p>
+          </div>
+        </div>
+      </header>
+
+      {novo ? (
+        <div className="mb-4 rounded-lg bg-success-50 px-3 py-2 text-sm text-success">
+          {status === "confirmed" ? "Consulta agendada e confirmada!" : "Consulta solicitada! A clínica vai confirmar em breve."}
+        </div>
+      ) : null}
+
+      <div className="card card-pad space-y-3">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-faint">Paciente</p>
+          <p className="text-sm font-semibold text-ink">{appt.patientName}</p>
+        </div>
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-faint">Quando</p>
+          <p className="text-sm font-semibold text-ink">{when[0].toUpperCase() + when.slice(1)}</p>
+        </div>
+        {appt.serviceName ? (
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-faint">Serviço</p>
+            <p className="text-sm text-ink">{appt.serviceName}</p>
+          </div>
+        ) : null}
+        {appt.doctorName ? (
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-faint">Profissional</p>
+            <p className="text-sm text-ink">{appt.doctorName}</p>
+          </div>
+        ) : null}
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-faint">Situação</p>
+          <p className="text-sm font-semibold text-ink">{apptStatusLabel[status]}</p>
+        </div>
+      </div>
+
+      <div className="mt-4">
+        {status === "canceled" ? (
+          <p className="rounded-lg bg-surface-2 px-3 py-3 text-center text-sm text-muted">Esta consulta foi cancelada.</p>
+        ) : status === "done" ? (
+          <p className="rounded-lg bg-surface-2 px-3 py-3 text-center text-sm text-muted">Esta consulta já foi realizada.</p>
+        ) : (
+          <PublicManage token={token} canConfirm={canConfirm} canCancel={canCancel} canReschedule={canReschedule} />
+        )}
+      </div>
+    </main>
+  );
+}

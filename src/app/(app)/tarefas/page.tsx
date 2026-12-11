@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { and, desc, eq, inArray, lt, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { tasks, taskChecklist, taskComments, users, patients, clinics } from "@/db/schema";
+import { tasks, taskChecklist, taskComments, users, patients, clinics, teams, teamMembers } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { createTask, completeTask, reopenTask, setTaskStatus } from "@/lib/actions/tasks";
 import {
@@ -51,6 +51,8 @@ type Row = {
   recurrence: string;
   assigneeId: string | null;
   assigneeName: string | null;
+  assignedTeamId: string | null;
+  teamName: string | null;
   linkContactId: string | null;
   contactName: string | null;
 };
@@ -72,8 +74,20 @@ export default async function TarefasPage({
       : "open";
   const layout: Layout = sp.layout === "board" ? "board" : "list";
 
+  // Equipes às quais o usuário pertence: tarefas na fila dessas equipes também são "minhas".
+  const myTeamRows = await db
+    .select({ teamId: teamMembers.teamId })
+    .from(teamMembers)
+    .where(and(eq(teamMembers.companyId, user.companyId), eq(teamMembers.userId, user.id)));
+  const myTeamIds = myTeamRows.map((t) => t.teamId);
+
   const conds: SQL[] = [tenantFilter(user, tasks.companyId, tasks.clinicId)];
-  if (view === "my") conds.push(eq(tasks.assigneeId, user.id));
+  if (view === "my") {
+    const mine = myTeamIds.length
+      ? or(eq(tasks.assigneeId, user.id), inArray(tasks.assignedTeamId, myTeamIds))!
+      : eq(tasks.assigneeId, user.id);
+    conds.push(mine);
+  }
   if (status === "open") conds.push(inArray(tasks.status, ["todo", "doing"]));
   else if (status === "todo") conds.push(eq(tasks.status, "todo"));
   else if (status === "doing") conds.push(eq(tasks.status, "doing"));
@@ -95,11 +109,14 @@ export default async function TarefasPage({
       recurrence: tasks.recurrence,
       assigneeId: tasks.assigneeId,
       assigneeName: users.name,
+      assignedTeamId: tasks.assignedTeamId,
+      teamName: teams.name,
       linkContactId: tasks.linkContactId,
       contactName: patients.name,
     })
     .from(tasks)
     .leftJoin(users, eq(tasks.assigneeId, users.id))
+    .leftJoin(teams, eq(tasks.assignedTeamId, teams.id))
     .leftJoin(patients, eq(tasks.linkContactId, patients.id))
     .where(and(...conds))
     .orderBy(desc(tasks.createdAt));
@@ -136,6 +153,9 @@ export default async function TarefasPage({
   // Dados para o quick-add: colegas (só gestão atribui a outros) e clínicas.
   const teammates = manage
     ? await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.companyId, user.companyId), eq(users.active, true))).orderBy(users.name)
+    : [];
+  const teamList = manage
+    ? await db.select({ id: teams.id, name: teams.name }).from(teams).where(eq(teams.companyId, user.companyId)).orderBy(teams.name)
     : [];
   const clinicList = user.clinicId
     ? []
@@ -183,6 +203,11 @@ export default async function TarefasPage({
               <select name="assigneeId" defaultValue={user.id} className="select">
                 <option value="">Sem responsável</option>
                 {teammates.map((m) => <option key={m.id} value={m.id}>{m.id === user.id ? `${m.name} (eu)` : m.name}</option>)}
+                {teamList.length > 0 ? (
+                  <optgroup label="Equipes">
+                    {teamList.map((t) => <option key={t.id} value={`team:${t.id}`}>{t.name}</option>)}
+                  </optgroup>
+                ) : null}
               </select>
             </div>
           ) : null}
@@ -290,7 +315,7 @@ function TaskCard({ r, checklist, comments, now, compact }: { r: Row; checklist?
             <span>{taskTypeLabel[r.type]}</span>
             {r.dueAt ? <span className={overdue ? "font-semibold text-danger" : ""}><IconClock className="mr-0.5 inline h-3 w-3" />{due}</span> : null}
             {snoozed ? <span className="badge badge-muted">Adiada</span> : null}
-            <span>{r.assigneeName ? r.assigneeName : "Sem responsável"}</span>
+            {r.teamName ? <span className="badge badge-info">{r.teamName}</span> : <span>{r.assigneeName ? r.assigneeName : "Sem responsável"}</span>}
             {r.contactName ? <Link href={`/pacientes/${r.linkContactId}`} className="text-brand hover:underline">{r.contactName}</Link> : null}
             {checklist && checklist.total > 0 ? <span>Checklist {checklist.done}/{checklist.total}</span> : null}
             {comments > 0 ? <span>{comments} coment.</span> : null}

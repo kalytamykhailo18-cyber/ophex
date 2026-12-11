@@ -82,7 +82,7 @@ export default async function DisponibilidadePage({
       .where(and(eq(availabilityRules.doctorId, selectedId), tenantFilter(user, availabilityRules.companyId, availabilityRules.clinicId)))
       .orderBy(asc(availabilityRules.weekday), asc(availabilityRules.startMinute)),
     db
-      .select({ id: timeBlocks.id, startsAt: timeBlocks.startsAt, endsAt: timeBlocks.endsAt, reason: timeBlocks.reason })
+      .select({ id: timeBlocks.id, startsAt: timeBlocks.startsAt, endsAt: timeBlocks.endsAt, reason: timeBlocks.reason, source: timeBlocks.source })
       .from(timeBlocks)
       .where(and(eq(timeBlocks.doctorId, selectedId), gte(timeBlocks.endsAt, new Date()), tenantFilter(user, timeBlocks.companyId, timeBlocks.clinicId)))
       .orderBy(asc(timeBlocks.startsAt)),
@@ -194,15 +194,21 @@ export default async function DisponibilidadePage({
             ) : (
               <ul className="space-y-2">
                 {blocks.map((bk) => (
-                  <li key={bk.id} className="flex items-center justify-between gap-3 rounded-lg bg-surface-2 px-3 py-2">
+                  <li key={bk.id} data-block-source={bk.source} className="flex items-center justify-between gap-3 rounded-lg bg-surface-2 px-3 py-2">
                     <span className="text-sm text-ink">
                       {bk.startsAt.toLocaleDateString("pt-BR")} · {bk.startsAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}–{bk.endsAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
                       {bk.reason ? ` · ${bk.reason}` : ""}
+                      {bk.source === "google_calendar" ? <span className="badge badge-muted ml-2 text-[9px]">Google Agenda</span> : null}
                     </span>
-                    <form action={deleteTimeBlock} className="inline">
-                      <input type="hidden" name="id" value={bk.id} />
-                      <button type="submit" aria-label="Remover bloqueio" className="text-faint hover:text-danger">×</button>
-                    </form>
+                    {bk.source === "google_calendar" ? (
+                      // Bloqueio espelhado da agenda externa: gerenciado no Google, não aqui.
+                      <span className="text-[11px] text-faint">sincronizado</span>
+                    ) : (
+                      <form action={deleteTimeBlock} className="inline">
+                        <input type="hidden" name="id" value={bk.id} />
+                        <button type="submit" aria-label="Remover bloqueio" className="text-faint hover:text-danger">×</button>
+                      </form>
+                    )}
                   </li>
                 ))}
               </ul>

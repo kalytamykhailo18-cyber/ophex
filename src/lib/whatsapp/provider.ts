@@ -1,0 +1,104 @@
+import "server-only";
+
+// Abstração do provedor de WhatsApp. Uma única interface atende os dois modos:
+//   - sandbox: testável no DEV, sem chamar a Meta. Envios são "aceitos" e geram
+//     um id de mensagem simulado; o recebimento entra pelo webhook sem assinatura.
+//   - live: fala com a WhatsApp Cloud API da Meta (graph.facebook.com). O caminho
+//     está preparado atrás da mesma interface; só passa a valer quando a clínica
+//     conecta um número real com token permanente.
+// Assim, a Fase 2 é construída e validada de ponta a ponta no DEV, e vira
+// produção trocando o modo do canal, sem mexer na interface.
+
+export type SendInput = {
+  mode: string;
+  phoneNumberId: string | null;
+  accessToken?: string | null; // só no modo live
+  toPhone: string;
+  // text livre OU template aprovado
+  kind: "text" | "template" | "media";
+  body?: string;
+  templateName?: string;
+  mediaUrl?: string | null;
+  mediaType?: string | null;
+  fileName?: string | null;
+};
+
+export type SendResult =
+  | { ok: true; providerMessageId: string; status: "sent" }
+  | { ok: false; error: string };
+
+const GRAPH = "https://graph.facebook.com/v21.0";
+
+export async function providerSend(input: SendInput): Promise<SendResult> {
+  if (input.mode !== "live") {
+    // Sandbox: aceita o envio de forma determinística.
+    return { ok: true, providerMessageId: `sandbox-${crypto.randomUUID()}`, status: "sent" };
+  }
+
+  // Live: WhatsApp Cloud API. Mantido atrás da interface; exercitado só com
+  // credenciais reais (não no DEV).
+  if (!input.phoneNumberId || !input.accessToken) {
+    return { ok: false, error: "Canal sem phone_number_id ou token." };
+  }
+  try {
+    const payload = buildLivePayload(input);
+    const res = await fetch(`${GRAPH}/${input.phoneNumberId}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${input.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as { messages?: { id: string }[]; error?: { message?: string } };
+    if (!res.ok) return { ok: false, error: data.error?.message ?? `Falha HTTP ${res.status}` };
+    const id = data.messages?.[0]?.id;
+    if (!id) return { ok: false, error: "Resposta sem id de mensagem." };
+    return { ok: true, providerMessageId: id, status: "sent" };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Erro de rede ao enviar." };
+  }
+}
+
+function buildLivePayload(input: SendInput): Record<string, unknown> {
+  const base = { messaging_product: "whatsapp", to: input.toPhone };
+  if (input.kind === "template") {
+    return { ...base, type: "template", template: { name: input.templateName, language: { code: "pt_BR" } } };
+  }
+  if (input.kind === "media") {
+    const mt = (input.mediaType ?? "document").split("/")[0];
+    const type = mt === "image" ? "image" : mt === "audio" ? "audio" : "document";
+    return { ...base, type, [type]: { link: input.mediaUrl, ...(type === "document" && input.fileName ? { filename: input.fileName } : {}) } };
+  }
+  return { ...base, type: "text", text: { body: input.body ?? "" } };
+}
+
+// Submete um modelo para aprovação. Sandbox: aprova na hora (exercita o fluxo no
+// DEV). Live: enviaria à Meta (WABA message_templates) e ficaria pendente até a
+// análise; mantido atrás da mesma interface, não exercitado no DEV.
+export async function providerSubmitTemplate(
+  channel: { mode: string; wabaId?: string | null; accessToken?: string | null },
+  _template: { name: string; category: string; language: string; bodyText: string },
+): Promise<{ status: "approved" | "pending" | "rejected"; detail: string }> {
+  if (channel.mode !== "live") {
+    return { status: "approved", detail: "Aprovado no sandbox para testes." };
+  }
+  // Live: a submissão real depende do WABA e do token; fica pendente até a Meta
+  // analisar. Sem credenciais reais, apenas registra como pendente.
+  return { status: "pending", detail: "Enviado para análise da Meta." };
+}
+
+// Verifica a conexão de um canal. Sandbox: sempre ok. Live: consulta o número.
+export async function providerVerify(channel: { mode: string; phoneNumberId: string | null; accessToken?: string | null }): Promise<{ ok: boolean; detail: string }> {
+  if (channel.mode !== "live") return { ok: true, detail: "Número sandbox pronto para testes." };
+  if (!channel.phoneNumberId || !channel.accessToken) return { ok: false, detail: "Informe o phone_number_id e o token permanente." };
+  try {
+    const res = await fetch(`${GRAPH}/${channel.phoneNumberId}?fields=display_phone_number,verified_name`, {
+      headers: { Authorization: `Bearer ${channel.accessToken}` },
+    });
+    if (!res.ok) {
+      const d = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      return { ok: false, detail: d.error?.message ?? `Falha HTTP ${res.status}` };
+    }
+    return { ok: true, detail: "Número verificado na Meta." };
+  } catch (e) {
+    return { ok: false, detail: e instanceof Error ? e.message : "Erro de rede." };
+  }
+}

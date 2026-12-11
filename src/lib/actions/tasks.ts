@@ -12,9 +12,12 @@ import {
   users,
   patients,
   clinics,
+  teams,
+  teamMembers,
 } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter, assertClinicInScope } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
+import { emitNotification } from "@/lib/notify";
 import {
   isOpenTask,
   advanceDueBy,
@@ -98,6 +101,67 @@ async function resolveAssignee(user: CurrentUser, raw: string): Promise<string |
   return rows[0]?.id ?? null;
 }
 
+// Resolve uma equipe responsável a partir do valor "team:<id>" do seletor.
+// Só gestão pode atribuir a uma equipe; valida que a equipe é da empresa.
+async function resolveTeam(user: CurrentUser, raw: string): Promise<string | null> {
+  if (!canManageTeamTasks(user.role)) return null;
+  const id = String(raw || "").trim();
+  if (!id.startsWith("team:")) return null;
+  const teamId = id.slice(5);
+  const rows = await db.select({ id: teams.id }).from(teams).where(and(eq(teams.id, teamId), eq(teams.companyId, user.companyId))).limit(1);
+  return rows[0]?.id ?? null;
+}
+
+// Quem deve ser avisado de uma atribuição: a pessoa responsável, ou — quando a
+// tarefa cai numa fila de equipe — cada membro da equipe. Nunca avisa quem fez a
+// atribuição (não faz sentido avisar a si mesmo). Escopo de empresa sempre.
+async function assignmentRecipients(
+  companyId: string,
+  actorId: string,
+  assigneeId: string | null,
+  assignedTeamId: string | null,
+): Promise<string[]> {
+  let ids: string[] = [];
+  if (assignedTeamId) {
+    const rows = await db
+      .select({ userId: teamMembers.userId })
+      .from(teamMembers)
+      .where(and(eq(teamMembers.companyId, companyId), eq(teamMembers.teamId, assignedTeamId)));
+    ids = rows.map((r) => r.userId);
+  } else if (assigneeId) {
+    ids = [assigneeId];
+  }
+  return [...new Set(ids)].filter((id) => id !== actorId);
+}
+
+// Dispara o aviso "tarefa atribuída" aos responsáveis (pessoa ou fila de equipe).
+// A dedupeKey inclui o alvo atribuído, então reatribuir gera um aviso novo para
+// quem passou a ser responsável, sem repetir para quem já havia sido avisado.
+async function notifyAssignment(
+  user: CurrentUser,
+  task: { id: string; title: string; clinicId: string | null },
+  assigneeId: string | null,
+  assignedTeamId: string | null,
+): Promise<void> {
+  const recipients = await assignmentRecipients(user.companyId, user.id, assigneeId, assignedTeamId);
+  const target = assignedTeamId ? `team:${assignedTeamId}` : assigneeId;
+  if (!target) return;
+  for (const uid of recipients) {
+    await emitNotification({
+      userId: uid,
+      companyId: user.companyId,
+      clinicId: task.clinicId,
+      event: "task_assigned",
+      title: "Tarefa atribuída a você",
+      body: task.title,
+      href: `/tarefas/${task.id}`,
+      entityType: "task",
+      entityId: task.id,
+      dedupeKey: `task_assigned:${task.id}:${target}`,
+    });
+  }
+}
+
 // Valida que um paciente informado como contexto pertence ao escopo (senão, solta o vínculo).
 async function validContact(user: CurrentUser, raw: string): Promise<string | null> {
   const id = String(raw || "").trim();
@@ -173,7 +237,9 @@ export async function createTask(formData: FormData): Promise<void> {
   const dueAt = parseDue(String(formData.get("dueAt") ?? ""));
   const clinicId = await resolveClinic(user, String(formData.get("clinicId") ?? ""));
   if (!clinicId) return;
-  const assigneeId = await resolveAssignee(user, String(formData.get("assigneeId") ?? ""));
+  const rawAssignee = String(formData.get("assigneeId") ?? "");
+  const assignedTeamId = await resolveTeam(user, rawAssignee);
+  const assigneeId = assignedTeamId ? null : await resolveAssignee(user, rawAssignee);
   const linkContactId = await validContact(user, String(formData.get("linkContactId") ?? ""));
 
   const [created] = await db
@@ -188,6 +254,7 @@ export async function createTask(formData: FormData): Promise<void> {
       recurrence,
       dueAt,
       assigneeId,
+      assignedTeamId,
       createdBy: user.id,
       source: "user",
       sourceLabel: user.name,
@@ -201,6 +268,7 @@ export async function createTask(formData: FormData): Promise<void> {
     await db.insert(taskWatchers).values({ taskId: created.id, userId: assigneeId }).onConflictDoNothing();
   }
   await logTask(created.id, user.name, "created", "Tarefa criada");
+  await notifyAssignment(user, { id: created.id, title, clinicId }, assigneeId, assignedTeamId);
   await logAudit(actor(user), { action: "task.create", targetType: "task", targetId: created.id, targetLabel: title, detail: `Criou a tarefa "${title}"` });
   revalidateTasks(created.id);
 }
@@ -284,15 +352,21 @@ export async function assignTask(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const t = await loadVisibleTask(user, id);
   if (!t) return;
-  const assigneeId = await resolveAssignee(user, String(formData.get("assigneeId") ?? ""));
-  if (assigneeId === t.assigneeId) return;
-  await db.update(tasks).set({ assigneeId, updatedAt: new Date() }).where(eq(tasks.id, id));
+  const rawAssignee = String(formData.get("assigneeId") ?? "");
+  const assignedTeamId = await resolveTeam(user, rawAssignee);
+  const assigneeId = assignedTeamId ? null : await resolveAssignee(user, rawAssignee);
+  if (assigneeId === t.assigneeId && assignedTeamId === (t.assignedTeamId ?? null)) return;
+  await db.update(tasks).set({ assigneeId, assignedTeamId, updatedAt: new Date() }).where(eq(tasks.id, id));
   let who = "Sem responsável";
-  if (assigneeId) {
+  if (assignedTeamId) {
+    const rows = await db.select({ name: teams.name }).from(teams).where(eq(teams.id, assignedTeamId)).limit(1);
+    who = `Equipe ${rows[0]?.name ?? ""}`.trim();
+  } else if (assigneeId) {
     const rows = await db.select({ name: users.name }).from(users).where(eq(users.id, assigneeId)).limit(1);
     who = rows[0]?.name ?? "colega";
     await db.insert(taskWatchers).values({ taskId: id, userId: assigneeId }).onConflictDoNothing();
   }
+  await notifyAssignment(user, { id, title: t.title, clinicId: t.clinicId }, assigneeId, assignedTeamId);
   await logTask(id, user.name, "assigned", `Responsável: ${who}`);
   await logAudit(actor(user), { action: "task.assign", targetType: "task", targetId: id, targetLabel: t.title, detail: `Atribuiu a tarefa a ${who}` });
   revalidateTasks(id);

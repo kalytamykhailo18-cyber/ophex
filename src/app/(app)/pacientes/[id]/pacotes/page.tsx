@@ -1,0 +1,180 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { and, asc, desc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { patients, services, sessionPackages, sessionPackageUses } from "@/db/schema";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { brl } from "@/lib/format";
+import { createSessionPackage, consumeSession, cancelSessionPackage } from "@/lib/actions/session-packages";
+import PageHeader from "@/components/PageHeader";
+
+export const metadata = { title: "Pacotes de sessões" };
+
+const statusLabel: Record<string, string> = { active: "Ativo", completed: "Concluído", cancelled: "Cancelado" };
+const statusBadge: Record<string, string> = { active: "badge-success", completed: "badge-muted", cancelled: "badge-danger" };
+const dt = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+
+export default async function PacotesPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ err?: string; ok?: string }>;
+}) {
+  const user = await requireUser();
+  await requireCap(user, "patients.view");
+  const { id } = await params;
+  const { err } = await searchParams;
+
+  const patRows = await db
+    .select({ id: patients.id, name: patients.name })
+    .from(patients)
+    .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)))
+    .limit(1);
+  const patient = patRows[0];
+  if (!patient) notFound();
+
+  const pkgs = await db
+    .select({
+      id: sessionPackages.id,
+      name: sessionPackages.name,
+      total: sessionPackages.totalSessions,
+      used: sessionPackages.usedSessions,
+      priceCents: sessionPackages.priceCents,
+      status: sessionPackages.status,
+      note: sessionPackages.note,
+      createdAt: sessionPackages.createdAt,
+    })
+    .from(sessionPackages)
+    .where(and(eq(sessionPackages.patientId, id), tenantFilter(user, sessionPackages.companyId, sessionPackages.clinicId)))
+    .orderBy(desc(sessionPackages.createdAt));
+
+  // Consumos por pacote (para a evolução), carregados de uma vez.
+  const pkgIds = pkgs.map((p) => p.id);
+  const uses = pkgIds.length
+    ? await db
+        .select({ id: sessionPackageUses.id, packageId: sessionPackageUses.packageId, note: sessionPackageUses.note, performedByName: sessionPackageUses.performedByName, createdAt: sessionPackageUses.createdAt })
+        .from(sessionPackageUses)
+        .where(eq(sessionPackageUses.companyId, user.companyId))
+        .orderBy(asc(sessionPackageUses.createdAt))
+    : [];
+  const usesByPkg = new Map<string, typeof uses>();
+  for (const u of uses) {
+    if (!pkgIds.includes(u.packageId)) continue;
+    const arr = usesByPkg.get(u.packageId) ?? [];
+    arr.push(u);
+    usesByPkg.set(u.packageId, arr);
+  }
+
+  const serviceOpts = await db
+    .select({ id: services.id, name: services.name })
+    .from(services)
+    .where(and(eq(services.active, true), eq(services.companyId, user.companyId)))
+    .orderBy(asc(services.name));
+
+  const errMsg = err === "nome" ? "Informe um nome ou escolha um serviço." : err === "total" ? "O total de sessões deve ser pelo menos 1." : err === "esgotado" ? "Pacote sem sessões disponíveis." : null;
+
+  return (
+    <div data-packages>
+      <PageHeader title="Pacotes de sessões" subtitle={patient.name}>
+        <Link href={`/pacientes/${id}`} className="btn btn-outline">Voltar ao contato</Link>
+      </PageHeader>
+
+      {errMsg ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
+
+      {/* Novo pacote */}
+      <div className="card card-pad mb-5" data-package-new>
+        <h2 className="section-title mb-3">Novo pacote</h2>
+        <form action={createSessionPackage} className="grid gap-2 sm:grid-cols-5" data-package-form>
+          <input type="hidden" name="patientId" value={id} />
+          <label className="block text-xs sm:col-span-2">Serviço (opcional)
+            <select name="serviceId" className="select select-sm w-full" data-package-service defaultValue="">
+              <option value="">Sem serviço específico</option>
+              {serviceOpts.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </label>
+          <label className="block text-xs sm:col-span-2">Nome do pacote
+            <input name="name" maxLength={120} placeholder="Ex.: Fisioterapia 10 sessões" className="input input-sm w-full" data-package-name />
+          </label>
+          <label className="block text-xs">Total de sessões
+            <input name="totalSessions" type="number" min={1} defaultValue={10} className="input input-sm w-full" data-package-total />
+          </label>
+          <label className="block text-xs sm:col-span-2">Valor contratado (opcional)
+            <input name="price" type="number" min={0} step="0.01" placeholder="0,00" className="input input-sm w-full" data-package-price />
+          </label>
+          <label className="block text-xs sm:col-span-2">Observação
+            <input name="note" maxLength={500} className="input input-sm w-full" data-package-note />
+          </label>
+          <div className="sm:col-span-5">
+            <button type="submit" className="btn btn-sm btn-primary" data-package-create>Criar pacote</button>
+          </div>
+        </form>
+      </div>
+
+      {pkgs.length === 0 ? (
+        <div className="card card-pad text-sm text-muted">Nenhum pacote para este paciente.</div>
+      ) : (
+        <div className="space-y-4">
+          {pkgs.map((p) => {
+            const remaining = Math.max(0, p.total - p.used);
+            const pctUsed = p.total > 0 ? Math.round((p.used / p.total) * 100) : 0;
+            const pkgUses = usesByPkg.get(p.id) ?? [];
+            return (
+              <div key={p.id} className="card card-pad" data-package data-package-status={p.status}>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-ink">{p.name}</h3>
+                    <p className="text-xs text-faint">Criado em {dt(p.createdAt)}{p.priceCents != null ? ` · ${brl(p.priceCents)}` : ""}</p>
+                  </div>
+                  <span className={`badge ${statusBadge[p.status] ?? "badge-muted"}`}><span className="dot" /> {statusLabel[p.status] ?? p.status}</span>
+                </div>
+
+                <div className="mt-3">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-muted">Sessões</span>
+                    <span className="tabular-nums" data-package-count><span className="font-semibold text-ink">{p.used}</span> / {p.total} usadas · <span data-package-remaining>{remaining}</span> restantes</span>
+                  </div>
+                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-black/5"><div className="h-full rounded-full bg-brand" style={{ width: `${pctUsed}%` }} /></div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                  {p.status === "active" && remaining > 0 ? (
+                    <form action={consumeSession} className="flex items-center gap-2" data-package-consume-form>
+                      <input type="hidden" name="patientId" value={id} />
+                      <input type="hidden" name="packageId" value={p.id} />
+                      <input name="note" maxLength={300} placeholder="Nota da sessão (opcional)" className="input input-sm w-56" data-package-consume-note />
+                      <button type="submit" className="btn btn-sm btn-primary" data-package-consume>Registrar sessão</button>
+                    </form>
+                  ) : p.status === "completed" ? (
+                    <span className="text-xs text-success">Pacote concluído — todas as sessões usadas.</span>
+                  ) : null}
+                  {p.status !== "cancelled" ? (
+                    <form action={cancelSessionPackage}>
+                      <input type="hidden" name="patientId" value={id} />
+                      <input type="hidden" name="packageId" value={p.id} />
+                      <button type="submit" className="btn btn-sm btn-ghost" data-package-cancel>Cancelar</button>
+                    </form>
+                  ) : null}
+                </div>
+
+                {pkgUses.length > 0 ? (
+                  <div className="mt-3">
+                    <h4 className="mb-1 text-xs font-medium text-faint">Sessões registradas</h4>
+                    <ul className="space-y-1 text-xs" data-package-uses>
+                      {pkgUses.map((u, i) => (
+                        <li key={u.id} className="flex items-center justify-between gap-2 text-muted" data-package-use>
+                          <span>#{i + 1}{u.note ? ` · ${u.note}` : ""}</span>
+                          <span className="text-faint">{dt(u.createdAt)} · {u.performedByName ?? "—"}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

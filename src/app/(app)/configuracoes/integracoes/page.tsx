@@ -1,0 +1,144 @@
+import Link from "next/link";
+import PageHeader from "@/components/PageHeader";
+import { requireUser, requireCap } from "@/lib/guard";
+import { listIntegrations, type IntegrationView } from "@/lib/integrations-server";
+import { STATUS_LABEL, STATUS_BADGE, canManageIntegrations } from "@/lib/integrations";
+import { isFeatureKey, FEATURE_LABEL, minPlanForFeature, PLANS } from "@/lib/billing";
+import { redirect } from "next/navigation";
+import { connectIntegration, testIntegration, reauthIntegration, disconnectIntegration } from "@/lib/actions/integrations";
+
+export const metadata = { title: "Canais e integrações" };
+
+const fmt = (d: Date | null) => (d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—");
+
+type SP = { ok?: string; err?: string; tested?: string; off?: string; bloqueado?: string };
+
+export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<SP> }) {
+  const user = await requireUser();
+  await requireCap(user, "settings.view");
+  if (!canManageIntegrations(user.role)) redirect("/sem-permissao");
+  const sp = await searchParams;
+
+  const list = await listIntegrations(user);
+  const categories = [...new Set(list.map((i) => i.category))];
+
+  const Card = ({ it }: { it: IntegrationView }) => (
+    <div id={it.key} data-integration={it.key} className="card p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-semibold">{it.name}</h3>
+            <span data-status className={`badge ${STATUS_BADGE[it.status]}`}>{STATUS_LABEL[it.status]}</span>
+          </div>
+          <p className="mt-0.5 text-xs text-muted">{it.desc}</p>
+        </div>
+        {it.key === "whatsapp" ? (
+          <Link href="/configuracoes/whatsapp" className="btn btn-xs btn-outline shrink-0">Gerenciar números</Link>
+        ) : null}
+      </div>
+
+      {it.statusDetail ? <p className={`mt-2 rounded-lg p-2 text-xs ${it.status === "error" ? "bg-red-50 text-red-800" : it.status === "pending" ? "bg-amber-50 text-amber-900" : "bg-surface-2 text-muted"}`}>{it.statusDetail}</p> : null}
+
+      {/* O que a clínica fornece */}
+      <div className="mt-3 text-xs">
+        <p className="font-medium opacity-60">Para conectar, você precisa de:</p>
+        <ul className="mt-1 list-inside list-disc text-muted">
+          {it.provides.map((p) => <li key={p}>{p}</li>)}
+        </ul>
+      </div>
+
+      {it.status === "connected" && it.credentialLast4 ? (
+        <p className="mt-2 text-xs text-faint">Credencial terminada em •••• {it.credentialLast4} · conectado em {fmt(it.connectedAt)}{it.lastTestedAt ? ` · testado em ${fmt(it.lastTestedAt)}` : ""}</p>
+      ) : null}
+
+      {/* Ações por estado */}
+      <div className="mt-3 space-y-2 border-t border-black/5 pt-3">
+        {(it.status === "not_connected") && (
+          <form action={connectIntegration} className="flex flex-wrap items-end gap-2">
+            <input type="hidden" name="key" value={it.key} />
+            <label className="text-xs">{it.credentialLabel}
+              <input name="credential" type="password" autoComplete="off" placeholder="cole aqui — não será exibida depois" className="input input-sm ml-1 w-64" />
+            </label>
+            <button type="submit" className="btn btn-sm btn-primary">Conectar</button>
+          </form>
+        )}
+
+        {(it.status === "pending") && (
+          <div className="flex flex-wrap items-center gap-2">
+            <form action={testIntegration}><input type="hidden" name="key" value={it.key} /><button type="submit" className="btn btn-xs btn-outline">Testar conexão</button></form>
+            <DisconnectButton it={it} />
+          </div>
+        )}
+
+        {(it.status === "connected") && (
+          <div className="flex flex-wrap items-center gap-2">
+            <form action={testIntegration}><input type="hidden" name="key" value={it.key} /><button type="submit" className="btn btn-xs btn-outline">Testar conexão</button></form>
+            <DisconnectButton it={it} />
+          </div>
+        )}
+
+        {(it.status === "error") && (
+          <div className="space-y-2">
+            <form action={reauthIntegration} className="flex flex-wrap items-end gap-2">
+              <input type="hidden" name="key" value={it.key} />
+              <label className="text-xs">Nova {it.credentialLabel}
+                <input name="credential" type="password" autoComplete="off" className="input input-sm ml-1 w-64" />
+              </label>
+              <button type="submit" className="btn btn-sm btn-primary">Reautenticar</button>
+            </form>
+            <DisconnectButton it={it} />
+          </div>
+        )}
+      </div>
+
+      {/* Dependências */}
+      <p className="mt-3 text-[11px] text-faint">Depende desta conexão: {it.dependents.join(", ")}.</p>
+    </div>
+  );
+
+  return (
+    <div className="mx-auto max-w-4xl">
+      <PageHeader title="Canais e integrações" subtitle="Conecte as plataformas externas. O estado de cada uma é honesto: o que falta você fornecer e o que aguarda aprovação da plataforma.">
+        <Link href="/configuracoes" className="btn btn-sm btn-ghost">Administração</Link>
+      </PageHeader>
+
+      {sp.ok && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Integração atualizada.</div>}
+      {sp.off && <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Integração desconectada.</div>}
+      {sp.tested && <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Teste de conexão registrado.</div>}
+      {sp.err && <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">Informe a credencial para conectar esta integração.</div>}
+      {sp.bloqueado && isFeatureKey(sp.bloqueado) && (
+        <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-feature-blocked={sp.bloqueado}>
+          {FEATURE_LABEL[sp.bloqueado]} faz parte do plano {PLANS[minPlanForFeature(sp.bloqueado)].name}.{" "}
+          <Link href="/configuracoes/assinatura" className="font-semibold underline">Ver planos</Link> para liberar.
+        </div>
+      )}
+
+      <div className="rounded-lg bg-surface-2 p-3 text-xs text-muted">As credenciais são guardadas de forma protegida e nunca são exibidas de volta. Para trocar, basta enviar uma nova.</div>
+
+      {categories.map((cat) => (
+        <section key={cat} className="mt-5">
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-60">{cat}</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {list.filter((i) => i.category === cat).map((it) => <Card key={it.key} it={it} />)}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+// Desconectar em dois passos: revela o aviso do que para de funcionar antes de confirmar.
+function DisconnectButton({ it }: { it: IntegrationView }) {
+  return (
+    <details className="inline-block">
+      <summary className="btn btn-xs btn-danger-ghost cursor-pointer list-none">Desconectar</summary>
+      <div className="mt-2 rounded-lg bg-red-50 p-2 text-xs text-red-800">
+        Ao desconectar, param de funcionar: {it.dependents.join(", ")}.
+        <form action={disconnectIntegration} className="mt-2">
+          <input type="hidden" name="key" value={it.key} />
+          <button type="submit" className="btn btn-xs btn-danger-ghost">Confirmar desconexão</button>
+        </form>
+      </div>
+    </details>
+  );
+}

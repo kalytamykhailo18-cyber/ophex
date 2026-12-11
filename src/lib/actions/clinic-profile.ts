@@ -87,18 +87,37 @@ export async function saveBusinessHours(formData: FormData): Promise<void> {
   ret(clinicId);
 }
 
+// Gera um slug estável e legível para a página pública a partir do nome da
+// clínica, com um sufixo curto aleatório para garantir unicidade.
+function makeSlug(name: string): string {
+  const stem = name
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40) || "clinica";
+  return `${stem}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export async function togglePublicPage(formData: FormData): Promise<void> {
   const user = await requireUser();
   await assertCap(user, "settings.view");
   const clinicId = String(formData.get("clinicId") ?? "");
   const field = String(formData.get("field") ?? "");
   const c = await loadClinic(user, clinicId);
-  if (!c || (field !== "booking" && field !== "payment")) return;
+  if (!c || (field !== "booking" && field !== "payment" && field !== "autoconfirm")) return;
 
   if (field === "booking") {
     const next = !c.publicBooking;
-    await db.update(clinics).set({ publicBooking: next }).where(eq(clinics.id, clinicId));
+    // Ao ativar pela primeira vez, garante um slug público estável.
+    const slug = next && !c.publicSlug ? makeSlug(c.name) : c.publicSlug;
+    await db.update(clinics).set({ publicBooking: next, publicSlug: slug }).where(eq(clinics.id, clinicId));
     await logAudit(user, { action: "clinic.public.toggle", targetType: "clinic", targetId: clinicId, targetLabel: c.name, detail: `${next ? "Ativou" : "Desativou"} o agendamento online (página pública) da clínica "${c.name}".` });
+  } else if (field === "autoconfirm") {
+    const next = !c.onlineAutoConfirm;
+    await db.update(clinics).set({ onlineAutoConfirm: next }).where(eq(clinics.id, clinicId));
+    await logAudit(user, { action: "clinic.public.autoconfirm", targetType: "clinic", targetId: clinicId, targetLabel: c.name, detail: `Agendamento online passou a ${next ? "confirmar automaticamente" : "exigir confirmação do balcão"} na clínica "${c.name}".` });
   } else {
     const next = !c.publicPayment;
     await db.update(clinics).set({ publicPayment: next }).where(eq(clinics.id, clinicId));

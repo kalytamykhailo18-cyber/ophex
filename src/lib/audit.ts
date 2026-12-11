@@ -5,7 +5,7 @@ import { auditLogs } from "@/db/schema";
 // Ator mínimo necessário para registrar um evento. Aceita o CurrentUser inteiro
 // ou qualquer objeto com estes campos.
 export type AuditActor = {
-  id: string;
+  id: string | null; // null = ação sem usuário autenticado (ex.: agendamento online)
   name: string;
   companyId: string;
 };

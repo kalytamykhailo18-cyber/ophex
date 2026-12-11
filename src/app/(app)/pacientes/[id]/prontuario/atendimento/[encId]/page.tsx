@@ -240,6 +240,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
                   assessment: enc.assessment ?? "",
                   plan: enc.plan ?? "",
                   vitals: enc.vitals ?? {},
+                  returnInDays: enc.returnInDays != null ? String(enc.returnInDays) : "",
                 }}
                 previous={
                   prevRows[0]

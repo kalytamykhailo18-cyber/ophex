@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import Link from "next/link";
 import { loginAction } from "@/lib/actions/auth";
 import { IconActivity, IconCheck } from "@/components/icons";
 
@@ -82,7 +83,14 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <div className="mt-6 rounded-xl border border-dashed border-line-strong bg-surface-2 px-4 py-3 text-center text-xs text-muted">
+          <p className="mt-6 text-center text-sm text-muted">
+            Ainda não tem conta?{" "}
+            <Link href="/cadastro" className="font-medium text-brand hover:underline">
+              Criar conta
+            </Link>
+          </p>
+
+          <div className="mt-4 rounded-xl border border-dashed border-line-strong bg-surface-2 px-4 py-3 text-center text-xs text-muted">
             Ambiente de demonstração · <span className="font-medium text-ink">dono@demo.test</span> / demo1234
           </div>
         </div>

@@ -8,6 +8,7 @@ import { savedReports } from "@/db/schema";
 import { requireUser } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { canBuild, normalizeConfig, subjectByKey } from "@/lib/report-builder";
+import { assertFeature } from "@/lib/entitlements";
 import type { SavedReportConfig } from "@/db/schema";
 
 function parseConfig(raw: string): Partial<SavedReportConfig> {
@@ -25,6 +26,8 @@ function parseConfig(raw: string): Partial<SavedReportConfig> {
 export async function saveReport(formData: FormData): Promise<void> {
   const user = await requireUser();
   if (!canBuild(user.role)) throw new Error("Sem permissão para construir relatórios.");
+  // Gating por plano (Fase 7 §6.1): relatórios personalizados são do Profissional+.
+  await assertFeature(user, "report_builder");
 
   const name = String(formData.get("name") ?? "").trim().slice(0, 120);
   const visibility = String(formData.get("visibility") ?? "private") === "company" ? "company" : "private";

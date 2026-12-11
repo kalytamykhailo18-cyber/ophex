@@ -1,0 +1,136 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { and, asc, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { tissBatches, tissGuides, patients } from "@/db/schema";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { brl } from "@/lib/format";
+import { markBatchSent, settleBatch, cancelBatch } from "@/lib/actions/tiss-batches";
+import PageHeader from "@/components/PageHeader";
+
+export const metadata = { title: "Lote de convênio" };
+
+const MANAGEMENT = new Set(["owner", "admin", "manager"]);
+const statusLabel: Record<string, string> = { open: "Aberto", sent: "Enviado", settled: "Conciliado", cancelled: "Cancelado" };
+const statusBadge: Record<string, string> = { open: "badge-muted", sent: "badge-warn", settled: "badge-success", cancelled: "badge-danger" };
+
+export default async function LoteDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await requireUser();
+  await requireCap(user, "finance.view");
+  const { id } = await params;
+  const isManagement = MANAGEMENT.has(user.role);
+
+  const rows = await db
+    .select({
+      id: tissBatches.id,
+      number: tissBatches.number,
+      insurerName: tissBatches.insurerName,
+      status: tissBatches.status,
+      totalCents: tissBatches.totalCents,
+      settledCents: tissBatches.settledCents,
+      guideCount: tissBatches.guideCount,
+      sentAt: tissBatches.sentAt,
+      settledAt: tissBatches.settledAt,
+      createdByName: tissBatches.createdByName,
+      createdAt: tissBatches.createdAt,
+    })
+    .from(tissBatches)
+    .where(and(eq(tissBatches.id, id), tenantFilter(user, tissBatches.companyId, tissBatches.clinicId)))
+    .limit(1);
+  const bt = rows[0];
+  if (!bt) notFound();
+
+  const guides = await db
+    .select({
+      id: tissGuides.id,
+      number: tissGuides.number,
+      totalCents: tissGuides.totalCents,
+      settledCents: tissGuides.settledCents,
+      patientName: patients.name,
+    })
+    .from(tissGuides)
+    .leftJoin(patients, eq(tissGuides.patientId, patients.id))
+    .where(and(eq(tissGuides.batchId, bt.id), tenantFilter(user, tissGuides.companyId, tissGuides.clinicId)))
+    .orderBy(asc(tissGuides.number));
+
+  const isSettled = bt.status === "settled";
+  const canSettle = isManagement && (bt.status === "open" || bt.status === "sent");
+  const glosa = isSettled ? bt.totalCents - bt.settledCents : 0;
+
+  return (
+    <div data-batch-detail data-batch-status={bt.status}>
+      <PageHeader title={`Lote nº ${bt.number}`} subtitle={`${bt.insurerName ?? ""} · ${bt.guideCount} guia(s)`}>
+        <Link href="/financeiro/lotes" className="btn btn-outline">Voltar aos lotes</Link>
+      </PageHeader>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <span className={`badge ${statusBadge[bt.status] ?? "badge-muted"}`} data-batch-badge><span className="dot" /> {statusLabel[bt.status] ?? bt.status}</span>
+      </div>
+
+      <div className="mb-5 grid gap-3 sm:grid-cols-3">
+        <div className="card card-pad"><p className="text-xs text-faint">Faturado</p><p className="text-xl font-semibold text-ink" data-batch-billed>{brl(bt.totalCents)}</p></div>
+        <div className="card card-pad"><p className="text-xs text-faint">Pago</p><p className="text-xl font-semibold text-ink" data-batch-paid>{isSettled ? brl(bt.settledCents) : "—"}</p></div>
+        <div className="card card-pad"><p className="text-xs text-faint">Glosa</p><p className="text-xl font-semibold text-ink" data-batch-glosa>{isSettled ? brl(glosa) : "—"}</p></div>
+      </div>
+
+      <div className="card card-pad">
+        <h2 className="section-title mb-3">Guias do lote</h2>
+        <form action={settleBatch} data-batch-settle-form>
+          <input type="hidden" name="id" value={bt.id} />
+          <table className="w-full text-sm" data-batch-guides>
+            <thead>
+              <tr className="border-b border-line text-left text-xs text-faint">
+                <th className="px-2 py-2">Nº</th>
+                <th className="px-2 py-2">Paciente</th>
+                <th className="px-2 py-2">Faturado</th>
+                <th className="px-2 py-2">{canSettle ? "Pago (R$)" : "Pago"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {guides.map((g) => (
+                <tr key={g.id} className="border-b border-line last:border-0" data-batch-guide>
+                  <td className="px-2 py-2"><Link href={`/financeiro/guias/${g.id}`} className="text-brand hover:underline">{g.number}</Link></td>
+                  <td className="px-2 py-2 text-ink">{g.patientName ?? "—"}</td>
+                  <td className="px-2 py-2 text-ink">{brl(g.totalCents)}</td>
+                  <td className="px-2 py-2">
+                    {canSettle ? (
+                      <input name={`paid_${g.id}`} type="number" min={0} step="0.01" defaultValue={(g.totalCents / 100).toFixed(2)} className="input input-sm w-28" data-batch-guide-paid />
+                    ) : (
+                      <span className="text-ink" data-batch-guide-paid-value>{g.settledCents == null ? "—" : brl(g.settledCents)}</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {guides.length === 0 ? <tr><td colSpan={4} className="px-2 py-3 text-muted">Sem guias.</td></tr> : null}
+            </tbody>
+          </table>
+
+          {canSettle ? (
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+              <button type="submit" className="btn btn-sm btn-primary" data-batch-settle>Conciliar pagamento</button>
+              <span className="text-xs text-faint">Informe o valor pago por guia (ou deixe o faturado para pagamento integral). A diferença vira glosa.</span>
+            </div>
+          ) : null}
+        </form>
+
+        {isManagement && bt.status !== "settled" && bt.status !== "cancelled" ? (
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+            {bt.status === "open" ? (
+              <form action={markBatchSent}>
+                <input type="hidden" name="id" value={bt.id} />
+                <button type="submit" className="btn btn-sm btn-outline" data-batch-send>Marcar como enviado</button>
+              </form>
+            ) : null}
+            <form action={cancelBatch}>
+              <input type="hidden" name="id" value={bt.id} />
+              <button type="submit" className="btn btn-sm btn-outline" data-batch-cancel>Cancelar lote</button>
+            </form>
+            <span className="text-xs text-faint">A transmissão eletrônica ao convênio entra com as credenciais da operadora.</span>
+          </div>
+        ) : null}
+      </div>
+
+      <p className="mt-4 text-xs text-faint">Produzido por {bt.createdByName ?? "—"} · {bt.createdAt.toLocaleString("pt-BR")}{bt.settledAt ? ` · conciliado em ${bt.settledAt.toLocaleDateString("pt-BR")}` : ""}</p>
+    </div>
+  );
+}

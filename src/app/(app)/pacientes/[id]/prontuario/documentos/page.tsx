@@ -9,6 +9,7 @@ import { recategorizeDocument, deleteDocument } from "@/lib/actions/documents";
 import { DOC_CATEGORIES, docSourceLabel, docKindLabel, formatKb } from "@/lib/documents";
 import SafetyHeader from "@/components/pacientes/SafetyHeader";
 import { UploadForm, ReplaceForm, DownloadButton, AttachInboxForm } from "@/components/pacientes/DocumentForms";
+import DocumentAiActions from "@/components/pacientes/DocumentAiActions";
 import { IconChevron, IconX } from "@/components/icons";
 
 export const metadata = { title: "Documentos" };
@@ -107,6 +108,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
                           </div>
                           {d.note ? <p className="mt-0.5 text-xs text-faint">{d.note}</p> : null}
                           {canEditThis ? <ReplaceForm documentId={d.id} /> : null}
+                          {canEditThis ? <DocumentAiActions documentId={d.id} patientId={id} administrative={d.administrative} /> : null}
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-2">
                           <DownloadButton documentId={d.id} />

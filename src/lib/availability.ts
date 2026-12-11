@@ -10,8 +10,7 @@ import {
   rooms,
   type ApptStatus,
 } from "@/db/schema";
-import { tenantFilter } from "@/lib/guard";
-import type { CurrentUser } from "@/lib/auth";
+import { tenantFilter, type TenantScope } from "@/lib/guard";
 
 export const DEFAULT_DURATION_MIN = 30;
 
@@ -44,7 +43,7 @@ type Busy = { s: number; e: number };
 
 // Regras de agendamento da clínica. Valores seguros por omissão para quando a
 // clínica ainda não existe no escopo (não deveria acontecer em uso normal).
-export async function clinicRules(user: CurrentUser, clinicId: string): Promise<ClinicRules> {
+export async function clinicRules(user: TenantScope, clinicId: string): Promise<ClinicRules> {
   const rows = await db
     .select({
       bookingHorizonDays: clinics.bookingHorizonDays,
@@ -57,7 +56,7 @@ export async function clinicRules(user: CurrentUser, clinicId: string): Promise<
   return rows[0] ?? { bookingHorizonDays: 60, minNoticeMinutes: 0, bufferMinutes: 0 };
 }
 
-async function holidayOn(user: CurrentUser, clinicId: string, date: Date): Promise<string | null> {
+async function holidayOn(user: TenantScope, clinicId: string, date: Date): Promise<string | null> {
   const rows = await db
     .select({ name: clinicHolidays.name })
     .from(clinicHolidays)
@@ -72,7 +71,7 @@ async function holidayOn(user: CurrentUser, clinicId: string, date: Date): Promi
   return rows[0]?.name ?? null;
 }
 
-async function busyFor(user: CurrentUser, doctorId: string, base: Date): Promise<{ appts: Busy[]; blocks: Busy[] }> {
+async function busyFor(user: TenantScope, doctorId: string, base: Date): Promise<{ appts: Busy[]; blocks: Busy[] }> {
   const dayEnd = new Date(base);
   dayEnd.setDate(dayEnd.getDate() + 1);
 
@@ -109,7 +108,7 @@ async function busyFor(user: CurrentUser, doctorId: string, base: Date): Promise
 }
 
 // Consultas que ocupam uma sala num dia (para o conflito de sala, spec 14.8).
-async function roomBusy(user: CurrentUser, roomId: string, base: Date, excludeApptId?: string): Promise<Busy[]> {
+async function roomBusy(user: TenantScope, roomId: string, base: Date, excludeApptId?: string): Promise<Busy[]> {
   const dayEnd = new Date(base);
   dayEnd.setDate(dayEnd.getDate() + 1);
   const rows = await db
@@ -132,7 +131,7 @@ async function roomBusy(user: CurrentUser, roomId: string, base: Date, excludeAp
 // weekly availability rules minus existing appointments, blocks, past time,
 // clinic holidays, the booking window (min notice / horizon) and buffers.
 export async function freeSlots(
-  user: CurrentUser,
+  user: TenantScope,
   opts: { doctorId: string; date: Date },
 ): Promise<Slot[]> {
   const base = dayStart(opts.date);
@@ -182,7 +181,7 @@ export async function freeSlots(
 // Validate a proposed booking. Returns a specific pt-BR reason when invalid so
 // the agenda never shows a generic error (spec 7.0 "no impossible bookings").
 export async function checkBooking(
-  user: CurrentUser,
+  user: TenantScope,
   opts: { doctorId: string; startsAt: Date; durationMin?: number; roomId?: string | null; excludeApptId?: string },
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const duration = opts.durationMin ?? DEFAULT_DURATION_MIN;

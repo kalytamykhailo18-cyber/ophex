@@ -11,6 +11,10 @@ const TRIGGERS = [
   "birthday",
   "lead_reactivation",
   "no_show_recovery",
+  "payment_overdue",
+  "payment_paid",
+  "new_lead",
+  "stage_change",
 ];
 
 export default function AutomationForm() {

@@ -10,6 +10,9 @@ import {
   users,
   services,
   clinics,
+  payments,
+  paymentEvents,
+  contactEvents,
   waConversations,
   waMessages,
   whatsappChannels,
@@ -17,6 +20,7 @@ import {
   teamMembers,
 } from "@/db/schema";
 import { providerSend } from "@/lib/whatsapp/provider";
+import { patientSelfServiceUrl, clinicBookingUrl } from "@/lib/app-url";
 import { isWithinBusinessHours, nextBusinessOpening } from "@/lib/business-hours";
 import { enqueueAutomationEnrollments, processSequenceStep } from "@/lib/automation/sequences";
 import { processCampaigns } from "@/lib/automation/campaigns";
@@ -330,6 +334,11 @@ export async function processDueJobs(now: Date, limit = 100): Promise<ProcessRes
         if (r === "sent") out.sent++;
         else out.skipped++;
         await db.update(automationJobs).set({ status: "done", processedAt: now, updatedAt: now }).where(eq(automationJobs.id, job.id));
+      } else if (job.kind === "message.scheduled") {
+        const r = await runScheduledMessage(job, now);
+        if (r === "sent") out.sent++;
+        else out.skipped++;
+        await db.update(automationJobs).set({ status: r === "sent" ? "done" : "skipped", processedAt: now, updatedAt: now, lastError: r === "sent" ? null : "não enviada (conversa removida, sem canal/telefone, opt-out ou janela de 24h fechada no disparo)" }).where(eq(automationJobs.id, job.id));
       } else {
         // Tipo ainda não suportado: marca skipped para não retê-lo.
         out.skipped++;
@@ -367,6 +376,7 @@ async function runAppointmentReminder(job: typeof automationJobs.$inferSelect, n
       patientId: appointments.patientId,
       doctorId: appointments.doctorId,
       serviceId: appointments.serviceId,
+      publicToken: appointments.publicToken,
     })
     .from(appointments)
     .where(eq(appointments.id, job.refId))
@@ -404,8 +414,15 @@ async function runAppointmentReminder(job: typeof automationJobs.$inferSelect, n
   // mensagem explica como responder. A resposta é tratada deterministicamente
   // no webhook de entrada (reminder-reply). Só acrescenta se o modelo já não
   // instrui a responder, para não duplicar.
-  if (rule?.oneTapConfirm !== false && !/\bSIM\b|responda/i.test(body)) {
-    body = `${body}\n\nResponda SIM para confirmar, REAGENDAR para remarcar ou CANCELAR para cancelar.`;
+  if (rule?.oneTapConfirm !== false) {
+    if (!/\bSIM\b|responda/i.test(body)) {
+      body = `${body}\n\nResponda SIM para confirmar, REAGENDAR para remarcar ou CANCELAR para cancelar.`;
+    }
+    // Caminho de um toque pelo link: quando há uma URL pública configurada e a
+    // consulta tem token, o paciente pode confirmar/remarcar/cancelar (e colocar
+    // na agenda) direto na página de autoatendimento, sem depender de digitar.
+    const selfLink = patientSelfServiceUrl(appt.publicToken);
+    if (selfLink) body = `${body}\nOu acesse: ${selfLink}`;
   }
 
   const channel = await connectedChannel(job.companyId);
@@ -431,6 +448,77 @@ async function runAppointmentReminder(job: typeof automationJobs.$inferSelect, n
   // O próprio registro do trabalho (automationJobs: done + processedAt + refId) é o
   // registro durável do que disparou, para quem e com que resultado (§1.6). A
   // mensagem enviada também fica visível no inbox do contato.
+  return "sent";
+}
+
+// Envia uma mensagem agendada pela equipe (spec §2b "agendar para enviar depois").
+// A conversa já existe; o corpo vem no payload. Respeita no disparo as mesmas
+// regras do envio normal: opt-out do contato e janela de 24h do WhatsApp (fora
+// dela, texto livre não sai — a mensagem fica como "skipped" com o motivo, em vez
+// de falhar em silêncio). Canais externos (Instagram/e-mail) não têm janela.
+async function runScheduledMessage(job: typeof automationJobs.$inferSelect, now: Date): Promise<"sent" | "skipped"> {
+  if (!job.refId) return "skipped";
+  const body = String((job.payload as { body?: string }).body ?? "").trim();
+  if (!body) return "skipped";
+
+  const [conv] = await db
+    .select({
+      id: waConversations.id,
+      companyId: waConversations.companyId,
+      channelId: waConversations.channelId,
+      phone: waConversations.phone,
+      platform: waConversations.platform,
+      windowExpiresAt: waConversations.windowExpiresAt,
+      patientId: waConversations.patientId,
+    })
+    .from(waConversations)
+    .where(eq(waConversations.id, job.refId))
+    .limit(1);
+  if (!conv || conv.companyId !== job.companyId) return "skipped";
+
+  // Opt-out (LGPD): se o contato vinculado retirou o consentimento, não envia.
+  if (conv.patientId) {
+    const [p] = await db.select({ consent: patients.consentStatus }).from(patients).where(eq(patients.id, conv.patientId)).limit(1);
+    if (p?.consent === "withdrawn") return "skipped";
+  }
+
+  // Janela de 24h no disparo (só WhatsApp). Instagram/e-mail não usam janela.
+  const isExternal = conv.platform !== "whatsapp";
+  const windowOpen = isExternal || (conv.windowExpiresAt != null && conv.windowExpiresAt.getTime() > now.getTime());
+  if (!windowOpen) return "skipped";
+
+  let channelId = conv.channelId;
+  let chan: { mode: string; phoneNumberId: string | null } | null = channelId
+    ? (await db.select({ mode: whatsappChannels.mode, phoneNumberId: whatsappChannels.phoneNumberId }).from(whatsappChannels).where(eq(whatsappChannels.id, channelId)).limit(1))[0] ?? null
+    : null;
+  if (!chan && !isExternal) {
+    const c = await connectedChannel(conv.companyId);
+    if (c) { channelId = c.id; chan = { mode: c.mode, phoneNumberId: c.phoneNumberId }; }
+  }
+
+  let result: { ok: boolean; providerMessageId?: string; error?: string };
+  if (conv.platform === "whatsapp") {
+    if (!chan || !conv.phone) return "skipped";
+    result = await providerSend({ mode: chan.mode, phoneNumberId: chan.phoneNumberId, toPhone: conv.phone, kind: "text", body });
+  } else {
+    // Canais externos: o envio real depende das credenciais da plataforma; aqui
+    // a saída é registrada (paridade com o envio manual no inbox).
+    result = { ok: true };
+  }
+
+  await db.insert(waMessages).values({
+    companyId: job.companyId,
+    conversationId: conv.id,
+    channelId: channelId ?? null,
+    direction: "out",
+    kind: "text",
+    body,
+    providerMessageId: result.ok ? result.providerMessageId ?? null : null,
+    status: result.ok ? "sent" : "failed",
+    statusDetail: result.ok ? "Mensagem agendada" : result.error,
+  });
+  await db.update(waConversations).set({ lastMessageAt: now }).where(eq(waConversations.id, conv.id));
+  if (!result.ok) throw new Error(result.error || "Falha no envio da mensagem agendada");
   return "sent";
 }
 
@@ -464,10 +552,10 @@ async function runReturnReminder(job: typeof automationJobs.$inferSelect, now: D
   const template = rule?.template || "Olá {paciente}! Está na hora do seu retorno na {clinica}. Quer agendar?";
 
   const [doctor] = enc.doctorId ? await db.select({ name: users.name }).from(users).where(eq(users.id, enc.doctorId)).limit(1) : [undefined];
-  const [clinic] = enc.clinicId ? await db.select({ name: clinics.name }).from(clinics).where(eq(clinics.id, enc.clinicId)).limit(1) : [undefined];
+  const [clinic] = enc.clinicId ? await db.select({ name: clinics.name, publicSlug: clinics.publicSlug, publicBooking: clinics.publicBooking }).from(clinics).where(eq(clinics.id, enc.clinicId)).limit(1) : [undefined];
   const dueAt = new Date(enc.happenedAt.getTime() + enc.returnInDays * 24 * 3600 * 1000);
 
-  const body = renderTemplate(template, {
+  let body = renderTemplate(template, {
     paciente: patient.name,
     data: fmtDate(dueAt),
     hora: fmtTime(dueAt),
@@ -475,6 +563,12 @@ async function runReturnReminder(job: typeof automationJobs.$inferSelect, now: D
     servico: "retorno",
     clinica: clinic?.name ?? "",
   });
+
+  // Caminho de autoagendamento: quando a clínica tem agendamento online ativo e
+  // uma URL pública configurada, o aviso de retorno leva o paciente direto à
+  // página pública para marcar sozinho, sem depender da secretária.
+  const bookingLink = clinicBookingUrl(clinic?.publicSlug, !!clinic?.publicBooking);
+  if (bookingLink) body = `${body}\nAgende aqui: ${bookingLink}`;
 
   const channel = await connectedChannel(job.companyId);
   if (!channel) return "skipped";
@@ -600,7 +694,83 @@ export async function enqueueDueTaskNotifications(now: Date): Promise<EnqueueRes
   return { enqueued };
 }
 
+// Fase 8 §2/§3 — Expiração automática das RESERVAS de pré-pagamento. Uma consulta
+// retida (pending_payment) cuja cobrança segue em aberto além da janela de
+// reserva é liberada: a cobrança vira "expired", o horário é devolvido à agenda
+// (status canceled) e abre-se uma tarefa de recuperação, mantendo o lead no
+// funil (não muda de etapa). Idempotente: só age sobre pending_payment + cobrança
+// em aberto, então um segundo tick não reprocessa o que já foi liberado.
+const HOLD_MINUTES = Number(process.env.AI_PREPAY_HOLD_MINUTES || 1440); // 24h padrão
+
+export async function expireStalePaymentHolds(now: Date): Promise<{ expired: number }> {
+  const cutoff = new Date(now.getTime() - HOLD_MINUTES * 60000);
+  const rows = await db
+    .select({
+      apptId: appointments.id,
+      companyId: appointments.companyId,
+      clinicId: appointments.clinicId,
+      patientId: appointments.patientId,
+      startsAt: appointments.startsAt,
+      payId: payments.id,
+      sentAt: payments.sentAt,
+      createdAt: payments.createdAt,
+    })
+    .from(appointments)
+    .innerJoin(payments, eq(payments.appointmentId, appointments.id))
+    .where(and(eq(appointments.status, "pending_payment"), inArray(payments.status, ["pending", "sent", "awaiting"])));
+
+  let expired = 0;
+  for (const r of rows) {
+    const held = r.sentAt ?? r.createdAt;
+    if (!held || held.getTime() > cutoff.getTime()) continue; // ainda dentro da janela
+    // Libera o horário (idempotente: só se ainda está retido). Se não liberou
+    // (corrida com um pagamento confirmado), não expira a cobrança.
+    const upd = await db
+      .update(appointments)
+      .set({ status: "canceled", canceledReason: "Reserva liberada: pagamento antecipado não concluído na janela" })
+      .where(and(eq(appointments.id, r.apptId), eq(appointments.status, "pending_payment")))
+      .returning({ id: appointments.id });
+    if (!upd.length) continue;
+    await db
+      .update(payments)
+      .set({ status: "expired", expiredAt: now, statusReason: "Pagamento não concluído na janela de reserva" })
+      .where(and(eq(payments.id, r.payId), inArray(payments.status, ["pending", "sent", "awaiting"])));
+    expired++;
+    const whenText = r.startsAt.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+    await db.insert(paymentEvents).values({
+      companyId: r.companyId,
+      paymentId: r.payId,
+      type: "expired",
+      label: "Reserva expirada",
+      detail: "Horário liberado na agenda; pagamento antecipado não concluído na janela.",
+      actorName: "Sistema (automação)",
+    });
+    await db.insert(contactEvents).values({
+      companyId: r.companyId,
+      clinicId: r.clinicId,
+      patientId: r.patientId,
+      actorName: "Sistema (automação)",
+      kind: "lifecycle",
+      detail: `Reserva do horário ${whenText} liberada: pagamento antecipado não recebido na janela. Lead mantido no funil para recuperação.`,
+    });
+    await db.insert(tasks).values({
+      companyId: r.companyId,
+      clinicId: r.clinicId,
+      title: "Recuperar agendamento (pagamento não recebido)",
+      description: `A reserva do horário ${whenText} foi liberada por falta de pagamento antecipado. Retomar o contato para reagendar.`,
+      type: "follow_up",
+      source: "automation",
+      sourceLabel: "Reserva expirada",
+      linkContactId: r.patientId,
+      linkAppointmentId: r.apptId,
+      linkPaymentId: r.payId,
+    });
+  }
+  return { expired };
+}
+
 export async function runEngineTick(now: Date = new Date()): Promise<{ enqueued: number } & ProcessResult> {
+  await expireStalePaymentHolds(now);
   const er = await enqueueDueReminders(now);
   const rt = await enqueueDueReturns(now);
   const bd = await enqueueDueBirthdays(now);

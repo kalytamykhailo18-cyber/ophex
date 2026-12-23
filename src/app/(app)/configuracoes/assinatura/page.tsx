@@ -32,6 +32,9 @@ import {
 } from "@/lib/actions/billing";
 import PlanChange from "@/components/configuracoes/PlanChange";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import { IconWallet } from "@/components/icons";
 
 export const metadata = { title: "Assinatura Ophex" };
 
@@ -59,7 +62,7 @@ export default async function AssinaturaPage({ searchParams }: { searchParams: P
 
   return (
     <div>
-      <PageHeader title="Assinatura Ophex" subtitle="O plano da sua clínica no Ophex (cobrado via Stripe). Separado das cobranças de pacientes.">
+      <PageHeader Icon={IconWallet} iconColor="#b7791f" title="Assinatura Ophex" subtitle="O plano da sua clínica no Ophex (cobrado via Stripe). Separado das cobranças de pacientes.">
         <Link href="/configuracoes" className="btn btn-outline">Administração</Link>
       </PageHeader>
 
@@ -191,7 +194,7 @@ export default async function AssinaturaPage({ searchParams }: { searchParams: P
             <form action={updatePaymentMethod} className="mt-3 space-y-2">
               <div><label className="label">Bandeira</label><input name="brand" className="input" placeholder="Ex.: Visa" /></div>
               <div><label className="label">Últimos 4 dígitos</label><input name="last4" inputMode="numeric" maxLength={4} className="input" placeholder="4242" /></div>
-              <button type="submit" className="btn btn-sm btn-primary w-full">Salvar meio de pagamento</button>
+              <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Salvando...">Salvar meio de pagamento</SubmitButton>
               <p className="text-[11px] text-faint">Na Fase 4 o cartão é tokenizado no Stripe; aqui guardamos só bandeira e final.</p>
             </form>
           </div>
@@ -200,9 +203,18 @@ export default async function AssinaturaPage({ searchParams }: { searchParams: P
           <div className="card card-pad space-y-2">
             <h3 className="text-sm font-semibold text-ink">Assinatura</h3>
             {sub.cancelAtPeriodEnd ? (
-              <form action={reactivateSubscription}><button className="btn btn-sm btn-outline w-full">Reativar assinatura</button></form>
+              <form action={reactivateSubscription}><SubmitButton className="btn btn-sm btn-outline w-full" pendingLabel="Reativando...">Reativar assinatura</SubmitButton></form>
             ) : (
-              <form action={cancelSubscription}><button className="btn btn-sm btn-danger-ghost w-full">Cancelar ao fim do período</button></form>
+              <ConfirmSubmitButton
+                action={cancelSubscription}
+                fields={{}}
+                triggerLabel="Cancelar ao fim do período"
+                triggerClassName="btn btn-sm btn-danger-ghost w-full"
+                title="Cancelar a assinatura ao fim do período?"
+                description={<>O acesso continua até o fim do período já pago e os dados são mantidos. Você pode reativar a qualquer momento antes disso.</>}
+                confirmLabel="Agendar cancelamento"
+                successMessage="Assinatura será cancelada ao fim do período."
+              />
             )}
             <p className="text-[11px] text-faint">Ao cancelar, o acesso segue até o fim do período pago e os dados são mantidos; é reversível até lá.</p>
           </div>
@@ -212,9 +224,9 @@ export default async function AssinaturaPage({ searchParams }: { searchParams: P
             <h3 className="text-sm font-semibold text-ink">Simulação de cobrança</h3>
             <p className="text-[11px] text-faint">Na Fase 4 estes estados vêm dos webhooks do Stripe. Aqui você simula o ciclo.</p>
             {sub.status === "past_due" ? (
-              <form action={resolvePastDue}><button className="btn btn-sm btn-primary w-full">Regularizar pagamento</button></form>
+              <form action={resolvePastDue}><SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Regularizando...">Regularizar pagamento</SubmitButton></form>
             ) : (
-              <form action={simulateFailedPayment}><button className="btn btn-sm btn-ghost w-full">Simular falha de pagamento</button></form>
+              <form action={simulateFailedPayment}><SubmitButton className="btn btn-sm btn-ghost w-full" pendingLabel="Processando...">Simular falha de pagamento</SubmitButton></form>
             )}
           </div>
         </div>

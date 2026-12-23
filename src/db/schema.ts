@@ -155,6 +155,10 @@ export type ConvTurnAnnotation = {
   guardrail?: string;
   handoff?: boolean;
   error?: string;
+  // Fase 8 §1: como a intenção foi compreendida neste turno — a origem
+  // (determinística no DEV/fallback, ou um modelo quando há credenciais), a
+  // intenção escolhida e a confiança. Para o dono enxergar onde o cérebro agiu.
+  understanding?: { source: string; intent: string; confidence: number };
 };
 
 // Tipo de evento na linha do tempo auditada de uma cobrança (spec 9.1 "event timeline").
@@ -898,6 +902,9 @@ export const users = pgTable(
     specialty: text("specialty"),
     registration: text("registration"),
     agendaColor: text("agenda_color"),
+    // Tour de boas-vindas (§144): marcado quando o usuário conclui ou pula o
+    // tour de primeiro uso, para não reaparecer. Novos usuários começam em false.
+    welcomeTourSeen: boolean("welcome_tour_seen").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -1075,6 +1082,10 @@ export const integrations = pgTable(
     mode: text("mode").notNull().default("sandbox"),
     credentialLast4: text("credential_last4"),
     credentialHash: text("credential_hash"),
+    // Fase 8 §5: segredo cifrado em repouso (AES-256-GCM, ver lib/secrets.ts).
+    // O hash segue para verificação; este campo é o que o caminho live decifra
+    // para chamar o provedor de verdade. Nunca é exibido de volta.
+    credentialEnc: text("credential_enc"),
     credentialSetAt: timestamp("credential_set_at", { withTimezone: true }),
     // Fase 4 §3: segredo da URL do webhook (UUID não adivinhável). O provedor
     // (Asaas) chama /api/webhooks/asaas/<token>; no sandbox o token autentica a
@@ -2133,6 +2144,9 @@ export const whatsappChannels = pgTable(
     wabaId: text("waba_id"),
     accessTokenLast4: text("access_token_last4"),
     accessTokenHash: text("access_token_hash"),
+    // Fase 8 §5: token permanente cifrado em repouso (ver lib/secrets.ts). O envio
+    // live (graph.facebook.com) decifra este campo; o sandbox nunca precisa dele.
+    accessTokenEnc: text("access_token_enc"),
     verifyToken: text("verify_token"),
     status: waChannelStatusEnum("status").notNull().default("not_connected"),
     statusDetail: text("status_detail"),
@@ -2314,6 +2328,9 @@ export const waConversations = pgTable(
     chatbotNodeId: text("chatbot_node_id"),
     // Situação no inbox (§2.7). Uma mensagem recebida reabre a conversa resolvida.
     status: waConvStatusEnum("status").notNull().default("open"),
+    // Adiada até (§2b "snooze"): enquanto no futuro, some das listas normais e
+    // reaparece sozinha no horário. Uma mensagem recebida do contato zera o adiamento.
+    snoozedUntil: timestamp("snoozed_until", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -3135,6 +3152,10 @@ export const aiAgents = pgTable(
     // Custo em linguagem simples: economia / equilíbrio / melhor qualidade.
     modelTier: aiModelTierEnum("model_tier").notNull().default("balanced"),
     perConversationLimit: integer("per_conversation_limit").notNull().default(20),
+    // Fase 8 §1 — teto de desconto/oferta que o agente pode autorizar sozinho
+    // (0–100%). 0 = o agente não concede desconto. Acima do teto, a ação de
+    // cobrança é barrada e encaminhada a um humano (enforcement no tool catalog).
+    discountCeilingPct: integer("discount_ceiling_pct").notNull().default(0),
     // Conhecimento (nesta fatia, uma nota simples; o gerenciador completo é 11.3).
     knowledgeNote: text("knowledge_note").notNull().default(""),
     // Conjuntos configuráveis.

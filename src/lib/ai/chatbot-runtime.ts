@@ -79,6 +79,8 @@ export async function runMenuChatbot(channel: WebhookChannel, ctx: InboundContex
     plan,
     patientId: ctx.patientId,
     patientName: ctx.patientName,
+    // O chatbot de menu não negocia desconto; teto 0 (nenhum desconto autorizado).
+    discountCeilingPct: 0,
   };
 
   // Processa um nó para o qual estamos indo: ação → executa a ferramenta real;

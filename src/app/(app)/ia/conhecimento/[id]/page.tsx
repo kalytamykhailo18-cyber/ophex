@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -31,6 +30,9 @@ import {
 } from "@/lib/knowledge";
 import { PLANS, type PlanId } from "@/lib/billing";
 import PageHeader from "@/components/PageHeader";
+import ConfirmFormButton from "@/components/ui/ConfirmFormButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Coleção de conhecimento" };
 
@@ -66,8 +68,7 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
 
   return (
     <div>
-      <PageHeader title={c.name} subtitle={c.scope === "tenant" ? "Disponível para toda a empresa" : "Disponível para os agentes atribuídos"}>
-        <Link href="/ia/conhecimento" className="btn btn-outline">Voltar</Link>
+      <PageHeader backHref="/ia/conhecimento" backLabel="Voltar" title={c.name} subtitle={c.scope === "tenant" ? "Disponível para toda a empresa" : "Disponível para os agentes atribuídos"}>
       </PageHeader>
 
       {conflicts.length > 0 ? (
@@ -104,17 +105,17 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
                   {s.sensitiveFlagged && !s.sensitiveConfirmed ? (
                     <div className="mt-2 rounded-lg border border-warn-50 bg-warn-50 px-3 py-2 text-xs text-warn">
                       Possível dado sensível detectado (LGPD). Confirme o tratamento antes de indexar.
-                      <form action={confirmSensitive} className="mt-1"><input type="hidden" name="id" value={s.id} /><button className="btn btn-sm btn-outline">Confirmar e permitir</button></form>
+                      <form action={confirmSensitive} className="mt-1"><input type="hidden" name="id" value={s.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Confirmando...">Confirmar e permitir</SubmitButton></form>
                     </div>
                   ) : null}
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {s.status !== "ready" && s.status !== "failed" ? (
-                  <form action={indexSource}><input type="hidden" name="id" value={s.id} /><button className="btn btn-sm btn-primary" disabled={s.sensitiveFlagged && !s.sensitiveConfirmed}>{s.status === "outdated" ? "Reindexar" : "Concluir indexação"}</button></form>
+                  <form action={indexSource}><input type="hidden" name="id" value={s.id} /><SubmitButton className="btn btn-sm btn-primary" disabled={s.sensitiveFlagged && !s.sensitiveConfirmed} pendingLabel="Indexando...">{s.status === "outdated" ? "Reindexar" : "Concluir indexação"}</SubmitButton></form>
                 ) : null}
                 {s.status === "ready" ? (
-                  <form action={toggleSourceEnabled}><input type="hidden" name="id" value={s.id} /><button className="btn btn-sm btn-ghost">{s.enabled ? "Desativar" : "Reativar"}</button></form>
+                  <form action={toggleSourceEnabled}><input type="hidden" name="id" value={s.id} /><SubmitButton className="btn btn-sm btn-ghost">{s.enabled ? "Desativar" : "Reativar"}</SubmitButton></form>
                 ) : null}
                 <details className="inline">
                   <summary className="btn btn-sm btn-ghost cursor-pointer">Editar</summary>
@@ -122,10 +123,19 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
                     <input type="hidden" name="id" value={s.id} />
                     <input name="title" defaultValue={s.title} className="input input-sm" />
                     <textarea name="content" rows={3} defaultValue={s.content} className="input" />
-                    <button className="btn btn-sm btn-outline">Salvar (fica desatualizada até reindexar)</button>
+                    <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Salvando...">Salvar (fica desatualizada até reindexar)</SubmitButton>
                   </form>
                 </details>
-                <form action={deleteSource}><input type="hidden" name="id" value={s.id} /><button className="btn btn-sm btn-danger-ghost">Remover</button></form>
+                <ConfirmSubmitButton
+                  action={deleteSource}
+                  fields={{ id: s.id }}
+                  triggerLabel="Remover"
+                  triggerClassName="btn btn-sm btn-danger-ghost"
+                  title="Remover esta fonte?"
+                  description={<>A fonte <strong>{s.title}</strong> sai da coleção e os agentes deixam de consultá-la. Esta ação não pode ser desfeita.</>}
+                  confirmLabel="Remover fonte"
+                  successMessage="Fonte removida."
+                />
               </div>
             </div>
           ))}
@@ -167,7 +177,7 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
                 <input type="hidden" name="collectionId" value={c.id} />
                 <input name="title" required className="input input-sm" placeholder="Título (ex.: Tabela de preços)" />
                 <textarea name="content" required rows={3} className="input" placeholder="Cole aqui o texto (ex.: Consulta R$ 350...)" />
-                <button className="btn btn-sm btn-primary w-full" disabled={atCap}>Adicionar texto</button>
+                <SubmitButton className="btn btn-sm btn-primary w-full" disabled={atCap} pendingLabel="Adicionando...">Adicionar texto</SubmitButton>
               </form>
             </details>
 
@@ -177,7 +187,7 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
                 <input type="hidden" name="collectionId" value={c.id} />
                 <input name="question" required className="input input-sm" placeholder="Pergunta" />
                 <textarea name="answer" required rows={2} className="input" placeholder="Resposta" />
-                <button className="btn btn-sm btn-primary w-full" disabled={atCap}>Adicionar FAQ</button>
+                <SubmitButton className="btn btn-sm btn-primary w-full" disabled={atCap} pendingLabel="Adicionando...">Adicionar FAQ</SubmitButton>
               </form>
             </details>
 
@@ -188,7 +198,7 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
                 <input name="url" required className="input input-sm" placeholder="https://..." />
                 <input name="title" className="input input-sm" placeholder="Título (opcional)" />
                 <textarea name="content" rows={2} className="input" placeholder="Conteúdo (na Fase 4, rastreado automaticamente)" />
-                <button className="btn btn-sm btn-primary w-full" disabled={atCap}>Adicionar link</button>
+                <SubmitButton className="btn btn-sm btn-primary w-full" disabled={atCap} pendingLabel="Adicionando...">Adicionar link</SubmitButton>
               </form>
             </details>
 
@@ -199,7 +209,7 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
                 <input name="fileName" required className="input input-sm" placeholder="nome-do-arquivo.pdf" />
                 <input name="sizeKb" type="number" min={0} className="input input-sm" placeholder="Tamanho (KB)" />
                 <textarea name="content" rows={2} className="input" placeholder="Texto do arquivo (extração real na Fase 4)" />
-                <button className="btn btn-sm btn-primary w-full" disabled={atCap}>Enviar arquivo</button>
+                <SubmitButton className="btn btn-sm btn-primary w-full" disabled={atCap} pendingLabel="Enviando...">Enviar arquivo</SubmitButton>
               </form>
             </details>
           </div>
@@ -214,7 +224,7 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
               <option value="agents">Só os agentes atribuídos</option>
               <option value="tenant">Toda a empresa</option>
             </select>
-            <button className="btn btn-sm btn-outline w-full">Salvar coleção</button>
+            <SubmitButton className="btn btn-sm btn-outline w-full" pendingLabel="Salvando...">Salvar coleção</SubmitButton>
           </form>
 
           {/* Atribuição a agentes (quando scope = agents) */}
@@ -227,9 +237,9 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
                     <li key={ag.id} className="flex items-center justify-between gap-2 text-sm">
                       <span className="text-ink">{ag.name}</span>
                       {assigned.has(ag.id) ? (
-                        <form action={unassignCollectionAgent}><input type="hidden" name="collectionId" value={c.id} /><input type="hidden" name="agentId" value={ag.id} /><button className="btn btn-sm btn-ghost">Remover</button></form>
+                        <form action={unassignCollectionAgent}><input type="hidden" name="collectionId" value={c.id} /><input type="hidden" name="agentId" value={ag.id} /><SubmitButton className="btn btn-sm btn-ghost">Remover</SubmitButton></form>
                       ) : (
-                        <form action={assignCollectionAgent}><input type="hidden" name="collectionId" value={c.id} /><input type="hidden" name="agentId" value={ag.id} /><button className="btn btn-sm btn-outline">Atribuir</button></form>
+                        <form action={assignCollectionAgent}><input type="hidden" name="collectionId" value={c.id} /><input type="hidden" name="agentId" value={ag.id} /><SubmitButton className="btn btn-sm btn-outline">Atribuir</SubmitButton></form>
                       )}
                     </li>
                   ))}
@@ -240,10 +250,15 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
             <div className="card card-pad text-xs text-muted">Esta coleção está disponível para toda a empresa (todos os agentes).</div>
           )}
 
-          <form action={deleteCollection}>
-            <input type="hidden" name="id" value={c.id} />
-            <button className="btn btn-sm btn-danger-ghost w-full">Excluir coleção</button>
-          </form>
+          <ConfirmFormButton
+            action={deleteCollection}
+            fields={{ id: c.id }}
+            triggerLabel="Excluir coleção"
+            triggerClassName="btn btn-sm btn-danger-ghost w-full"
+            title="Excluir esta coleção?"
+            description={<>A coleção <strong>{c.name}</strong> e todas as suas fontes de conhecimento serão removidas. Os agentes que a usavam deixam de consultá-la. Esta ação não pode ser desfeita.</>}
+            confirmLabel="Excluir coleção"
+          />
         </div>
       </div>
     </div>

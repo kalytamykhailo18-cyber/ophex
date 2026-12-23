@@ -15,6 +15,7 @@ import {
 } from "@/lib/automation-runs";
 import PageHeader from "@/components/PageHeader";
 import { IconClock, IconArrowRight, IconActivity } from "@/components/icons";
+import FilterLink from "@/components/relatorios/FilterLink";
 
 export const metadata = { title: "Execuções de automações" };
 const fmtWhen = (d: Date | string) => new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
@@ -113,19 +114,19 @@ export default async function ExecucoesPage({ searchParams }: { searchParams: Pr
           <Link href={qs({ automation: undefined })} className="btn btn-sm btn-ghost">× {autoName}</Link>
         )}
         {RUN_STATUS_FILTERS.map((f) => (
-          <Link key={f.key || "all"} href={qs({ status: f.key || undefined })} className={`btn btn-sm ${(statusP ?? "") === f.key ? "btn-primary" : "btn-ghost"}`}>{f.label}</Link>
+          <Link key={f.key || "all"} href={qs({ status: f.key || undefined })} aria-current={(statusP ?? "") === f.key || undefined} className={`btn btn-sm ${(statusP ?? "") === f.key ? "btn-primary" : "btn-ghost"}`}>{f.label}</Link>
         ))}
       </div>
       {/* Período */}
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
         <span className="opacity-50">Período:</span>
         {DATE_RANGES.map((d) => (
-          <Link key={d.key || "all"} href={qs({ range: d.key || undefined })} className={`rounded px-2 py-0.5 ${(rangeP ?? "") === d.key ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{d.label}</Link>
+          <FilterLink key={d.key || "all"} href={qs({ range: d.key || undefined })} active={(rangeP ?? "") === d.key}>{d.label}</FilterLink>
         ))}
       </div>
 
       {/* Lista */}
-      <div className="mt-4 space-y-2">
+      <div className="stagger-cards mt-4 space-y-2">
         {runs.length === 0 ? (
           <div className="card p-8 text-center text-sm opacity-60">Nenhuma execução neste filtro.</div>
         ) : (
@@ -152,6 +153,11 @@ export default async function ExecucoesPage({ searchParams }: { searchParams: Pr
           ))
         )}
       </div>
+      {runs.length === 200 && (
+        <p className="mt-3 text-xs text-faint" data-runs-capped>
+          Mostrando as 200 execuções mais recentes deste filtro. Use os filtros de período e status para encontrar outras.
+        </p>
+      )}
     </div>
   );
 }

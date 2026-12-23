@@ -1,4 +1,5 @@
 import Link from "next/link";
+import FilterLink from "@/components/relatorios/FilterLink";
 import { and, eq, gte, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { payments, appointments, clinics as clinicsTable, services as servicesTable, users as usersTable, tissGuides } from "@/db/schema";
@@ -131,7 +132,7 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
 
   return (
     <div>
-      <PageHeader title="Receita e recebimentos" subtitle="Dinheiro que entrou, o que ainda falta e a saúde da cobrança. Sempre em reais.">
+      <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Receita e recebimentos" subtitle="Dinheiro que entrou, o que ainda falta e a saúde da cobrança. Sempre em reais.">
         <div className="flex items-center gap-2">
           <a href={`/relatorios/financeiro/export${buildQs({ range, clinic: clinicFilter })}`} className="btn btn-sm btn-outline">Exportar CSV</a>
           <Link href="/relatorios" className="btn btn-sm btn-ghost">Relatórios</Link>
@@ -142,14 +143,14 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="opacity-50">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
-          <Link key={k} href={hrefWith({ range: k })} className={`rounded px-2 py-0.5 ${range === k ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{rangeLabel(k)}</Link>
+          <FilterLink key={k} href={hrefWith({ range: k })} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
         {!user.clinicId && clinicList.length > 0 && (
           <>
             <span className="ml-2 opacity-50">Clínica:</span>
-            <Link href={hrefWith({ clinic: null })} className={`rounded px-2 py-0.5 ${!clinicFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+            <FilterLink href={hrefWith({ clinic: null })} active={!clinicFilter}>Todas</FilterLink>
             {clinicList.map((c) => (
-              <Link key={c.id} href={hrefWith({ clinic: c.id })} className={`rounded px-2 py-0.5 ${clinicFilter === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+              <FilterLink key={c.id} href={hrefWith({ clinic: c.id })} active={clinicFilter === c.id}>{c.name}</FilterLink>
             ))}
           </>
         )}
@@ -158,14 +159,14 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
       {/* §5.3 Filtro por profissional e serviço */}
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs" data-fin-filters>
         <span className="opacity-50">Profissional:</span>
-        <Link href={hrefWith({ prof: null })} className={`rounded px-2 py-0.5 ${!profFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todos</Link>
+        <FilterLink href={hrefWith({ prof: null })} active={!profFilter}>Todos</FilterLink>
         {profList.map((d) => (
-          <Link key={d.id} href={hrefWith({ prof: d.id })} data-fin-prof={d.id} className={`rounded px-2 py-0.5 ${profFilter === d.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{d.name}</Link>
+          <FilterLink key={d.id} href={hrefWith({ prof: d.id })} data-fin-prof={d.id} active={profFilter === d.id}>{d.name}</FilterLink>
         ))}
         <span className="ml-2 opacity-50">Serviço:</span>
-        <Link href={hrefWith({ service: null })} className={`rounded px-2 py-0.5 ${!serviceFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todos</Link>
+        <FilterLink href={hrefWith({ service: null })} active={!serviceFilter}>Todos</FilterLink>
         {serviceList.map((s) => (
-          <Link key={s.id} href={hrefWith({ service: s.id })} data-fin-service={s.id} className={`rounded px-2 py-0.5 ${serviceFilter === s.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{s.name}</Link>
+          <FilterLink key={s.id} href={hrefWith({ service: s.id })} data-fin-service={s.id} active={serviceFilter === s.id}>{s.name}</FilterLink>
         ))}
       </div>
 
@@ -205,7 +206,7 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
         <div className="card mt-4 p-5" data-tiss-summary>
           <h2 className="text-sm font-medium">Faturamento ao convênio (guias TISS)</h2>
           <p className="mt-1 text-xs opacity-60">O que foi faturado em guias, o que a operadora pagou nos lotes e a glosa. Não passa pela cobrança do paciente.</p>
-          <div className="mt-3 grid grid-cols-3 gap-3 text-sm">
+          <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
             <div className="rounded-lg border border-black/10 p-3"><p className="text-xs opacity-60">Faturado</p><p className="mt-1 font-semibold tabular-nums" data-tiss-billed>{brl(tissBilled)}</p></div>
             <div className="rounded-lg border border-black/10 p-3"><p className="text-xs opacity-60">Pago pela operadora</p><p className="mt-1 font-semibold tabular-nums" data-tiss-paid>{brl(tissPaid)}</p></div>
             <div className="rounded-lg border border-black/10 p-3"><p className="text-xs opacity-60">Glosa</p><p className="mt-1 font-semibold tabular-nums" data-tiss-glosa>{brl(tissGlossed)}</p></div>
@@ -238,7 +239,7 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
       <div className="card mt-4 p-5">
         <h2 className="text-sm font-medium">Em atraso por idade</h2>
         <p className="mt-1 text-xs opacity-60">Saldo em aberto vencido, por quanto tempo está vencido.</p>
-        <div className="mt-3 grid grid-cols-3 gap-3 text-sm">
+        <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
           <AgeCell label="1 a 7 dias" value={brl(aging.d7)} />
           <AgeCell label="8 a 30 dias" value={brl(aging.d30)} />
           <AgeCell label="mais de 30 dias" value={brl(aging.d30plus)} />

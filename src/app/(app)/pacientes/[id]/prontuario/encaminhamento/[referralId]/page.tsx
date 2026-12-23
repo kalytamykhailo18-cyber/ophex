@@ -1,4 +1,4 @@
-import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -10,7 +10,7 @@ import { referralStatusLabel, referralStatusBadge, referralTypeLabel } from "@/l
 import SafetyHeader from "@/components/pacientes/SafetyHeader";
 import { PrintButton } from "@/components/pacientes/RxForms";
 import { SendExternalForm, DeclineReferralForm } from "@/components/pacientes/ReferralForms";
-import { IconChevron } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Encaminhamento" };
 
@@ -46,9 +46,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
   const canViewClinical = user.role === "doctor" || user.role === "admin" || user.role === "owner";
 
   const backLink = (
-    <Link href={`/pacientes/${id}/prontuario`} className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-      <IconChevron className="h-4 w-4 rotate-180" /> Voltar ao prontuário
-    </Link>
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
   );
 
   // Papéis não-clínicos nunca enxergam o conteúdo clínico do encaminhamento (spec 8.10).
@@ -187,7 +185,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
                 <div className="flex flex-wrap items-center gap-2">
                   <form action={acceptReferral}>
                     <input type="hidden" name="referralId" value={ref.id} />
-                    <button type="submit" className="btn btn-sm btn-primary">Aceitar encaminhamento</button>
+                    <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Aceitando...">Aceitar encaminhamento</SubmitButton>
                   </form>
                   <DeclineReferralForm referralId={ref.id} />
                 </div>
@@ -195,7 +193,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
                 <div className="flex flex-wrap items-center gap-2">
                   <form action={completeReferral}>
                     <input type="hidden" name="referralId" value={ref.id} />
-                    <button type="submit" className="btn btn-sm btn-primary">Marcar como concluído</button>
+                    <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Concluindo...">Marcar como concluído</SubmitButton>
                   </form>
                   <DeclineReferralForm referralId={ref.id} />
                 </div>
@@ -211,7 +209,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
               <input type="hidden" name="referralId" value={ref.id} />
               <h3 className="text-sm font-semibold text-ink">Acompanhamento</h3>
               <p className="mt-1 mb-2 text-xs text-muted">Confirme quando o paciente tiver retornado do serviço externo.</p>
-              <button type="submit" className="btn btn-sm btn-outline">Marcar como concluído</button>
+              <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Concluindo...">Marcar como concluído</SubmitButton>
             </form>
           ) : null}
         </div>
@@ -219,12 +217,12 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
         {/* Trilho lateral: quem encaminhou e linha do tempo. */}
         <div className="space-y-4">
           <div className="card card-pad">
-            <h3 className="text-sm font-semibold text-ink">Encaminhado por</h3>
+            <h2 className="text-sm font-semibold text-ink">Encaminhado por</h2>
             <p className="mt-2 text-sm text-ink">{fromDoctor?.name ?? "—"}</p>
             {fromDoctor?.specialty ? <p className="text-xs text-faint">{fromDoctor.specialty}</p> : null}
           </div>
           <div className="card card-pad">
-            <h3 className="text-sm font-semibold text-ink">Situação</h3>
+            <h2 className="text-sm font-semibold text-ink">Situação</h2>
             <dl className="mt-2 space-y-1.5 text-sm">
               <div className="flex justify-between gap-2">
                 <dt className="text-faint">Estado</dt>

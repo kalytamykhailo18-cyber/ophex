@@ -10,6 +10,7 @@ import { integrations } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { integrationDef, canManageIntegrations, last4 } from "@/lib/integrations";
+import { encryptSecret } from "@/lib/secrets";
 import { hasFeature } from "@/lib/entitlements";
 import { isFeatureKey } from "@/lib/billing";
 
@@ -62,6 +63,9 @@ export async function connectIntegration(formData: FormData): Promise<void> {
     status: (pending ? "pending" : "connected") as "pending" | "connected",
     credentialLast4: last4(secret),
     credentialHash: hash,
+    // §5: também guardamos o segredo cifrado (recuperável) para o caminho live
+    // poder chamar o provedor de verdade. Null se não há chave-mestra configurada.
+    credentialEnc: encryptSecret(secret),
     credentialSetAt: now,
     externalPending: pending,
     statusDetail: pending ? def.approvalNote ?? "Aguardando aprovação da plataforma." : "Conectado.",
@@ -104,7 +108,7 @@ export async function reauthIntegration(formData: FormData): Promise<void> {
   const now = new Date();
   await db
     .update(integrations)
-    .set({ status: "connected", credentialLast4: last4(secret), credentialHash: await bcrypt.hash(secret, 8), credentialSetAt: now, externalPending: false, statusDetail: "Reautenticado.", connectedAt: now, updatedAt: now })
+    .set({ status: "connected", credentialLast4: last4(secret), credentialHash: await bcrypt.hash(secret, 8), credentialEnc: encryptSecret(secret), credentialSetAt: now, externalPending: false, statusDetail: "Reautenticado.", connectedAt: now, updatedAt: now })
     .where(and(eq(integrations.companyId, user.companyId), eq(integrations.key, key)));
   await logAudit(user, { action: "integration.reauth", targetType: "integration", targetLabel: def.name, detail: `Reautenticou a integração ${def.name} (credencial terminada em ${last4(secret)}).` });
   revalidatePath(CFG);
@@ -119,7 +123,7 @@ export async function disconnectIntegration(formData: FormData): Promise<void> {
   if (!def) return;
   await db
     .update(integrations)
-    .set({ status: "not_connected", credentialLast4: null, credentialHash: null, credentialSetAt: null, externalPending: false, statusDetail: null, connectedAt: null, lastTestedAt: null, updatedAt: new Date() })
+    .set({ status: "not_connected", credentialLast4: null, credentialHash: null, credentialEnc: null, credentialSetAt: null, externalPending: false, statusDetail: null, connectedAt: null, lastTestedAt: null, updatedAt: new Date() })
     .where(and(eq(integrations.companyId, user.companyId), eq(integrations.key, key)));
   await logAudit(user, { action: "integration.disconnect", targetType: "integration", targetLabel: def.name, detail: `Desconectou a integração ${def.name}.` });
   revalidatePath(CFG);

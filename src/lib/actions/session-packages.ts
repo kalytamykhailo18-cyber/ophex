@@ -20,7 +20,6 @@ async function gate(patientId: string) {
     .limit(1);
   return { user, patient: pat[0] };
 }
-const back = (id: string) => redirect(`/pacientes/${id}/pacotes`);
 
 export async function createSessionPackage(formData: FormData): Promise<void> {
   const patientId = String(formData.get("patientId") ?? "");
@@ -104,6 +103,6 @@ export async function cancelSessionPackage(formData: FormData): Promise<void> {
   if (!patient) return;
   await db.update(sessionPackages).set({ status: "cancelled" }).where(and(eq(sessionPackages.id, packageId), eq(sessionPackages.patientId, patientId), eq(sessionPackages.companyId, user.companyId)));
   await logAudit(user, { action: "session_package.cancel", targetType: "patient", targetId: patientId, detail: "Cancelou um pacote de sessões." });
+  // Sem redirect: o botão cliente confirma, dá o aviso e atualiza a página no lugar.
   revalidatePath(`/pacientes/${patientId}/pacotes`);
-  back(patientId);
 }

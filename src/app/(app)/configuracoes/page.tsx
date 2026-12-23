@@ -15,132 +15,153 @@ export default async function ConfiguracoesPage() {
       title: "Perfil da clínica",
       desc: "Nome, marca, contato, endereço, horário de funcionamento e páginas públicas.",
       Icon: IconGlobe,
+      color: "#0284c7",
     },
     {
       href: "/configuracoes/usuarios",
       title: "Equipe",
       desc: "Adicione pessoas, defina o cargo e o acesso de cada uma.",
       Icon: IconUsers,
+      color: "#0891b2",
     },
     {
       href: "/configuracoes/equipes",
       title: "Equipes e setores",
       desc: "Agrupe pessoas por setor para organizar o atendimento e a distribuição.",
       Icon: IconUsers,
+      color: "#0e7490",
     },
     {
       href: "/configuracoes/campos",
       title: "Campos personalizados",
       desc: "Adicione campos do seu jeito ao cadastro do contato, sem programar.",
       Icon: IconGrid,
+      color: "#7c3aed",
     },
     {
       href: "/configuracoes/funil",
       title: "Funis e etapas",
       desc: "Modele o funil do CRM: etapas, cores, tipos de ganho e perda, ordem e regras.",
       Icon: IconFunnel,
+      color: "#c026d3",
     },
     {
       href: "/configuracoes/papeis",
       title: "Papéis e permissões",
       desc: "Crie papéis personalizados e escolha exatamente o que cada um acessa.",
       Icon: IconShield,
+      color: "#475569",
     },
     {
       href: "/configuracoes/permissoes",
       title: "Matriz de permissões",
       desc: "Referência do que cada papel padrão acessa, módulo a módulo.",
       Icon: IconShield,
+      color: "#64748b",
     },
     {
       href: "/configuracoes/profissionais",
       title: "Profissionais",
       desc: "Especialidade, serviços, cor na agenda e estado de cada profissional.",
       Icon: IconHeart,
+      color: "#e11d48",
     },
     {
       href: "/configuracoes/servicos",
       title: "Serviços e procedimentos",
       desc: "Catálogo do que a clínica oferece: duração, preço e regra de pagamento.",
       Icon: IconWallet,
+      color: "#15935f",
     },
     {
       href: "/configuracoes/convenios",
       title: "Convênios",
       desc: "Operadoras de saúde e planos aceitos pela clínica, para cobrança por convênio.",
       Icon: IconWallet,
+      color: "#0d9488",
     },
     {
       href: "/configuracoes/modelos-documentos",
       title: "Modelos de documentos",
       desc: "Modelos editáveis de atestados, declarações e relatórios para o prontuário.",
       Icon: IconShield,
+      color: "#6366f1",
     },
     {
       href: "/configuracoes/estoque",
       title: "Estoque e materiais",
       desc: "Saldo dos materiais, entradas e saídas, alertas de nível mínimo e consumo dos procedimentos.",
       Icon: IconGrid,
+      color: "#ea580c",
     },
     {
       href: "/configuracoes/distribuicao",
       title: "Distribuição de leads",
       desc: "Defina como cada novo contato do inbox é atribuído: manual, rodízio ou pessoa fixa.",
       Icon: IconMessage,
+      color: "#2563eb",
     },
     {
       href: "/configuracoes/respostas",
       title: "Respostas rápidas",
       desc: "Mensagens prontas para o inbox, com variáveis e atalhos, compartilhadas ou pessoais.",
       Icon: IconMessage,
+      color: "#0284c7",
     },
     {
       href: "/configuracoes/integracoes",
       title: "Canais e integrações",
       desc: "Conecte WhatsApp, Instagram, e-mail, Google Agenda, Meta, Asaas e Stripe, com status honesto de cada um.",
       Icon: IconBolt,
+      color: "#d97706",
     },
     {
       href: "/configuracoes/asaas",
       title: "Pagamentos (Asaas)",
       desc: "Conecte a conta Asaas da clínica para cobrar pacientes por Pix, boleto e cartão. Teste em sandbox antes de ir para produção.",
       Icon: IconWallet,
+      color: "#059669",
     },
     {
       href: "/configuracoes/disponibilidade",
       title: "Disponibilidade",
       desc: "Defina os horários de atendimento e bloqueios de cada profissional.",
       Icon: IconCalendar,
+      color: "#4f46e5",
     },
     {
       href: "/configuracoes/modelos-clinicos",
       title: "Modelos clínicos",
       desc: "Monte, sem programar, os modelos de atendimento, os sinais vitais e os favoritos de cada especialidade.",
       Icon: IconActivity,
+      color: "#dc2626",
     },
     {
       href: "/configuracoes/importar",
       title: "Importar dados",
       desc: "Traga pacientes, serviços e profissionais de uma planilha CSV, com mapeamento e deduplicação.",
       Icon: IconGrid,
+      color: "#7c3aed",
     },
     {
       href: "/configuracoes/auditoria",
       title: "Auditoria",
       desc: "Veja mudanças de acesso e tentativas de acesso negadas.",
       Icon: IconActivity,
+      color: "#b7791f",
     },
     {
       href: "/configuracoes/lgpd",
       title: "LGPD e dados do titular",
       desc: "Consentimento, exportação dos dados de uma pessoa, anonimização e retenção por tipo de dado.",
       Icon: IconLock,
+      color: "#334155",
     },
   ];
 
   return (
     <div>
-      <PageHeader title="Administração" subtitle="Gerencie a equipe e as permissões de acesso." />
+      <PageHeader Icon={IconShield} iconColor="#475569" title="Administração" subtitle="Gerencie a equipe e as permissões de acesso." />
       <div className="grid gap-4 sm:grid-cols-2">
         {cards.map((c) => (
           <Link
@@ -148,7 +169,7 @@ export default async function ConfiguracoesPage() {
             href={c.href}
             className="card card-pad group flex items-start gap-4 transition-all hover:border-brand/40 hover:shadow-[var(--shadow-card)]"
           >
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: `${c.color}1a`, color: c.color }}>
               <c.Icon className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">

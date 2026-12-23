@@ -69,7 +69,7 @@ export default async function ServicosPage() {
       </PageHeader>
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-5">
+        <div className="stagger-cards lg:col-span-2 space-y-5">
           {list.length === 0 ? (
             <p className="card card-pad text-sm text-muted">Nenhum serviço cadastrado. Crie o primeiro no formulário ao lado.</p>
           ) : (

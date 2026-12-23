@@ -116,7 +116,7 @@ export default function AiAssistPanel({
             <textarea name="transcript" rows={4} className="textarea" placeholder="Ex.: Paciente refere dor lombar há 3 semanas. Ao exame, PA 130x85, marcha preservada. Hipótese de lombalgia mecânica. Conduta: analgesia e retorno em 15 dias." />
             <p className="mt-0.5 text-[11px] text-faint">Anexar/gravar áudio entra com o microfone e a chave de IA; a transcrição por texto já funciona.</p>
           </div>
-          {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+          {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
           <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Gerando..." : "Gerar rascunho com IA"}</button>
         </form>
       )}

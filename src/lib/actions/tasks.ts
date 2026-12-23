@@ -2,6 +2,7 @@
 
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { db } from "@/db";
 import {
   tasks,
@@ -438,6 +439,9 @@ export async function deleteTask(formData: FormData): Promise<void> {
   await db.delete(tasks).where(eq(tasks.id, id));
   await logAudit(actor(user), { action: "task.delete", targetType: "task", targetId: id, targetLabel: t.title, detail: `Excluiu a tarefa "${t.title}"` });
   revalidatePath("/tarefas");
+  // Exclusão a partir da tela da própria tarefa: volta para a lista (a tela de
+  // detalhe deixaria de existir). O botão confirma antes via ConfirmFormButton.
+  redirect("/tarefas");
 }
 
 // --- checklist ---------------------------------------------------------------

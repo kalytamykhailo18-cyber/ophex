@@ -2,6 +2,7 @@ import Link from "next/link";
 import { and, gte, desc } from "drizzle-orm";
 import { db } from "@/db";
 import { aiConversations } from "@/db/schema";
+import LinkPending from "@/components/ui/LinkPending";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import {
   outcomeLabel,
@@ -30,11 +31,11 @@ const fmtWhen = (d: Date) => new Date(d).toLocaleString("pt-BR", { dateStyle: "s
 export default async function ConversasPage({
   searchParams,
 }: {
-  searchParams: Promise<{ outcome?: string; channel?: string; flagged?: string }>;
+  searchParams: Promise<{ outcome?: string; channel?: string; flagged?: string; pg?: string }>;
 }) {
   const user = await requireUser();
   await requireCap(user, "ai.view");
-  const { outcome: outcomeP, channel: channelP, flagged: flaggedP } = await searchParams;
+  const { outcome: outcomeP, channel: channelP, flagged: flaggedP, pg: pgP } = await searchParams;
 
   const periodStart = startOfMonth();
   const all = await db
@@ -79,11 +80,20 @@ export default async function ConversasPage({
     return s ? `/ia/conversas?${s}` : "/ia/conversas";
   };
 
+  const PAGE_SIZE = 50;
+  const pageCount = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+  const page = Math.min(Math.max(1, Number(pgP) || 1), pageCount);
+  const pageList = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const rangeFrom = list.length === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const rangeTo = Math.min(page * PAGE_SIZE, list.length);
+
   const periodLabel = periodStart.toLocaleDateString("pt-BR", { day: "2-digit", month: "long" });
 
   return (
     <div>
       <PageHeader
+        backHref="/ia"
+        backLabel="Inteligência"
         title="Conversas de IA"
         subtitle={`O que a IA atendeu em produção este mês, desde ${periodLabel} — com o desfecho de cada conversa e onde ela precisa melhorar.`}
       >
@@ -173,29 +183,34 @@ export default async function ConversasPage({
 
           {/* Filtros */}
           <div className="flex flex-wrap items-center gap-2">
-            <Link href={qs({ outcome: undefined })} className={`btn btn-sm ${!outcomeF ? "btn-primary" : "btn-ghost"}`}>Todos os desfechos</Link>
+            <Link href={qs({ outcome: undefined })} aria-current={!outcomeF || undefined} className={`btn btn-sm ${!outcomeF ? "btn-primary" : "btn-ghost"}`}>Todos os desfechos</Link>
             {OUTCOME_ORDER.map((o) => (
-              <Link key={o} href={qs({ outcome: outcomeF === o ? undefined : o })} className={`btn btn-sm ${outcomeF === o ? "btn-primary" : "btn-ghost"}`}>
+              <Link key={o} href={qs({ outcome: outcomeF === o ? undefined : o })} aria-current={outcomeF === o || undefined} className={`btn btn-sm ${outcomeF === o ? "btn-primary" : "btn-ghost"}`}>
                 {outcomeLabel[o]}
               </Link>
             ))}
             <span className="mx-1 opacity-30">|</span>
             {(["whatsapp", "instagram", "email"] as const).map((ch) => (
-              <Link key={ch} href={qs({ channel: channelF === ch ? undefined : ch })} className={`btn btn-sm ${channelF === ch ? "btn-primary" : "btn-ghost"}`}>
+              <Link key={ch} href={qs({ channel: channelF === ch ? undefined : ch })} aria-current={channelF === ch || undefined} className={`btn btn-sm ${channelF === ch ? "btn-primary" : "btn-ghost"}`}>
                 {usageChannelLabel[ch]}
               </Link>
             ))}
-            <Link href={qs({ flagged: onlyFlagged ? undefined : "1" })} className={`btn btn-sm ${onlyFlagged ? "btn-primary" : "btn-ghost"}`}>
+            <Link href={qs({ flagged: onlyFlagged ? undefined : "1" })} aria-current={onlyFlagged || undefined} className={`btn btn-sm ${onlyFlagged ? "btn-primary" : "btn-ghost"}`}>
               Só sinalizadas
             </Link>
           </div>
 
           {/* Lista */}
-          <div className="card divide-y divide-black/5">
+          {list.length > 0 ? (
+            <div className="mb-2 flex items-center justify-end">
+              <span className="text-xs opacity-60" data-conversas-range>{rangeFrom}–{rangeTo} de {list.length}</span>
+            </div>
+          ) : null}
+          <div className="card divide-y divide-black/5" data-conversas-list>
             {list.length === 0 ? (
               <p className="p-6 text-center text-sm opacity-60">Nenhuma conversa com esses filtros.</p>
             ) : (
-              list.map((c) => (
+              pageList.map((c) => (
                 <Link key={c.id} href={`/ia/conversas/${c.id}`} className="flex items-center gap-3 p-4 transition hover:bg-black/[0.02]">
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">
@@ -213,6 +228,17 @@ export default async function ConversasPage({
               ))
             )}
           </div>
+          {pageCount > 1 ? (
+            <nav className="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="Paginação de conversas" data-conversas-pagination>
+              {page > 1 ? (
+                <Link href={qs({ pg: page - 1 === 1 ? undefined : String(page - 1) })} className="btn btn-sm btn-outline" data-page-prev>Anteriores<LinkPending /></Link>
+              ) : <span />}
+              <span className="text-xs opacity-60">Página {page} de {pageCount}</span>
+              {page < pageCount ? (
+                <Link href={qs({ pg: String(page + 1) })} className="btn btn-sm btn-outline" data-page-next>Próximas<LinkPending /></Link>
+              ) : <span />}
+            </nav>
+          ) : null}
         </div>
       )}
     </div>

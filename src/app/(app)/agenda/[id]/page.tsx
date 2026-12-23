@@ -7,9 +7,9 @@ import type { ApptStatus } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { apptStatusLabel, apptStatusBadge } from "@/lib/stages";
 import { brl, formatPhone, paymentStatusLabel } from "@/lib/format";
-import { waLink, confirmationMessage } from "@/lib/whatsapp";
+import { waLink, confirmationMessage, reactivationMessage } from "@/lib/whatsapp";
 import { freeSlots } from "@/lib/availability";
-import { setAppointmentStatus, cancelAppointment, setCheckIn, setAppointmentNote, setAppointmentInsurance } from "@/lib/actions/appointments";
+import { setAppointmentNote, setAppointmentInsurance } from "@/lib/actions/appointments";
 import { generateTissGuide } from "@/lib/actions/tiss";
 import { setAppointmentCustomValues } from "@/lib/actions/custom-fields";
 import { listFieldDefs } from "@/lib/custom-fields-server";
@@ -17,7 +17,11 @@ import { listInsurers, listPlans } from "@/lib/insurers-server";
 import PageHeader from "@/components/PageHeader";
 import CustomFieldsCard from "@/components/CustomFieldsCard";
 import RescheduleForm from "@/components/agenda/RescheduleForm";
-import { IconArrowRight, IconCheck, IconPhone } from "@/components/icons";
+import ApptActions, { type Act } from "@/components/agenda/ApptActions";
+import ToastForm from "@/components/ui/ToastForm";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { IconArrowRight, IconPhone } from "@/components/icons";
+import CopyLinkButton from "@/components/ui/CopyLinkButton";
 
 export const metadata = { title: "Consulta" };
 
@@ -70,6 +74,7 @@ export default async function AppointmentDetailPage({
       status: appointments.status,
       startsAt: appointments.startsAt,
       endsAt: appointments.endsAt,
+      publicToken: appointments.publicToken,
       reason: appointments.reason,
       canceledReason: appointments.canceledReason,
       checkInAt: appointments.checkInAt,
@@ -110,9 +115,17 @@ export default async function AppointmentDetailPage({
   const duration = a.endsAt ? Math.round((a.endsAt.getTime() - a.startsAt.getTime()) / 60000) : 30;
   const canWa = a.status === "scheduled" || a.status === "confirmed" || a.status === "pending_payment";
   const link = canWa ? waLink(a.patientPhone, confirmationMessage({ patientName: a.patientName, clinicName: a.clinicName, startsAt: a.startsAt })) : null;
+  // Faltou ou cancelou: oferece retomar o contato pelo WhatsApp para reagendar.
+  const reactivateLink = (a.status === "no_show" || a.status === "canceled")
+    ? waLink(a.patientPhone, reactivationMessage({ patientName: a.patientName, clinicName: a.clinicName, missed: a.status === "no_show" }))
+    : null;
   const acts = actionsFor(a.status, isManagement);
   const canCancel = a.status !== "canceled" && a.status !== "done";
   const canCheckIn = (a.status === "scheduled" || a.status === "confirmed") && !a.checkInAt;
+  // A agenda e o detalhe compartilham as mesmas ações (ApptActions): acrescenta
+  // o "Cancelar consulta" (com confirmação + motivo, auditado) quando cabível.
+  const actsAll: Act[] = canCancel ? [...acts, { status: "canceled", label: "Cancelar consulta", danger: true }] : acts;
+  const apptTimeLabel = `${a.startsAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} às ${hhmm(a.startsAt)}`;
   const canReschedule = a.status !== "canceled" && a.status !== "done" && !!a.doctorId;
 
   // Linked charges (spec 7.2). Real rows only — no fabricated payment state.
@@ -147,11 +160,11 @@ export default async function AppointmentDetailPage({
   return (
     <div>
       <PageHeader
+        backHref="/agenda"
+        backLabel="Voltar à agenda"
         title={a.patientName}
         subtitle={`${cap(a.startsAt.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" }))} · ${hhmm(a.startsAt)}–${hhmm(a.endsAt ?? new Date(a.startsAt.getTime() + duration * 60000))} · ${duration} min`}
-      >
-        <Link href="/agenda" className="btn btn-outline">Voltar à agenda</Link>
-      </PageHeader>
+      />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <span className={`badge ${apptStatusBadge[a.status]}`}><span className="dot" /> {apptStatusLabel[a.status]}</span>
@@ -183,7 +196,18 @@ export default async function AppointmentDetailPage({
               <Link href={`/pacientes/${a.patientId}`} className="btn btn-sm btn-outline">Ver contato 360 <IconArrowRight className="h-4 w-4" /></Link>
               {isDoctor ? <Link href={`/pacientes/${a.patientId}`} className="btn btn-sm btn-outline">Abrir prontuário</Link> : null}
               {link ? <a href={link} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-wa"><IconPhone className="h-4 w-4" /> Mensagem no WhatsApp</a> : null}
+              {reactivateLink ? <a href={reactivateLink} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-wa" data-reactivate-wa><IconPhone className="h-4 w-4" /> Reagendar no WhatsApp</a> : null}
             </div>
+            {a.publicToken && canCancel ? (
+              <div className="mt-3 rounded-lg bg-surface-2 px-3 py-2" data-patient-link>
+                <p className="text-xs text-faint">Link de autoatendimento do paciente</p>
+                <p className="mt-0.5 text-sm text-muted">Para o paciente confirmar, remarcar, cancelar ou adicionar à agenda.</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <CopyLinkButton value={`/consulta/${a.publicToken}`} label="Copiar link do paciente" />
+                  <a href={`/consulta/${a.publicToken}`} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-outline">Abrir <IconArrowRight className="h-4 w-4" /></a>
+                </div>
+              </div>
+            ) : null}
           </div>
 
           {/* Status + lifecycle actions */}
@@ -195,36 +219,21 @@ export default async function AppointmentDetailPage({
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">
-              {acts.map((act) => (
-                <form key={act.status} action={setAppointmentStatus}>
-                  <input type="hidden" name="id" value={a.id} />
-                  <input type="hidden" name="status" value={act.status} />
-                  <button type="submit" className="btn btn-sm btn-outline">{act.label}</button>
-                </form>
-              ))}
-              {canCheckIn ? (
-                <form action={setCheckIn}>
-                  <input type="hidden" name="id" value={a.id} />
-                  <button type="submit" className="btn btn-sm btn-outline"><IconCheck className="h-4 w-4" /> Registrar chegada</button>
-                </form>
-              ) : null}
-              {acts.length === 0 && !canCheckIn ? <span className="text-sm text-faint">Nenhuma ação disponível neste estado.</span> : null}
+              <ApptActions
+                id={a.id}
+                patientName={a.patientName}
+                timeLabel={apptTimeLabel}
+                acts={actsAll}
+                canCheckIn={canCheckIn}
+              />
+              {actsAll.length === 0 && !canCheckIn ? <span className="text-sm text-faint">Nenhuma ação disponível neste estado.</span> : null}
             </div>
-
-            {canCancel ? (
-              <form action={cancelAppointment} className="mt-4 space-y-2 border-t border-line pt-4">
-                <input type="hidden" name="id" value={a.id} />
-                <label htmlFor="cancel-reason" className="label">Cancelar consulta</label>
-                <input id="cancel-reason" name="reason" type="text" placeholder="Motivo do cancelamento" className="input" />
-                <button type="submit" className="btn btn-sm btn-danger-ghost">Cancelar consulta</button>
-              </form>
-            ) : null}
           </div>
 
           {/* Faturamento: particular x convênio (Fase 7 §2.2) */}
           <div className="card card-pad" data-appt-insurance>
             <h2 className="section-title mb-3">Faturamento</h2>
-            <form action={setAppointmentInsurance} className="space-y-3" data-appt-insurance-form>
+            <ToastForm action={setAppointmentInsurance} className="space-y-3" data-appt-insurance-form>
               <input type="hidden" name="id" value={a.id} />
               <label className="block text-xs">Como esta consulta é cobrada
                 <select name="payerType" defaultValue={a.payerType} className="select select-sm w-full" data-appt-payer>
@@ -244,8 +253,8 @@ export default async function AppointmentDetailPage({
               <label className="block text-xs">Autorização (guia/senha)
                 <input name="authorizationCode" defaultValue={a.authorizationCode ?? ""} maxLength={60} placeholder="Nº de autorização do convênio" className="input input-sm w-full" data-appt-authorization />
               </label>
-              <button type="submit" className="btn btn-sm btn-primary">Salvar faturamento</button>
-            </form>
+              <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar faturamento</SubmitButton>
+            </ToastForm>
 
             {/* Guia TISS do convênio (Fase 7 §2.3) */}
             <div className="mt-4 border-t border-line pt-4" data-appt-guide>
@@ -262,7 +271,7 @@ export default async function AppointmentDetailPage({
                 <form action={generateTissGuide} data-appt-guide-form>
                   <input type="hidden" name="appointmentId" value={a.id} />
                   <p className="mb-2 text-xs text-muted">Gere a guia TISS com os dados do beneficiário, do plano e da autorização desta consulta.</p>
-                  <button type="submit" className="btn btn-sm btn-primary" data-appt-guide-generate>Gerar guia TISS</button>
+                  <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Gerando..." data-appt-guide-generate>Gerar guia TISS</SubmitButton>
                 </form>
               )}
             </div>
@@ -271,11 +280,11 @@ export default async function AppointmentDetailPage({
           {/* Administrative note */}
           <div className="card card-pad">
             <h2 className="section-title mb-3">Nota administrativa</h2>
-            <form action={setAppointmentNote} className="space-y-2">
+            <ToastForm action={setAppointmentNote} className="space-y-2">
               <input type="hidden" name="id" value={a.id} />
               <textarea name="note" rows={3} defaultValue={a.adminNote ?? ""} placeholder="Anotações internas sobre esta consulta" className="textarea" />
-              <button type="submit" className="btn btn-sm btn-outline">Salvar nota</button>
-            </form>
+              <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Salvando...">Salvar nota</SubmitButton>
+            </ToastForm>
           </div>
 
           {/* Campos personalizados do agendamento (Fase 6.1) */}

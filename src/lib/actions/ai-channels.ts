@@ -7,6 +7,7 @@ import { aiChannelAssignments, aiAgents, chatbotFlows } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { isMode, isChannel, modeByKey, modeLabel, channelLabel } from "@/lib/ai-channels";
+import { okResult, errResult, type FormResult } from "@/lib/form-result";
 import type { CurrentUser } from "@/lib/auth";
 import type { AiChannelMode } from "@/db/schema";
 
@@ -46,12 +47,15 @@ async function resolveCell(user: CurrentUser, mode: AiChannelMode, agentId: stri
   };
 }
 
-export async function saveChannelAssignment(formData: FormData): Promise<void> {
+export async function saveChannelAssignment(
+  _prev: FormResult,
+  formData: FormData,
+): Promise<FormResult> {
   const user = await requireUser();
   await assertCap(user, AI);
 
   const channel = String(formData.get("channel") ?? "");
-  if (!isChannel(channel)) return;
+  if (!isChannel(channel)) return errResult("Canal inválido.");
 
   const bModeRaw = String(formData.get("businessMode") ?? "");
   const aModeRaw = String(formData.get("afterMode") ?? "");
@@ -98,6 +102,7 @@ export async function saveChannelAssignment(formData: FormData): Promise<void> {
     detail: `Definiu a cobertura de ${channelLabel[channel]}: comercial = ${modeLabel(businessMode)}, fora do horário = ${modeLabel(afterMode)}`,
   });
   revalidatePath("/ia/canais");
+  return okResult(`Cobertura de ${channelLabel[channel]} salva.`);
 }
 
 function strOrNull(v: FormDataEntryValue | null): string | null {

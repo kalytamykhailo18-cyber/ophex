@@ -91,7 +91,16 @@ export default async function PublicConsultaPage({
         ) : status === "done" ? (
           <p className="rounded-lg bg-surface-2 px-3 py-3 text-center text-sm text-muted">Esta consulta já foi realizada.</p>
         ) : (
-          <PublicManage token={token} canConfirm={canConfirm} canCancel={canCancel} canReschedule={canReschedule} />
+          <>
+            <a
+              href={`/consulta/${token}/ics`}
+              className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3 py-2.5 text-sm font-medium text-ink transition hover:border-brand"
+              data-add-calendar
+            >
+              Adicionar à minha agenda
+            </a>
+            <PublicManage token={token} canConfirm={canConfirm} canCancel={canCancel} canReschedule={canReschedule} />
+          </>
         )}
       </div>
     </main>

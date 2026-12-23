@@ -1,4 +1,5 @@
 import Link from "next/link";
+import FilterLink from "@/components/relatorios/FilterLink";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { tasks, appointments, users as usersTable, clinics as clinicsTable } from "@/db/schema";
@@ -135,7 +136,7 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
 
   return (
     <div>
-      <PageHeader title="Produtividade da equipe" subtitle={teamView ? "Carga e entrega por pessoa e time: tarefas e consultas atendidas." : "A sua carga e entrega: tarefas e consultas atendidas."}>
+      <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Produtividade da equipe" subtitle={teamView ? "Carga e entrega por pessoa e time: tarefas e consultas atendidas." : "A sua carga e entrega: tarefas e consultas atendidas."}>
         <div className="flex items-center gap-2">
           <a href={`/relatorios/equipe/export${buildQs({ range, clinic: clinicFilter })}`} className="btn btn-sm btn-outline">Exportar CSV</a>
           <Link href="/relatorios" className="btn btn-sm btn-ghost">Relatórios</Link>
@@ -146,14 +147,14 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="opacity-50">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
-          <Link key={k} href={reportHref("/relatorios/equipe", k, clinicFilter)} className={`rounded px-2 py-0.5 ${range === k ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{rangeLabel(k)}</Link>
+          <FilterLink key={k} href={reportHref("/relatorios/equipe", k, clinicFilter)} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
         {teamView && !user.clinicId && clinicList.length > 0 && (
           <>
             <span className="ml-2 opacity-50">Clínica:</span>
-            <Link href={reportHref("/relatorios/equipe", range, null)} className={`rounded px-2 py-0.5 ${!clinicFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+            <FilterLink href={reportHref("/relatorios/equipe", range, null)} active={!clinicFilter}>Todas</FilterLink>
             {clinicList.map((c) => (
-              <Link key={c.id} href={reportHref("/relatorios/equipe", range, c.id)} className={`rounded px-2 py-0.5 ${clinicFilter === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+              <FilterLink key={c.id} href={reportHref("/relatorios/equipe", range, c.id)} active={clinicFilter === c.id}>{c.name}</FilterLink>
             ))}
           </>
         )}
@@ -189,7 +190,7 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
               {hasProfessionals && <th className="pb-1 text-right font-medium">Concluídas (consultas)</th>}
             </tr>
           </thead>
-          <tbody>
+          <tbody className="stagger">
             {rows.map((p) => (
               <tr key={p.id} className="border-t border-black/5">
                 <td className="py-1.5">

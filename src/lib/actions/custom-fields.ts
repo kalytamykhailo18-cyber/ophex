@@ -9,6 +9,7 @@ import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { isFieldType, slugifyKey, validateValue, isCustomFieldEntity, DEFAULT_ENTITY } from "@/lib/custom-fields";
 import { listFieldDefs, getFieldDef } from "@/lib/custom-fields-server";
+import { okResult, errResult, type FormResult } from "@/lib/form-result";
 import type { CurrentUser } from "@/lib/auth";
 
 const CFG = "/configuracoes/campos";
@@ -42,15 +43,15 @@ async function uniqueKey(user: CurrentUser, entity: string, label: string): Prom
   return `${basekey}_${i}`;
 }
 
-export async function createField(formData: FormData): Promise<void> {
+export async function createField(_prev: FormResult, formData: FormData): Promise<FormResult> {
   const user = await requireUser();
   await assertCap(user, "settings.view");
   const entity = readEntity(formData);
   const label = String(formData.get("label") ?? "").trim().slice(0, 80);
   const type = String(formData.get("type") ?? "text");
-  if (!label || !isFieldType(type)) return redirect(cfgFor(entity, "err=field"));
+  if (!label || !isFieldType(type)) return errResult("Informe um nome e um tipo válido para o campo.");
   const options = type === "select" ? parseOptions(String(formData.get("options") ?? "")) : [];
-  if (type === "select" && options.length === 0) return redirect(cfgFor(entity, "err=options"));
+  if (type === "select" && options.length === 0) return errResult("Um campo do tipo Lista precisa de ao menos uma opção.");
 
   const key = await uniqueKey(user, entity, label);
   const [maxRow] = await db
@@ -73,20 +74,20 @@ export async function createField(formData: FormData): Promise<void> {
   });
   await logAudit(user, { action: "custom_field.create", targetType: "custom_field", targetLabel: label, detail: `Criou o campo personalizado "${label}" (${type}) em ${entity}.` });
   revalidatePath(CFG);
-  redirect(cfgFor(entity));
+  return okResult("Campo adicionado.");
 }
 
-export async function updateField(formData: FormData): Promise<void> {
+export async function updateField(_prev: FormResult, formData: FormData): Promise<FormResult> {
   const user = await requireUser();
   await assertCap(user, "settings.view");
   const id = String(formData.get("id") ?? "");
   const f = await getFieldDef(user, id);
-  if (!f) return;
+  if (!f) return errResult("Campo não encontrado.");
   const label = String(formData.get("label") ?? "").trim().slice(0, 80);
   const type = String(formData.get("type") ?? f.type);
-  if (!label || !isFieldType(type)) return redirect(cfgFor(f.entity, "err=field"));
+  if (!label || !isFieldType(type)) return errResult("Informe um nome e um tipo válido para o campo.");
   const options = type === "select" ? parseOptions(String(formData.get("options") ?? "")) : [];
-  if (type === "select" && options.length === 0) return redirect(cfgFor(f.entity, "err=options"));
+  if (type === "select" && options.length === 0) return errResult("Um campo do tipo Lista precisa de ao menos uma opção.");
 
   await db
     .update(customFields)
@@ -104,7 +105,7 @@ export async function updateField(formData: FormData): Promise<void> {
     .where(eq(customFields.id, id));
   await logAudit(user, { action: "custom_field.update", targetType: "custom_field", targetId: id, targetLabel: label, detail: `Editou o campo personalizado "${label}".` });
   revalidatePath(CFG);
-  redirect(cfgFor(f.entity));
+  return okResult("Alterações salvas.");
 }
 
 export async function archiveField(formData: FormData): Promise<void> {

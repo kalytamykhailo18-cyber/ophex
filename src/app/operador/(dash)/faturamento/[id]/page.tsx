@@ -1,4 +1,4 @@
-import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound, redirect } from "next/navigation";
 import { requireOperator } from "@/lib/platform/auth";
 import { canOp } from "@/lib/platform/rbac";
@@ -7,6 +7,7 @@ import { INVOICE_LABEL, INVOICE_BADGE, dunningLabel } from "@/lib/platform/billi
 import { retryInvoice, applyCredit, recordFailedPayment, resolveDunning } from "@/lib/platform/billing-actions";
 import { subStatusLabel, subStatusBadge } from "@/lib/billing";
 import { brl } from "@/lib/format";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Faturamento do inquilino — Ophex" };
 
@@ -40,7 +41,7 @@ export default async function TenantBillingPage({ params, searchParams }: { para
 
   return (
     <div className="mx-auto max-w-2xl">
-      <Link href="/operador/faturamento" className="text-sm font-medium text-muted hover:text-brand">← Faturamento</Link>
+      <BackButton fallbackHref="/operador/faturamento" label="Faturamento" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
 
       <div className="mt-3 flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -64,9 +65,9 @@ export default async function TenantBillingPage({ params, searchParams }: { para
         <h2 className="mb-1 text-sm font-semibold">Cobrança</h2>
         <p className="mb-3 text-xs text-muted">Registrar uma falha avança a escada de cobrança; esgotada, a conta é suspensa. Resolver reativa e quita as faturas.</p>
         <div className="flex flex-wrap gap-2">
-          <form action={recordFailedPayment}><input type="hidden" name="companyId" value={t.companyId} /><button type="submit" className="btn btn-sm btn-danger-ghost">Registrar falha de pagamento</button></form>
+          <form action={recordFailedPayment}><input type="hidden" name="companyId" value={t.companyId} /><SubmitButton className="btn btn-sm btn-danger-ghost" pendingLabel="Registrando...">Registrar falha de pagamento</SubmitButton></form>
           {(pastDue || t.status === "suspended") && (
-            <form action={resolveDunning}><input type="hidden" name="companyId" value={t.companyId} /><button type="submit" className="btn btn-sm btn-primary">Resolver inadimplência</button></form>
+            <form action={resolveDunning}><input type="hidden" name="companyId" value={t.companyId} /><SubmitButton className="btn btn-sm btn-primary" pendingLabel="Resolvendo...">Resolver inadimplência</SubmitButton></form>
           )}
         </div>
       </section>
@@ -79,7 +80,7 @@ export default async function TenantBillingPage({ params, searchParams }: { para
           <input type="hidden" name="companyId" value={t.companyId} />
           <label className="text-xs text-muted">Desconto (centavos)<input type="number" name="amountCents" defaultValue={t.discountCents} min={0} className="input input-sm mt-1 block w-32" /></label>
           <label className="text-xs text-muted">Motivo<input name="reason" placeholder="ex: cortesia de retenção" className="input input-sm mt-1 block w-56" /></label>
-          <button type="submit" className="btn btn-sm btn-outline">Aplicar</button>
+          <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Aplicando...">Aplicar</SubmitButton>
         </form>
       </section>
 
@@ -99,7 +100,7 @@ export default async function TenantBillingPage({ params, searchParams }: { para
                 <div className="flex shrink-0 items-center gap-2">
                   <span className={`badge ${INVOICE_BADGE[i.status] ?? "badge-muted"}`}>{INVOICE_LABEL[i.status] ?? i.status}</span>
                   {(i.status === "open" || i.status === "failed") && (
-                    <form action={retryInvoice}><input type="hidden" name="invoiceId" value={i.id} /><button type="submit" className="btn btn-xs btn-outline">Recobrar</button></form>
+                    <form action={retryInvoice}><input type="hidden" name="invoiceId" value={i.id} /><SubmitButton className="btn btn-xs btn-outline" pendingLabel="Recobrando...">Recobrar</SubmitButton></form>
                   )}
                 </div>
               </li>

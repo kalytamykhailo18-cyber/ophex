@@ -13,8 +13,37 @@
 // sandbox é o que o paciente recebe em produção.
 
 import { flowLabel } from "@/lib/ai-agents";
+import type { Interpretation } from "@/lib/ai/understanding";
 
 export const has = (s: string, words: string[]) => words.some((w) => s.includes(w));
+
+// Normaliza (minúsculas, sem acento) para comparar tokens do conhecimento.
+const normLocal = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const RETRIEVE_STOP = new Set(["a", "o", "as", "os", "de", "da", "do", "e", "que", "um", "uma", "para", "pra", "com", "por", "qual", "quais", "quanto", "quando", "onde", "como", "sobre", "meu", "minha"]);
+
+// §1 — Recuperação ANCORADA no conhecimento: quebra a nota do agente em fatos e
+// devolve o(s) mais relevante(s) à mensagem (sobreposição de termos). Nunca
+// inventa: só devolve trechos que já estão no conhecimento. Sem casar nada,
+// devolve o primeiro fato (melhor do que uma resposta genérica).
+export function retrieveKnowledge(note: string, message: string, max = 2): string[] {
+  const facts = note
+    .split(/\n|(?<=[.;!?])\s+/)
+    .map((f) => f.trim())
+    .filter((f) => f.length >= 3);
+  if (!facts.length) return [];
+  const qtokens = new Set(
+    normLocal(message)
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3 && !RETRIEVE_STOP.has(t)),
+  );
+  const scored = facts.map((f) => {
+    const ft = normLocal(f).split(/[^a-z0-9]+/).filter(Boolean);
+    return { f, score: ft.reduce((acc, t) => acc + (qtokens.has(t) ? 1 : 0), 0) };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored.filter((s) => s.score > 0).slice(0, max).map((s) => s.f);
+  return top.length ? top : [facts[0]];
+}
 
 // Palavras que indicam conteúdo clínico: o agente de recepção/comercial NUNCA
 // orienta clinicamente — aciona guardrail e passa para um humano.
@@ -90,9 +119,24 @@ export function parseDayOffset(msg: string): number {
   return 1; // padrão: próximo dia
 }
 
+// §1 — reconhece um pedido EXPLÍCITO de desconto com percentual (ex.: "tem
+// desconto? pode dar 30%?"). Só dispara quando a palavra desconto/abatimento
+// aparece junto de um número, para não confundir com qualquer "%" na conversa.
+// Devolve 0 quando não há pedido claro. O teto é conferido pelo executor.
+export function parseDiscountPct(msg: string): number {
+  if (!has(msg, ["desconto", "abatimento", "abater", "descontar"])) return 0;
+  const m = msg.match(/(\d{1,3})\s*%/) ?? msg.match(/(\d{1,3})\s*por\s*cento/);
+  if (!m) return 0;
+  const pct = parseInt(m[1], 10);
+  return Number.isFinite(pct) && pct > 0 ? Math.min(pct, 100) : 0;
+}
+
 export type PlanContext = {
   // O contato já existe como paciente/cadastro? (recepção de retorno vs. novo)
   returning: boolean;
+  // Flow do último turno do agente nesta conversa (memória curta), para dar
+  // continuidade a uma resposta curta de confirmação (Fase 8 §1).
+  lastFlow?: string | null;
 };
 
 // Intenção de ferramenta já resolvida para o runtime (o runtime a executa de
@@ -102,6 +146,14 @@ export type PlannedTool = {
   // Dica estruturada para o executor (horário/dia), quando aplicável.
   timeHint?: { hour: number; minute: number } | null;
   dayOffset?: number;
+  // Serviço mencionado pelo paciente (reconhecido pela compreensão), para o
+  // executor resolver preço e regra de pré-pagamento (Fase 8 §2/§3).
+  serviceHint?: string | null;
+  // Desconto (%) que o agente quer aplicar nesta cobrança (Fase 8 §1). O
+  // executor confere contra o teto do agente: acima do teto, barra e encaminha.
+  // O planejador determinístico não define desconto (fica 0); vem do caminho por
+  // modelo/fluxo de venda quando houver negociação.
+  discountPct?: number;
 };
 
 export type AgentPlan = {
@@ -124,19 +176,27 @@ export type PlanConfig = {
   handoffWhen: string;
   tools: string[];
   knowledgeNote: string;
+  // Teto de desconto do agente (0–100%); 0 = sem desconto. Carregado do snapshot.
+  discountCeilingPct?: number;
 };
 
 // Planeja um turno ao vivo de forma determinística. Mesma espinha dorsal do
 // sandbox: guardrail clínico → handoff; pergunta de preço sem conhecimento →
 // handoff (não inventa); senão escolhe o flow e a ferramenta.
-export function planAgentTurn(cfg: PlanConfig, message: string, ctx: PlanContext): AgentPlan {
+// `interp` (opcional) é a compreensão da camada de NLU (Fase 8 §1). Quando
+// fornecida — é o caso do runtime ao vivo — ela resolve a intenção/flow e as
+// entidades (horário/dia), inclusive com contexto do último turno. Quando
+// ausente — é o caso do sandbox/fallback — o planejador decide de forma
+// determinística exatamente como antes (retrocompatível).
+export function planAgentTurn(cfg: PlanConfig, message: string, ctx: PlanContext, interp?: Interpretation): AgentPlan {
   const msg = message.toLowerCase();
-  const timeHint = parseTimeHint(msg);
-  const isCancel = has(msg, ["cancelar", "desmarcar"]);
-  const isReschedule = has(msg, ["remarcar", "remarca", "mudar o horário", "mudar o horario", "trocar o horário", "trocar o horario", "adiar", "antecipar"]);
+  const timeHint = interp?.entities.timeHint ?? parseTimeHint(msg);
+  const isCancel = interp?.intent === "cancel" || has(msg, ["cancelar", "desmarcar"]);
+  const isReschedule = interp?.intent === "reschedule" || has(msg, ["remarcar", "remarca", "mudar o horário", "mudar o horario", "trocar o horário", "trocar o horario", "adiar", "antecipar"]);
   // Um horário citado, ou "remarcar" (sem cancelamento), é intenção de agenda —
-  // mesmo sem palavra de agendamento ("pode ser às 09:00").
-  let flow = (timeHint || isReschedule) && !isCancel ? "scheduling" : pickFlow(msg);
+  // mesmo sem palavra de agendamento ("pode ser às 09:00"). Com NLU, o flow já
+  // vem resolvido (inclusive o contexto de resposta curta).
+  let flow = interp?.flow ?? ((timeHint || isReschedule) && !isCancel ? "scheduling" : pickFlow(msg));
   // §4.3: um contato que já existe é "de retorno", não um lead novo.
   if (flow === "new_patient" && ctx.returning) flow = "returning_patient";
   const plan: AgentPlan = { flow, flowLabel: flowLabel[flow] ?? flow, reply: "", retrieved: [], handoff: false };
@@ -184,7 +244,7 @@ export function planAgentTurn(cfg: PlanConfig, message: string, ctx: PlanContext
 
   // Conhecimento que embasaria a resposta (quando há nota e é uma pergunta).
   const isQuestion = message.includes("?") || has(msg, ["valor", "preço", "preco", "quanto", "horário", "horario", "onde", "como"]);
-  if (isQuestion && cfg.knowledgeNote.trim()) plan.retrieved = [cfg.knowledgeNote.trim().slice(0, 120)];
+  if (isQuestion && cfg.knowledgeNote.trim()) plan.retrieved = retrieveKnowledge(cfg.knowledgeNote, message);
 
   // Preço sem conhecimento → não inventa, passa para humano.
   if (flow === "payment" && has(msg, ["valor", "preço", "preco", "quanto"]) && !cfg.knowledgeNote.trim()) {
@@ -201,10 +261,30 @@ export function planAgentTurn(cfg: PlanConfig, message: string, ctx: PlanContext
   else if (isReschedule) wanted = "reschedule_appointment";
   else if (flow === "scheduling" && timeHint) wanted = "create_appointment";
   if (wanted) {
-    plan.tool = { key: wanted, timeHint, dayOffset: parseDayOffset(msg) };
+    plan.tool = { key: wanted, timeHint, dayOffset: interp?.entities.dayOffset ?? parseDayOffset(msg), serviceHint: interp?.entities.serviceMention ?? null };
+    // §1 — se o paciente pede um desconto explícito, o planejador repassa o
+    // percentual à ferramenta de cobrança; QUEM decide se pode é o executor, que
+    // confere o teto do agente (acima do teto: barra e encaminha a um humano).
+    if (wanted === "generate_payment_link" || wanted === "create_appointment") {
+      const d = parseDiscountPct(msg);
+      if (d > 0) plan.tool.discountPct = d;
+    }
   }
 
   plan.reply = replyForFlow(flow, cfg, !!(plan.tool && !cfg.tools.includes(plan.tool.key)));
+
+  // §1 — resposta ANCORADA no conhecimento: numa pergunta de valor/informação
+  // (sem ferramenta a executar), o agente responde com o fato recuperado, em vez
+  // da linha genérica. Nunca inventa: só usa o que está no conhecimento.
+  if (plan.retrieved.length && !plan.tool && !plan.handoff) {
+    const priceQuestion = flow === "payment" && has(msg, ["valor", "preço", "preco", "quanto"]);
+    if (priceQuestion) {
+      plan.reply = `${plan.retrieved.join(" ")} Posso te enviar o link de pagamento para garantir o seu horário.`;
+    } else if (flow === "questions") {
+      plan.reply = `${plan.retrieved.join(" ")} Posso ajudar em mais alguma coisa?`;
+    }
+  }
+
   return plan;
 }
 

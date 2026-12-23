@@ -1,6 +1,8 @@
 "use client";
 
+import { useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 const STATUS = [
   { value: "all", label: "Todos os status" },
@@ -22,6 +24,7 @@ const PERIOD = [
  */
 export default function FinanceFilters({ status, period }: { status: string; period: string }) {
   const router = useRouter();
+  const [pending, startTransition] = useTransition();
 
   function go(next: { status?: string; period?: string }) {
     const s = next.status ?? status;
@@ -30,21 +33,27 @@ export default function FinanceFilters({ status, period }: { status: string; per
     if (s && s !== "all") params.set("status", s);
     if (p && p !== "all") params.set("period", p);
     const qs = params.toString();
-    router.push(qs ? `/financeiro?${qs}` : "/financeiro");
+    // Transition so the re-query shows a pending hint instead of looking frozen (§141).
+    startTransition(() => router.push(qs ? `/financeiro?${qs}` : "/financeiro"));
   }
 
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-2">
-      <select value={status} onChange={(e) => go({ status: e.target.value })} className="select w-auto" aria-label="Filtrar por status">
+    <div className="mb-4 flex flex-wrap items-center gap-2" aria-busy={pending} data-finance-filters>
+      <select value={status} disabled={pending} onChange={(e) => go({ status: e.target.value })} className="select w-auto" aria-label="Filtrar por status">
         {STATUS.map((o) => (
           <option key={o.value} value={o.value}>{o.label}</option>
         ))}
       </select>
-      <select value={period} onChange={(e) => go({ period: e.target.value })} className="select w-auto" aria-label="Filtrar por período">
+      <select value={period} disabled={pending} onChange={(e) => go({ period: e.target.value })} className="select w-auto" aria-label="Filtrar por período">
         {PERIOD.map((o) => (
           <option key={o.value} value={o.value}>{o.label}</option>
         ))}
       </select>
+      {pending ? (
+        <span className="flex items-center gap-1.5 text-xs text-muted anim-field" role="status" data-finance-filters-pending>
+          <Spinner /> Atualizando…
+        </span>
+      ) : null}
     </div>
   );
 }

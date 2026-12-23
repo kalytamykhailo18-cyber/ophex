@@ -17,6 +17,8 @@ import {
 } from "@/lib/ai-routing";
 import { applyRoutingPreset, saveAdvancedRouting } from "@/lib/actions/ai-routing";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import RoutingPresetButton from "@/components/ia/RoutingPresetButton";
 import { IconSparkles, IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Roteamento e custo de IA" };
@@ -51,6 +53,8 @@ export default async function RoteamentoPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
+        backHref="/ia"
+        backLabel="Inteligência"
         title="Roteamento e custo de IA"
         subtitle="Os botões por trás da escolha simples de modelo. Tudo em linguagem de resultado — e nunca acima do que o seu plano permite."
       >
@@ -74,23 +78,14 @@ export default async function RoteamentoPage() {
             return (
               <form key={p.key} action={applyRoutingPreset}>
                 <input type="hidden" name="preference" value={p.key} />
-                <button
-                  type="submit"
-                  className={`w-full rounded-xl border p-4 text-left transition ${active ? "border-brand-200 bg-brand-50" : "border-black/10 hover:border-brand-100"}`}
-                >
-                  <span className="flex items-center gap-2 text-sm font-semibold">
-                    {p.label}
-                    {active && <span className="rounded bg-brand-100 px-1.5 py-0.5 text-xs text-brand">atual</span>}
-                  </span>
-                  <span className="mt-1 block text-xs opacity-70">{p.hint}</span>
-                </button>
+                <RoutingPresetButton label={p.label} hint={p.hint} active={active} />
               </form>
             );
           })}
         </div>
 
         <div className="mt-4 flex items-center gap-2 rounded-lg bg-black/[0.03] p-3 text-sm">
-          <IconSparkles className="h-4 w-4 opacity-60" />
+          <IconSparkles className="h-4 w-4 text-[#7c3aed]" />
           <span>
             Efeito estimado de custo: <strong>{profile.level}</strong>. {profile.qualityNote}
           </span>
@@ -144,7 +139,7 @@ export default async function RoteamentoPage() {
         </div>
 
         <div className="mt-5">
-          <button type="submit" className="btn btn-sm btn-primary">Salvar ajuste fino</button>
+          <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar ajuste fino</SubmitButton>
         </div>
       </form>
 

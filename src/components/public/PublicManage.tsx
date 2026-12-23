@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useId, useState } from "react";
 import { publicConfirm, publicCancel, publicReschedule } from "@/lib/actions/public-booking";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 type Slot = { iso: string; label: string };
 
@@ -23,6 +24,7 @@ export default function PublicManage({
 }) {
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [openReschedule, setOpenReschedule] = useState(false);
+  const rescheduleRegionId = useId();
   const [date, setDate] = useState(todayISO());
   const [slots, setSlots] = useState<Slot[]>([]);
   const [selected, setSelected] = useState("");
@@ -47,17 +49,23 @@ export default function PublicManage({
       {canConfirm ? (
         <form action={publicConfirm}>
           <input type="hidden" name="token" value={token} />
-          <button type="submit" className="btn btn-primary w-full py-3 text-base">Confirmar presença</button>
+          <SubmitButton className="btn btn-primary w-full py-3 text-base" pendingLabel="Confirmando...">Confirmar presença</SubmitButton>
         </form>
       ) : null}
 
       {canReschedule ? (
         <>
-          <button type="button" onClick={() => setOpenReschedule((v) => !v)} className="btn btn-outline w-full">
+          <button
+            type="button"
+            onClick={() => setOpenReschedule((v) => !v)}
+            aria-expanded={openReschedule}
+            aria-controls={openReschedule ? rescheduleRegionId : undefined}
+            className="btn btn-outline w-full"
+          >
             {openReschedule ? "Fechar remarcação" : "Remarcar"}
           </button>
           {openReschedule ? (
-            <form action={rescheduleAction} className="space-y-3 rounded-lg border border-line p-3">
+            <form id={rescheduleRegionId} action={rescheduleAction} className="anim-pop origin-top space-y-3 rounded-lg border border-line p-3">
               <input type="hidden" name="token" value={token} />
               <input type="hidden" name="startsAt" value={selected} />
               <div>
@@ -78,7 +86,7 @@ export default function PublicManage({
                   ))}
                 </div>
               )}
-              {rescheduleState?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{rescheduleState.error}</p> : null}
+              {rescheduleState?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{rescheduleState.error}</p> : null}
               <button type="submit" disabled={reschedulePending || !selected} className="btn btn-primary w-full">
                 {reschedulePending ? "Remarcando..." : "Confirmar novo horário"}
               </button>
@@ -89,12 +97,12 @@ export default function PublicManage({
 
       {canCancel ? (
         confirmingCancel ? (
-          <div className="space-y-2 rounded-lg border border-danger-100 bg-danger-50 p-3">
+          <div className="anim-pop origin-top space-y-2 rounded-lg border border-danger-100 bg-danger-50 p-3">
             <p className="text-sm text-danger">Deseja mesmo cancelar esta consulta?</p>
             <div className="flex gap-2">
               <form action={publicCancel} className="flex-1">
                 <input type="hidden" name="token" value={token} />
-                <button type="submit" className="btn btn-danger w-full">Sim, cancelar</button>
+                <SubmitButton className="btn btn-danger w-full" pendingLabel="Cancelando...">Sim, cancelar</SubmitButton>
               </form>
               <button type="button" onClick={() => setConfirmingCancel(false)} className="btn btn-outline flex-1">Voltar</button>
             </div>

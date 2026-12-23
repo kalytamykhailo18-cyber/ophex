@@ -18,6 +18,8 @@ import {
   openDispute,
 } from "@/lib/actions/payments";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmReasonButton from "@/components/ui/ConfirmReasonButton";
 import { IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Cobrança" };
@@ -117,8 +119,7 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
 
   return (
     <div>
-      <PageHeader title={c.description} subtitle={`${brl(c.amountCents)} · ${paymentMethodLabel[c.method]}`}>
-        <Link href="/financeiro" className="btn btn-outline">Voltar ao financeiro</Link>
+      <PageHeader backHref="/financeiro" backLabel="Voltar ao financeiro" title={c.description} subtitle={`${brl(c.amountCents)} · ${paymentMethodLabel[c.method]}`}>
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -175,13 +176,13 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                   <label className="label">Enviar link de pagamento</label>
                   <select name="channel" className="select"><option value="whatsapp">WhatsApp</option><option value="email">E-mail</option></select>
                   <div className="flex gap-2">
-                    <button type="submit" className="btn btn-sm btn-outline flex-1">Enviar link</button>
-                    <button type="submit" name="simulate" value="fail" className="btn btn-sm btn-ghost" title="Demonstra o tratamento de falha de entrega">Simular falha</button>
+                    <SubmitButton className="btn btn-sm btn-outline flex-1" pendingLabel="Enviando...">Enviar link</SubmitButton>
+                    <SubmitButton name="simulate" value="fail" className="btn btn-sm btn-ghost" title="Demonstra o tratamento de falha de entrega" pendingLabel="Enviando...">Simular falha</SubmitButton>
                   </div>
                 </form>
                 <form action={markViewed} className="border-t border-line pt-3">
                   <input type="hidden" name="id" value={c.id} />
-                  <button type="submit" className="btn btn-sm btn-ghost w-full">Registrar visualização do paciente</button>
+                  <SubmitButton className="btn btn-sm btn-ghost w-full" pendingLabel="Registrando...">Registrar visualização do paciente</SubmitButton>
                 </form>
 
                 {/* Recebimento manual + webhook pago (fonte da verdade). */}
@@ -189,12 +190,12 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                   <input type="hidden" name="id" value={c.id} />
                   <label htmlFor="pay-reason" className="label">Registrar recebimento</label>
                   <input id="pay-reason" name="reason" type="text" placeholder="Observação (opcional)" className="input" />
-                  <button type="submit" className="btn btn-sm btn-primary w-full">Marcar como pago</button>
+                  <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Registrando...">Marcar como pago</SubmitButton>
                   {c.appointmentId && c.apptStatus === "pending_payment" ? <p className="text-[11px] text-faint">Isto confirma automaticamente a consulta vinculada.</p> : null}
                 </form>
                 <form action={simulatePaidWebhook}>
                   <input type="hidden" name="id" value={c.id} />
-                  <button type="submit" className="btn btn-sm btn-outline w-full">Simular webhook pago (Asaas)</button>
+                  <SubmitButton className="btn btn-sm btn-outline w-full" pendingLabel="Simulando...">Simular webhook pago (Asaas)</SubmitButton>
                 </form>
 
                 {/* Pagamento parcial. */}
@@ -202,7 +203,7 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                   <input type="hidden" name="id" value={c.id} />
                   <label htmlFor="partial-amount" className="label">Pagamento parcial</label>
                   <input id="partial-amount" name="amount" type="text" inputMode="decimal" placeholder="Ex.: 50,00" className="input" />
-                  <button type="submit" className="btn btn-sm btn-outline w-full">Registrar pagamento parcial</button>
+                  <SubmitButton className="btn btn-sm btn-outline w-full" pendingLabel="Registrando...">Registrar pagamento parcial</SubmitButton>
                 </form>
 
                 {/* Cartão recusado (razão específica). */}
@@ -215,20 +216,26 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                     <option value="incorrect_data">Dados do cartão incorretos</option>
                     <option value="expired_card">Cartão expirado</option>
                   </select>
-                  <button type="submit" className="btn btn-sm btn-ghost w-full">Simular recusa</button>
+                  <SubmitButton className="btn btn-sm btn-ghost w-full" pendingLabel="Simulando...">Simular recusa</SubmitButton>
                 </form>
 
                 {/* Expirar reserva + cancelar. */}
                 <form action={expireCharge} className="border-t border-line pt-3">
                   <input type="hidden" name="id" value={c.id} />
-                  <button type="submit" className="btn btn-sm btn-ghost w-full">Expirar reserva (liberar horário)</button>
+                  <SubmitButton className="btn btn-sm btn-ghost w-full" pendingLabel="Expirando...">Expirar reserva (liberar horário)</SubmitButton>
                 </form>
-                <form action={cancelCharge} className="space-y-2 border-t border-line pt-3">
-                  <input type="hidden" name="id" value={c.id} />
-                  <label htmlFor="cancel-reason" className="label">Cancelar cobrança</label>
-                  <input id="cancel-reason" name="reason" type="text" required placeholder="Motivo (obrigatório)" className="input" />
-                  <button type="submit" className="btn btn-sm btn-danger-ghost w-full">Cancelar cobrança</button>
-                </form>
+                <div className="border-t border-line pt-3">
+                  <ConfirmReasonButton
+                    action={cancelCharge}
+                    fields={{ id: c.id }}
+                    triggerLabel="Cancelar cobrança"
+                    triggerClassName="btn btn-sm btn-danger-ghost w-full"
+                    title="Cancelar esta cobrança?"
+                    description={<>A cobrança deixa de valer (e é cancelada no provedor, se houver). O registro é mantido para auditoria. Informe o motivo.</>}
+                    confirmLabel="Cancelar cobrança"
+                    successMessage="Cobrança cancelada."
+                  />
+                </div>
               </div>
             ) : c.status === "paid" || c.status === "partially_refunded" ? (
               isManagement ? (
@@ -244,14 +251,14 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                         Cancelar também a consulta vinculada
                       </label>
                     ) : null}
-                    <button type="submit" className="btn btn-sm btn-danger-ghost w-full">Estornar</button>
+                    <SubmitButton className="btn btn-sm btn-danger-ghost w-full" pendingLabel="Estornando...">Estornar</SubmitButton>
                   </form>
                   {c.status === "paid" ? (
                     <form action={openDispute} className="space-y-2 border-t border-line pt-3">
                       <input type="hidden" name="id" value={c.id} />
                       <label htmlFor="dispute-reason" className="label">Registrar disputa/chargeback</label>
                       <input id="dispute-reason" name="reason" type="text" placeholder="Motivo do provedor (opcional)" className="input" />
-                      <button type="submit" className="btn btn-sm btn-ghost w-full">Abrir disputa</button>
+                      <SubmitButton className="btn btn-sm btn-ghost w-full" pendingLabel="Abrindo...">Abrir disputa</SubmitButton>
                     </form>
                   ) : null}
                 </div>

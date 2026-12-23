@@ -1,4 +1,4 @@
-import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound, redirect } from "next/navigation";
 import { requireOperator } from "@/lib/platform/auth";
 import { canOp } from "@/lib/platform/rbac";
@@ -6,6 +6,7 @@ import { getPlan } from "@/lib/platform/plans-server";
 import { FEATURE_GATES, LIMIT_FIELDS } from "@/lib/platform/plans";
 import { updatePlan } from "@/lib/platform/plan-actions";
 import { brl } from "@/lib/format";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Editar plano — Ophex" };
 
@@ -28,7 +29,7 @@ export default async function PlanEditPage({ params, searchParams }: { params: P
 
   return (
     <div className="mx-auto max-w-2xl">
-      <Link href="/operador/planos" className="text-sm font-medium text-muted hover:text-brand">← Planos</Link>
+      <BackButton fallbackHref="/operador/planos" label="Planos" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
       <h1 className="mt-3 text-lg font-semibold text-ink" data-plan-name>{plan.name}</h1>
       <p className="text-xs text-faint">{plan.key} · {brl(plan.priceCents)}/mês{plan.isDefault ? " · padrão" : ""}{plan.retiredAt ? " · aposentado" : ""}</p>
 
@@ -80,7 +81,7 @@ export default async function PlanEditPage({ params, searchParams }: { params: P
           </div>
         </section>
 
-        <button type="submit" className="btn btn-sm btn-primary">Salvar plano</button>
+        <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar plano</SubmitButton>
       </form>
     </div>
   );

@@ -12,6 +12,8 @@ import {
   AGENT_TEMPLATES,
 } from "@/lib/ai-agents";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import { IconSparkles, IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Agentes de IA" };
@@ -34,14 +36,14 @@ export default async function AgentesPage({ searchParams }: { searchParams: Prom
   for (const r of allRows) counts[r.status as "published" | "draft" | "paused"]++;
 
   const filterLink = (key: string, label: string, n: number) => (
-    <Link href={key ? `/ia/agentes?status=${key}` : "/ia/agentes"} className={`btn btn-sm ${status === key || (!status && !key) ? "btn-primary" : "btn-ghost"}`}>
+    <Link href={key ? `/ia/agentes?status=${key}` : "/ia/agentes"} aria-current={status === key || (!status && !key) || undefined} className={`btn btn-sm ${status === key || (!status && !key) ? "btn-primary" : "btn-ghost"}`}>
       {label} <span className="ml-1 text-xs opacity-70">{n}</span>
     </Link>
   );
 
   return (
     <div>
-      <PageHeader title="Agentes de IA" subtitle="Crie, teste e publique os agentes que atendem a clínica. Cada mudança é rascunho até você publicar.">
+      <PageHeader backHref="/ia" backLabel="Inteligência" title="Agentes de IA" subtitle="Crie, teste e publique os agentes que atendem a clínica. Cada mudança é rascunho até você publicar.">
         <Link href="/ia" className="btn btn-outline">Visão geral</Link>
       </PageHeader>
 
@@ -57,9 +59,9 @@ export default async function AgentesPage({ searchParams }: { searchParams: Prom
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <div className="space-y-3 lg:col-span-2">
+            <div className="stagger-cards space-y-3 lg:col-span-2">
               {rows.length === 0 ? (
-                <div className="empty"><p className="text-sm font-medium text-ink">Nenhum agente neste filtro</p></div>
+                <div className="empty"><p className="text-sm font-medium text-ink">Nenhum agente neste filtro</p><Link href="/ia/agentes" className="btn btn-sm btn-outline mt-3">Ver todos os agentes</Link></div>
               ) : rows.map((a) => {
                 const flowsOn = (a.flows ?? []).filter((f) => f.enabled).length;
                 return (
@@ -83,12 +85,21 @@ export default async function AgentesPage({ searchParams }: { searchParams: Prom
                     </div>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {a.status === "published" ? (
-                        <form action={pauseAgent}><input type="hidden" name="id" value={a.id} /><button className="btn btn-sm btn-outline">Pausar</button></form>
+                        <form action={pauseAgent}><input type="hidden" name="id" value={a.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Pausando...">Pausar</SubmitButton></form>
                       ) : (
-                        <form action={resumeAgent}><input type="hidden" name="id" value={a.id} /><button className="btn btn-sm btn-outline">{a.publishedVersion > 0 ? "Retomar" : "Continuar rascunho"}</button></form>
+                        <form action={resumeAgent}><input type="hidden" name="id" value={a.id} /><SubmitButton className="btn btn-sm btn-outline">{a.publishedVersion > 0 ? "Retomar" : "Continuar rascunho"}</SubmitButton></form>
                       )}
-                      <form action={duplicateAgent}><input type="hidden" name="id" value={a.id} /><button className="btn btn-sm btn-ghost">Duplicar</button></form>
-                      <form action={archiveAgent}><input type="hidden" name="id" value={a.id} /><button className="btn btn-sm btn-danger-ghost">Arquivar</button></form>
+                      <form action={duplicateAgent}><input type="hidden" name="id" value={a.id} /><SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Duplicando...">Duplicar</SubmitButton></form>
+                      <ConfirmSubmitButton
+                        action={archiveAgent}
+                        fields={{ id: a.id }}
+                        triggerLabel="Arquivar"
+                        triggerClassName="btn btn-sm btn-danger-ghost"
+                        title="Arquivar este agente?"
+                        description={`"${a.name}" sai do ar, é desconectado de todos os canais e deixa esta lista. Se quiser usá-lo de novo, será preciso recriá-lo e reconectar os canais.`}
+                        confirmLabel="Arquivar"
+                        successMessage={`Agente "${a.name}" arquivado.`}
+                      />
                     </div>
                   </div>
                 );
@@ -108,7 +119,7 @@ export default async function AgentesPage({ searchParams }: { searchParams: Prom
 function CreateCard() {
   return (
     <form action={createAgent} className="card card-pad space-y-2">
-      <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconSparkles className="h-4 w-4 text-accent" /> Novo agente</h3>
+      <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconSparkles className="h-4 w-4 text-[#7c3aed]" /> Novo agente</h3>
       <div><label className="label">Nome</label><input name="name" required className="input" placeholder="Ex.: Recepção WhatsApp" /></div>
       <div>
         <label className="label">Começar de</label>
@@ -118,7 +129,7 @@ function CreateCard() {
         </select>
       </div>
       <p className="text-[11px] text-faint">O agente nasce como rascunho. Nada atende pacientes até você testar e publicar.</p>
-      <button type="submit" className="btn btn-sm btn-primary w-full">Criar agente</button>
+      <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Criando...">Criar agente</SubmitButton>
     </form>
   );
 }
@@ -138,7 +149,7 @@ function FirstUse() {
             <input type="hidden" name="name" value={t.title} />
             <h3 className="text-sm font-semibold text-ink">{t.title}</h3>
             <p className="mt-1 flex-1 text-xs text-faint">{t.description}</p>
-            <button className="btn btn-sm btn-primary mt-3 w-full">Usar este modelo</button>
+            <SubmitButton className="btn btn-sm btn-primary mt-3 w-full" pendingLabel="Criando...">Usar este modelo</SubmitButton>
           </form>
         ))}
       </div>

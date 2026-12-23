@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { appointmentWaitlist, patients, users, services } from "@/db/schema";
+import { appointmentWaitlist, patients, users, services, clinics } from "@/db/schema";
 import { tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import type { CurrentUser } from "@/lib/auth";
@@ -13,6 +13,7 @@ export type WaitlistEntry = {
   patientPhone: string | null;
   doctorName: string | null;
   serviceName: string | null;
+  clinicName: string | null;
   preference: string | null;
   note: string | null;
   createdAt: Date;
@@ -29,6 +30,7 @@ export async function listWaitlist(user: CurrentUser): Promise<WaitlistEntry[]> 
       patientPhone: patients.phone,
       doctorName: users.name,
       serviceName: services.name,
+      clinicName: clinics.name,
       preference: appointmentWaitlist.preference,
       note: appointmentWaitlist.note,
       createdAt: appointmentWaitlist.createdAt,
@@ -37,6 +39,7 @@ export async function listWaitlist(user: CurrentUser): Promise<WaitlistEntry[]> 
     .innerJoin(patients, eq(appointmentWaitlist.patientId, patients.id))
     .leftJoin(users, eq(appointmentWaitlist.doctorId, users.id))
     .leftJoin(services, eq(appointmentWaitlist.serviceId, services.id))
+    .leftJoin(clinics, eq(appointmentWaitlist.clinicId, clinics.id))
     .where(
       and(
         eq(appointmentWaitlist.status, "waiting"),

@@ -1,6 +1,7 @@
 import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
-import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, clinics, appointments, encounters, payments, waConversations } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
@@ -10,8 +11,10 @@ import { apptStatusLabel, apptStatusBadge } from "@/lib/stages";
 import { getDefaultPipeline, listStages, stageLabelMap } from "@/lib/pipelines-server";
 import { colorBadge } from "@/lib/pipelines";
 import { setPatientStage, archivePatient, restorePatient } from "@/lib/actions/patients";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import MergePanel from "@/components/MergePanel";
 import TagEditor from "@/components/pacientes/TagEditor";
+import RecentPatientTracker from "@/components/pacientes/RecentPatientTracker";
 import { listTags, tagsForPatient } from "@/lib/tags";
 import { formatPhone, brl } from "@/lib/format";
 import EncounterForm from "@/components/EncounterForm";
@@ -41,6 +44,10 @@ function ageFrom(birth: string | null): number | null {
   if (m < 0 || (m === 0 && now.getDate() < b.getDate())) age--;
   return age >= 0 && age < 150 ? age : null;
 }
+
+// Teto da lista de cobranças no 360 do paciente (as mais recentes). Os totais
+// (em aberto/pago) são somados em SQL, então não dependem deste teto.
+const PAY_LIMIT = 50;
 
 export default async function PatientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cfErr?: string }> }) {
   const { id } = await params;
@@ -117,8 +124,20 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
       })
       .from(payments)
       .where(and(eq(payments.patientId, id), tenantFilter(user, payments.companyId, payments.clinicId)))
-      .orderBy(desc(payments.createdAt)),
+      .orderBy(desc(payments.createdAt))
+      .limit(PAY_LIMIT),
   ]);
+
+  // Totais em SQL (não dependem da lista paginada acima) + total p/ dica de teto.
+  const [payAgg] = await db
+    .select({
+      open: sql<number>`coalesce(sum(${payments.amountCents}) filter (where ${payments.status} = 'pending'), 0)::int`,
+      paid: sql<number>`coalesce(sum(${payments.amountCents}) filter (where ${payments.status} = 'paid'), 0)::int`,
+      total: count(),
+    })
+    .from(payments)
+    .where(and(eq(payments.patientId, id), tenantFilter(user, payments.companyId, payments.clinicId)));
+  const payTotal = payAgg?.total ?? 0;
 
   const timeline = await buildTimeline(user, id);
 
@@ -164,8 +183,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const now = new Date();
   const upcoming = [...appts].reverse().find((a) => a.startsAt > now && (a.status === "scheduled" || a.status === "confirmed"));
   const lastVisit = appts.find((a) => a.startsAt <= now && a.status === "done");
-  const openCents = pays.filter((p) => p.status === "pending").reduce((s, p) => s + p.amountCents, 0);
-  const paidCents = pays.filter((p) => p.status === "paid").reduce((s, p) => s + p.amountCents, 0);
+  const openCents = payAgg?.open ?? 0;
+  const paidCents = payAgg?.paid ?? 0;
   const shortDate = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" });
 
   const payBadge: Record<string, string> = { pending: "badge-warn", paid: "badge-success", canceled: "badge-danger" };
@@ -237,7 +256,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               <input name="holderName" defaultValue={patient.insuranceHolderName ?? ""} maxLength={120} className="input input-sm w-full" />
             </label>
             {insurerOpts.length === 0 ? <p className="text-[11px] text-faint">Nenhuma operadora cadastrada. Cadastre em Configurações › Convênios.</p> : null}
-            <button type="submit" className="btn btn-sm btn-primary">Salvar convênio</button>
+            <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar convênio</SubmitButton>
           </form>
         ) : (
           <div className="text-sm text-muted" data-insurance-readonly>
@@ -268,12 +287,12 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             {patient.archivedAt ? (
               <form action={restorePatient}>
                 <input type="hidden" name="id" value={patient.id} />
-                <button type="submit" className="btn btn-sm btn-primary">Restaurar</button>
+                <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Restaurando...">Restaurar</SubmitButton>
               </form>
             ) : (
               <form action={archivePatient}>
                 <input type="hidden" name="id" value={patient.id} />
-                <button type="submit" className="btn btn-sm btn-outline">Arquivar</button>
+                <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Arquivando...">Arquivar</SubmitButton>
               </form>
             )}
           </div>
@@ -353,14 +372,14 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
     tabs.push({ id: "financial", label: "Financeiro" });
     panels.push(
       <div key="financial">
-        <div className="mb-3 grid grid-cols-2 gap-3">
+        <div className="mb-3 grid grid-cols-2 gap-3" data-fin-summary>
           <div className="card card-pad">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Em aberto</div>
-            <div className={`mt-1 text-sm font-semibold ${openCents > 0 ? "text-warn" : "text-ink"}`}>{brl(openCents)}</div>
+            <div className={`mt-1 text-sm font-semibold ${openCents > 0 ? "text-warn" : "text-ink"}`} data-fin-open>{brl(openCents)}</div>
           </div>
           <div className="card card-pad">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Total pago</div>
-            <div className="mt-1 text-sm font-semibold text-success">{brl(paidCents)}</div>
+            <div className="mt-1 text-sm font-semibold text-success" data-fin-paid>{brl(paidCents)}</div>
           </div>
         </div>
         {pays.length === 0 ? (
@@ -368,9 +387,9 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             <p className="text-sm font-medium text-ink">Nenhuma cobrança</p>
           </div>
         ) : (
-          <ul className="space-y-2">
+          <ul className="space-y-2" data-pays-list>
             {pays.map((p) => (
-              <li key={p.id} className="card card-pad flex items-center justify-between gap-3">
+              <li key={p.id} className="card card-pad flex items-center justify-between gap-3" data-pay-row>
                 <div>
                   <div className="text-sm font-semibold text-ink">{p.description}</div>
                   <div className="text-xs text-faint">
@@ -381,6 +400,11 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 <span className={`badge ${payBadge[p.status]}`}>{payLabel[p.status]}</span>
               </li>
             ))}
+            {payTotal > PAY_LIMIT ? (
+              <li className="px-1 py-2 text-center text-[11px] text-faint" data-pays-capped>
+                Mostrando as {PAY_LIMIT} cobranças mais recentes de {payTotal}. Os totais acima consideram todas.
+              </li>
+            ) : null}
           </ul>
         )}
       </div>,
@@ -432,9 +456,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
   return (
     <div>
-      <Link href="/pacientes" className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-        <IconChevron className="h-4 w-4 rotate-180" /> Pacientes
-      </Link>
+      <RecentPatientTracker id={patient.id} name={patient.name} />
+      <BackButton fallbackHref="/pacientes" label="Pacientes" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
 
       {/* Alerta de segurança (alergias) visível a todos os perfis, inclusive o
           balcão, conforme spec 5.3/8.0. */}
@@ -466,7 +489,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           {canEditDetails ? (
             <form action={restorePatient}>
               <input type="hidden" name="id" value={patient.id} />
-              <button type="submit" className="btn btn-sm btn-outline">Restaurar</button>
+              <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Restaurando...">Restaurar</SubmitButton>
             </form>
           ) : null}
         </div>
@@ -528,7 +551,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             <option value="Fora da área de atuação" />
             <option value="Desistiu do tratamento" />
           </datalist>
-          <button type="submit" className="btn btn-sm btn-outline">Atualizar</button>
+          <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Atualizando...">Atualizar</SubmitButton>
         </form>
         {patient.lossReason && stageDefs.some((s) => s.key === patient.stage && s.kind === "lost") && (
           <p className="mt-1 text-xs text-rose-700" data-current-loss-reason>Motivo da perda: {patient.lossReason}</p>

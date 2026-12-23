@@ -43,6 +43,8 @@ export type ToolContext = {
   plan: PlanId;
   patientId: string;
   patientName: string;
+  // §1 — teto de desconto do agente (0–100%); 0 = sem desconto autorizado.
+  discountCeilingPct: number;
 };
 
 export type ToolResult = {
@@ -60,6 +62,27 @@ export type ToolResult = {
 };
 
 const agentActor = (ctx: ToolContext) => ({ id: null, name: `Agente: ${ctx.agentName}`, companyId: ctx.companyId });
+
+// §1 — Teto de desconto por agente. O agente só pode conceder um desconto até o
+// teto que o dono configurou (sem programador). Acima do teto, a cobrança é
+// BARRADA e o runtime encaminha a um humano — o agente nunca autoriza mais do que
+// o permitido. Dentro do teto, devolve o valor já com o desconto aplicado.
+function applyDiscountCeiling(
+  ctx: ToolContext,
+  call: PlannedTool,
+  baseCents: number,
+): { ok: true; amountCents: number; discountPct: number } | { ok: false; result: ToolResult } {
+  const pct = Math.max(0, Math.min(100, Math.round(call.discountPct ?? 0)));
+  if (pct === 0) return { ok: true, amountCents: baseCents, discountPct: 0 };
+  const ceiling = Math.max(0, Math.min(100, Math.round(ctx.discountCeilingPct ?? 0)));
+  if (pct > ceiling) {
+    return {
+      ok: false,
+      result: { ok: false, blocked: true, error: "Esse desconto está acima do que posso autorizar. Vou chamar a equipe para avaliar com você." },
+    };
+  }
+  return { ok: true, amountCents: Math.max(0, Math.round(baseCents * (1 - pct / 100))), discountPct: pct };
+}
 
 // Audita uma chamada de ferramenta com entradas e resultado (spec 3.7).
 async function auditTool(ctx: ToolContext, key: string, inputs: string, result: string): Promise<void> {
@@ -118,9 +141,38 @@ async function doCheckAvailability(ctx: ToolContext, call: PlannedTool): Promise
   return { ok: true, confirmation: `Tenho estes horários ${dayText}: ${labels.join(", ")}. Qual prefere?`, data: { slots: labels } };
 }
 
+const normName = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+// Resolve o serviço que o paciente quer marcar a partir da menção reconhecida
+// pela compreensão (Fase 8 §1). Sem menção que case, devolve null (marca sem
+// serviço, como antes). Serve para resolver preço e regra de pré-pagamento.
+async function resolveService(ctx: ToolContext, hint: string | null | undefined) {
+  if (!hint || hint.trim().length < 3) return null;
+  const rows = await db
+    .select({ id: services.id, name: services.name, priceCents: services.priceCents, insurancePriceCents: services.insurancePriceCents, prepayRule: services.prepayRule, durationMin: services.durationMin })
+    .from(services)
+    .where(and(eq(services.companyId, ctx.companyId), eq(services.active, true)));
+  const h = normName(hint);
+  return rows.find((r) => normName(r.name) === h || normName(r.name).includes(h) || h.includes(normName(r.name))) ?? null;
+}
+
+// Tipo de pagador do paciente (particular x convênio) e o plano, para precificar.
+async function patientPayer(ctx: ToolContext): Promise<{ payerType: "private" | "insurance"; insurancePlanId: string | null }> {
+  const rows = await db.select({ payerType: patients.payerType, insurancePlanId: patients.insurancePlanId }).from(patients).where(eq(patients.id, ctx.patientId)).limit(1);
+  return { payerType: rows[0]?.payerType ?? "private", insurancePlanId: rows[0]?.insurancePlanId ?? null };
+}
+
+// Preço aplicável: convênio usa o preço de convênio quando houver; senão o particular.
+function priceForPayer(svc: { priceCents: number; insurancePriceCents: number | null }, payerType: string): number {
+  if (payerType === "insurance" && svc.insurancePriceCents != null) return svc.insurancePriceCents;
+  return svc.priceCents;
+}
+
 // Cria uma consulta REAL respeitando a disponibilidade. Só marca um horário que
 // o motor da agenda realmente oferece (prova de que a IA não inventa): procura o
 // horário pedido entre os slots livres; se não existir, devolve alternativas.
+// §2/§3: quando o serviço exige pré-pagamento, NÃO confirma — cria a consulta
+// retida (pending_payment) + cobrança e manda o link; só o webhook confirma.
 async function doCreateAppointment(ctx: ToolContext, call: PlannedTool): Promise<ToolResult> {
   const scope: TenantScope = { companyId: ctx.companyId, clinicId: ctx.clinicId };
   const date = targetDate(call.dayOffset ?? 1);
@@ -156,9 +208,83 @@ async function doCreateAppointment(ctx: ToolContext, call: PlannedTool): Promise
     return { ok: false, error: valid.reason };
   }
 
+  const svc = await resolveService(ctx, call.serviceHint);
+  const payer = await patientPayer(ctx);
+  const prepayRequired = svc?.prepayRule === "required";
+  const baseCents = svc ? priceForPayer(svc, payer.payerType) : 0;
+  // §1 — aplica o desconto solicitado respeitando o teto do agente. Acima do
+  // teto, não cria nada: barra e encaminha a um humano.
+  const disc = applyDiscountCeiling(ctx, call, baseCents);
+  if (!disc.ok) {
+    await auditTool(ctx, "create_appointment", `desconto=${call.discountPct}% teto=${ctx.discountCeilingPct}%`, "desconto acima do teto — não criado, encaminhado");
+    return disc.result;
+  }
+  const amountCents = disc.amountCents;
+  const endsAt = new Date(start.getTime() + DEFAULT_DURATION_MIN * 60000);
+  const whenText = start.toLocaleString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const token = randomUUID().replace(/-/g, "");
+
+  // §2/§3 — PRÉ-PAGAMENTO EXIGIDO: não confirma o horário. Cria a consulta
+  // RETIDA (pending_payment) e a cobrança (Asaas), reservando o horário durante
+  // a retenção, e manda o link. A consulta só vira confirmada pelo WEBHOOK do
+  // pagamento (confirmLinkedAppointment) — nunca pelo texto da conversa.
+  if (prepayRequired && amountCents > 0 && svc) {
+    const [appt] = await db
+      .insert(appointments)
+      .values({
+        companyId: ctx.companyId,
+        clinicId: ctx.clinicId,
+        patientId: ctx.patientId,
+        doctorId: chosen.doctorId,
+        serviceId: svc.id,
+        startsAt: start,
+        endsAt,
+        status: "pending_payment",
+        bookedOnline: true,
+        publicToken: token,
+        payerType: payer.payerType,
+        insurancePlanId: payer.payerType === "insurance" ? payer.insurancePlanId : null,
+        reason: "Agendamento pela assistente virtual (pré-pagamento)",
+      })
+      .returning({ id: appointments.id });
+    const [pay] = await db
+      .insert(payments)
+      .values({
+        companyId: ctx.companyId,
+        clinicId: ctx.clinicId,
+        patientId: ctx.patientId,
+        appointmentId: appt.id,
+        description: `${svc.name} (via assistente virtual)`,
+        amountCents,
+        method: "pix",
+        status: "pending",
+        sentAt: new Date(),
+        sentChannel: "whatsapp",
+        sentResult: "Link gerado pela assistente virtual; confirmação do pagamento é feita pelo webhook do provedor.",
+      })
+      .returning({ id: payments.id });
+    const charge = await createProviderCharge({ companyId: ctx.companyId, paymentId: pay.id, method: "pix", amountCents, dueDate: null, description: `${svc.name} (via assistente virtual)`, customerName: ctx.patientName });
+    await logContactEvent({
+      companyId: ctx.companyId,
+      clinicId: ctx.clinicId,
+      patientId: ctx.patientId,
+      actor: { id: null, name: `Agente: ${ctx.agentName}` },
+      kind: "lifecycle",
+      detail: `Horário ${whenText} reservado para ${svc.name}, aguardando pagamento antecipado de ${formatBRL(amountCents)}.`,
+    });
+    await auditTool(ctx, "create_appointment", `paciente=${ctx.patientName} horário=${start.toISOString()} serviço=${svc.name}`, `consulta retida ${appt.id} (pending_payment) aguardando pagamento`);
+    await auditTool(ctx, "generate_payment_link", `paciente=${ctx.patientName} valor=${amountCents}`, `cobrança pendente criada ${pay.id}${charge.ok ? ` · link ${charge.invoiceUrl}` : ""}`);
+    const linkLine = charge.ok && charge.invoiceUrl ? ` Segue o link para pagar: ${charge.invoiceUrl}` : " Em instantes você recebe o link.";
+    return {
+      ok: true,
+      confirmation: `Para garantir ${whenText} preciso do pagamento antecipado de ${formatBRL(amountCents)} via PIX.${linkLine} Assim que o pagamento for confirmado, sua consulta estará marcada.`,
+      data: { appointmentId: appt.id, startsAt: start.toISOString(), status: "pending_payment", held: true, paymentId: pay.id, amountCents, invoiceUrl: charge.ok ? charge.invoiceUrl : null },
+    };
+  }
+
+  // Sem pré-pagamento exigido: marca direto (confirmada ou a confirmar).
   const clinicRow = await db.select({ onlineAutoConfirm: clinics.onlineAutoConfirm }).from(clinics).where(eq(clinics.id, ctx.clinicId)).limit(1);
   const autoConfirm = clinicRow[0]?.onlineAutoConfirm ?? false;
-  const token = randomUUID().replace(/-/g, "");
   const [appt] = await db
     .insert(appointments)
     .values({
@@ -166,12 +292,14 @@ async function doCreateAppointment(ctx: ToolContext, call: PlannedTool): Promise
       clinicId: ctx.clinicId,
       patientId: ctx.patientId,
       doctorId: chosen.doctorId,
-      serviceId: null,
+      serviceId: svc?.id ?? null,
       startsAt: start,
-      endsAt: new Date(start.getTime() + DEFAULT_DURATION_MIN * 60000),
+      endsAt,
       status: autoConfirm ? "confirmed" : "scheduled",
       bookedOnline: true,
       publicToken: token,
+      payerType: payer.payerType,
+      insurancePlanId: payer.payerType === "insurance" ? payer.insurancePlanId : null,
       reason: "Agendamento pela assistente virtual",
     })
     .returning({ id: appointments.id });
@@ -186,7 +314,6 @@ async function doCreateAppointment(ctx: ToolContext, call: PlannedTool): Promise
   });
   await auditTool(ctx, "create_appointment", `paciente=${ctx.patientName} horário=${start.toISOString()}`, `consulta criada ${appt.id} (${autoConfirm ? "confirmada" : "solicitada"})`);
 
-  const whenText = start.toLocaleString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   return {
     ok: true,
     confirmation: autoConfirm
@@ -383,19 +510,32 @@ async function doCreateTask(ctx: ToolContext, message: string): Promise<ToolResu
 // Sem valor determinável → não cria cobrança, passa para humano. Cria uma
 // cobrança PENDENTE (PIX); o envio real do link e a confirmação por webhook são
 // da Fase 4 (Asaas) — aqui a cobrança já fica rastreável no financeiro.
-async function doGeneratePaymentLink(ctx: ToolContext): Promise<ToolResult> {
+async function doGeneratePaymentLink(ctx: ToolContext, call: PlannedTool): Promise<ToolResult> {
   const appt = await nextUpcomingAppt(ctx);
   let amountCents = 0;
   let appointmentId: string | null = null;
   if (appt) {
     appointmentId = appt.id;
     const svc = await db
-      .select({ price: services.priceCents })
+      .select({ price: services.priceCents, insurancePrice: services.insurancePriceCents })
       .from(appointments)
       .innerJoin(services, eq(appointments.serviceId, services.id))
       .where(eq(appointments.id, appt.id))
       .limit(1);
-    amountCents = svc[0]?.price ?? 0;
+    if (svc[0]) {
+      // §2 valor correto: convênio usa o preço de convênio quando houver.
+      const payer = await patientPayer(ctx);
+      amountCents = payer.payerType === "insurance" && svc[0].insurancePrice != null ? svc[0].insurancePrice : svc[0].price;
+    }
+  }
+  // §1 — desconto respeitando o teto do agente (acima do teto: barra e encaminha).
+  if (amountCents > 0) {
+    const disc = applyDiscountCeiling(ctx, call, amountCents);
+    if (!disc.ok) {
+      await auditTool(ctx, "generate_payment_link", `desconto=${call.discountPct}% teto=${ctx.discountCeilingPct}%`, "desconto acima do teto — encaminhado");
+      return disc.result;
+    }
+    amountCents = disc.amountCents;
   }
   if (amountCents <= 0) {
     await auditTool(ctx, "generate_payment_link", `paciente=${ctx.patientName}`, "sem valor confirmado — encaminhado");
@@ -473,7 +613,7 @@ export async function executeAgentTool(ctx: ToolContext, call: PlannedTool, mess
     case "move_stage":
       return doMoveStage(ctx);
     case "generate_payment_link":
-      return doGeneratePaymentLink(ctx);
+      return doGeneratePaymentLink(ctx, call);
     case "create_task":
       return doCreateTask(ctx, message);
     case "handoff_human":

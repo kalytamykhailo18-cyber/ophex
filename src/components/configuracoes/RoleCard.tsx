@@ -4,6 +4,10 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { createRole, updateRole, deleteRole, type RoleState } from "@/lib/actions/roles";
 import { CAPABILITY_LABELS, type Capability } from "@/lib/rbac";
 import CapabilityPicker from "./CapabilityPicker";
+import { useToast } from "@/components/ui/Toast";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import { IconPlus, IconShield } from "@/components/icons";
 
 type CustomRole = { id: string; name: string; capabilities: string[]; memberCount: number };
@@ -11,24 +15,32 @@ type CustomRole = { id: string; name: string; capabilities: string[]; memberCoun
 // Um mesmo componente serve para criar (sem `role`) e para editar (com `role`).
 export default function RoleCard({ role }: { role?: CustomRole }) {
   const editing = !!role;
-  const [state, action, pending] = useActionState<RoleState, FormData>(
+  const [state, action] = useActionState<RoleState, FormData>(
     editing ? updateRole : createRole,
     undefined,
   );
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open, ref);
+  const toast = useToast();
+  const lastShown = useRef<RoleState>(undefined);
 
   useEffect(() => {
-    if (state?.ok) {
+    if (!state || state === lastShown.current) return;
+    lastShown.current = state;
+    if (state.ok) {
+      toast.success(editing ? "Papel atualizado." : "Papel criado.");
       setOpen(false);
       if (!editing) ref.current?.reset();
+    } else if (state.error) {
+      toast.error(state.error);
     }
-  }, [state, editing]);
+  }, [state, editing, toast]);
 
   // Modo criar, recolhido.
   if (!editing && !open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-primary">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-primary">
         <IconPlus className="h-4 w-4" /> Novo papel personalizado
       </button>
     );
@@ -66,25 +78,25 @@ export default function RoleCard({ role }: { role?: CustomRole }) {
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <button onClick={() => setOpen(true)} className="btn btn-outline">
+            <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-outline">
               Editar
             </button>
-            <form
+            <ConfirmSubmitButton
               action={deleteRole}
-              onSubmit={(e) => {
-                if (
-                  !confirm(
-                    "Excluir este papel? Quem o utiliza voltará às permissões padrão do cargo.",
-                  )
+              fields={{ id: role!.id }}
+              triggerLabel="Excluir"
+              triggerClassName="btn btn-outline text-danger"
+              title="Excluir este papel?"
+              description={
+                role!.memberCount === 0 ? (
+                  <>O papel <strong>{role!.name}</strong> será removido. Nenhum membro usa este papel no momento.</>
+                ) : (
+                  <>O papel <strong>{role!.name}</strong> será removido e {role!.memberCount === 1 ? "1 membro voltará" : `${role!.memberCount} membros voltarão`} às permissões padrão do cargo. Esta ação não pode ser desfeita.</>
                 )
-                  e.preventDefault();
-              }}
-            >
-              <input type="hidden" name="id" value={role!.id} />
-              <button type="submit" className="btn btn-outline text-danger">
-                Excluir
-              </button>
-            </form>
+              }
+              confirmLabel="Excluir papel"
+              successMessage="Papel excluído."
+            />
           </div>
         </div>
       </div>
@@ -93,7 +105,7 @@ export default function RoleCard({ role }: { role?: CustomRole }) {
 
   // Formulário aberto (criar ou editar).
   return (
-    <form ref={ref} action={action} className="card card-pad space-y-4">
+    <form ref={panelRef} action={action} className="card card-pad space-y-4">
       {editing ? <input type="hidden" name="id" value={role!.id} /> : null}
       <div className="flex items-center gap-2">
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand">
@@ -117,14 +129,10 @@ export default function RoleCard({ role }: { role?: CustomRole }) {
 
       <CapabilityPicker selected={role?.capabilities ?? []} />
 
-      {state?.error ? (
-        <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>
-      ) : null}
-
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-primary">
-          {pending ? "Salvando..." : editing ? "Salvar alterações" : "Criar papel"}
-        </button>
+        <SubmitButton className="btn btn-primary" pendingLabel="Salvando...">
+          {editing ? "Salvar alterações" : "Criar papel"}
+        </SubmitButton>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-outline">
           Cancelar
         </button>

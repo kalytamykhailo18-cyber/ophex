@@ -15,6 +15,8 @@ import {
   RuleDeleteButton,
 } from "@/components/configuracoes/AvailabilityForms";
 import { deleteTimeBlock, deleteHoliday, deleteRoom } from "@/lib/actions/availability";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Disponibilidade" };
 
@@ -206,7 +208,7 @@ export default async function DisponibilidadePage({
                     ) : (
                       <form action={deleteTimeBlock} className="inline">
                         <input type="hidden" name="id" value={bk.id} />
-                        <button type="submit" aria-label="Remover bloqueio" className="text-faint hover:text-danger">×</button>
+                        <SubmitButton aria-label="Remover bloqueio" className="text-faint hover:text-danger" pendingLabel="×">×</SubmitButton>
                       </form>
                     )}
                   </li>
@@ -262,7 +264,7 @@ export default async function DisponibilidadePage({
                     <span className="text-sm text-ink">{h.date.split("-").reverse().join("/")} · {h.name}</span>
                     <form action={deleteHoliday} className="inline">
                       <input type="hidden" name="id" value={h.id} />
-                      <button type="submit" aria-label="Remover feriado" className="text-faint hover:text-danger">×</button>
+                      <SubmitButton aria-label="Remover feriado" className="text-faint hover:text-danger" pendingLabel="×">×</SubmitButton>
                     </form>
                   </li>
                 ))}
@@ -282,10 +284,23 @@ export default async function DisponibilidadePage({
                 {roomList.map((rm) => (
                   <li key={rm.id} className="flex items-center justify-between gap-3 rounded-lg bg-surface-2 px-3 py-2">
                     <span className="text-sm text-ink">{rm.name}</span>
-                    <form action={deleteRoom} className="inline">
-                      <input type="hidden" name="id" value={rm.id} />
-                      <button type="submit" aria-label="Remover sala" className="text-faint hover:text-danger">×</button>
-                    </form>
+                    <ConfirmSubmitButton
+                      action={deleteRoom}
+                      fields={{ id: rm.id }}
+                      triggerLabel="×"
+                      triggerClassName="text-faint hover:text-danger"
+                      triggerProps={{ "aria-label": `Remover sala ${rm.name}` }}
+                      title="Remover esta sala?"
+                      description={
+                        <>
+                          A sala <strong>{rm.name}</strong> será removida. As
+                          consultas já marcadas nela não são apagadas, mas ficam
+                          sem sala e precisarão ser realocadas na agenda.
+                        </>
+                      }
+                      confirmLabel="Remover sala"
+                      successMessage="Sala removida."
+                    />
                   </li>
                 ))}
               </ul>

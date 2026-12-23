@@ -8,6 +8,9 @@ import { listStockItems, listStockMovements } from "@/lib/stock-server";
 import { createStockItem, updateStockItem, recordStockMovement } from "@/lib/actions/stock";
 import { MOVEMENT_KINDS, movementKindLabel, isLowStock, deltaLabel, canManageStock } from "@/lib/stock";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { IconGrid } from "@/components/icons";
+import FilterLink from "@/components/relatorios/FilterLink";
 
 export const metadata = { title: "Estoque e materiais" };
 
@@ -30,7 +33,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
   const selectedId = user.clinicId ?? (sp.clinic && clinicList.some((c) => c.id === sp.clinic) ? sp.clinic : clinicList[0]?.id);
   if (!selectedId) {
     return (
-      <div><PageHeader title="Estoque e materiais" subtitle="Materiais da clínica e seu consumo." /><div className="card p-6 text-sm opacity-70">Nenhuma clínica no seu acesso.</div></div>
+      <div><PageHeader Icon={IconGrid} iconColor="#ea580c" title="Estoque e materiais" subtitle="Materiais da clínica e seu consumo." /><div className="card p-6 text-sm opacity-70">Nenhuma clínica no seu acesso.</div></div>
     );
   }
 
@@ -40,7 +43,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Estoque e materiais" subtitle="Controle os materiais da clínica, registre entradas e saídas e acompanhe o consumo dos procedimentos.">
+      <PageHeader Icon={IconGrid} iconColor="#ea580c" title="Estoque e materiais" subtitle="Controle os materiais da clínica, registre entradas e saídas e acompanhe o consumo dos procedimentos.">
         <div className="flex items-center gap-2">
           <a href={`/configuracoes/estoque/export?clinic=${selectedId}`} className="btn btn-sm btn-outline">Exportar CSV</a>
           <Link href="/configuracoes" className="btn btn-sm btn-ghost">Administração</Link>
@@ -51,7 +54,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
           <span className="opacity-50">Clínica:</span>
           {clinicList.map((c) => (
-            <Link key={c.id} href={`/configuracoes/estoque?clinic=${c.id}`} className={`rounded px-2 py-0.5 ${selectedId === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+            <FilterLink key={c.id} href={`/configuracoes/estoque?clinic=${c.id}`} active={selectedId === c.id}>{c.name}</FilterLink>
           ))}
         </div>
       )}
@@ -87,7 +90,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                   </label>
                   <label className="text-xs">Qtd.<input name="amount" type="number" min="0" className="input input-xs ml-1 w-20" /></label>
                   <input name="reason" placeholder="Motivo (obrigatório no ajuste)" className="input input-xs w-48" />
-                  <button type="submit" className="btn btn-xs btn-outline">Lançar</button>
+                  <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Lançando...">Lançar</SubmitButton>
                 </form>
                 {/* Editar */}
                 <details className="mt-2">
@@ -99,7 +102,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                     <label>Nível mínimo<input name="lowStockThreshold" type="number" min="0" defaultValue={i.lowStockThreshold} className="input input-xs w-full" /></label>
                     <label>Fornecedor<input name="supplier" defaultValue={i.supplier ?? ""} className="input input-xs w-full" /></label>
                     <label className="col-span-2 flex items-center gap-1.5"><input type="checkbox" name="active" defaultChecked={i.active} /> Ativo</label>
-                    <button type="submit" className="btn btn-xs btn-primary col-span-2 justify-self-start">Salvar item</button>
+                    <SubmitButton className="btn btn-xs btn-primary col-span-2 justify-self-start" pendingLabel="Salvando...">Salvar item</SubmitButton>
                   </form>
                 </details>
               </div>
@@ -120,18 +123,18 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
             <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">Nível mínimo</span><input name="lowStockThreshold" type="number" min="0" defaultValue={0} className="input input-sm w-full" /></label>
             <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">Fornecedor</span><input name="supplier" className="input input-sm w-full" /></label>
           </div>
-          <button type="submit" className="btn btn-sm btn-primary w-full">Adicionar item</button>
+          <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Adicionando...">Adicionar item</SubmitButton>
           <p className="text-[11px] opacity-50">O consumo lançado nos procedimentos baixa o estoque automaticamente e aparece no histórico.</p>
         </form>
       </div>
 
       {/* Histórico */}
-      <section className="mt-8">
-        <h2 className="mb-2 text-sm font-semibold">Movimentações recentes</h2>
+      <section className="mt-8" aria-labelledby="estoque-mov-h">
+        <h2 id="estoque-mov-h" className="mb-2 text-sm font-semibold">Movimentações recentes</h2>
         {movements.length === 0 ? (
           <p className="text-sm opacity-60">Sem movimentações ainda.</p>
         ) : (
-          <div className="card overflow-hidden">
+          <div className="card overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="text-left text-xs opacity-60"><th className="p-3 font-medium">Item</th><th className="p-3 font-medium">Tipo</th><th className="p-3 text-right font-medium">Qtd.</th><th className="p-3 text-right font-medium">Saldo</th><th className="p-3 font-medium">Motivo</th><th className="p-3 font-medium">Por</th><th className="p-3 font-medium">Quando</th></tr></thead>
               <tbody>

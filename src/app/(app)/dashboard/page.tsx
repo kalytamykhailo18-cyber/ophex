@@ -18,6 +18,7 @@ import { colorDot } from "@/lib/pipelines";
 import type { TileKey } from "@/lib/dashboard";
 import PageHeader from "@/components/PageHeader";
 import PlatformUpdates from "@/components/PlatformUpdates";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import {
   IconCalendar,
   IconClock,
@@ -155,7 +156,7 @@ export default async function DashboardPage() {
 
   return (
     <div>
-      <PageHeader title={`Olá, ${user.name.split(" ")[0]}`} subtitle="Resumo do dia e do funil da clínica.">
+      <PageHeader Icon={IconGrid} iconColor="#4f46e5" title={`Olá, ${user.name.split(" ")[0]}`} subtitle="Resumo do dia e do funil da clínica.">
         <Link href="/dashboard/personalizar" className="btn btn-sm btn-ghost">
           <IconGrid className="h-4 w-4" /> Personalizar
         </Link>
@@ -317,10 +318,10 @@ function QuickAction({ status, id }: { status: ApptStatus; id: string }) {
     <form action={setAppointmentStatus}>
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="status" value={next.status} />
-      <button type="submit" className="btn btn-sm btn-outline">
+      <SubmitButton className="btn btn-sm btn-outline" pendingLabel={next.label}>
         <IconCheck className="h-4 w-4" />
         <span className="hidden sm:inline">{next.label}</span>
-      </button>
+      </SubmitButton>
     </form>
   );
 }

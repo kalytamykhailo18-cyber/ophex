@@ -7,6 +7,7 @@ import { requireUser, requireCap } from "@/lib/guard";
 import { createDocTemplate, updateDocTemplate, setDocTemplateActive } from "@/lib/actions/clinical-documents";
 import { docKindLabel, type DocKind } from "@/lib/clinical-documents";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Modelos de documentos" };
 
@@ -29,9 +30,7 @@ export default async function ModelosDocumentosPage({ searchParams }: { searchPa
 
   return (
     <div data-doc-templates>
-      <PageHeader title="Modelos de documentos" subtitle="Atestados, declarações e relatórios a partir de modelos editáveis.">
-        <Link href="/configuracoes" className="btn btn-outline">Administração</Link>
-      </PageHeader>
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Modelos de documentos" subtitle="Atestados, declarações e relatórios a partir de modelos editáveis." />
 
       {err === "dados" ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">Informe o título e o corpo do modelo.</p> : null}
 
@@ -54,7 +53,7 @@ export default async function ModelosDocumentosPage({ searchParams }: { searchPa
           </label>
           <p className="text-xs text-faint">Marcadores: {"{{paciente}}"}, {"{{data}}"}, {"{{profissional}}"}, {"{{clinica}}"} são preenchidos ao emitir. Outros marcadores ficam no texto para o profissional completar.</p>
           <div className="flex gap-2">
-            <button type="submit" className="btn btn-sm btn-primary" data-template-save>{editing ? "Salvar modelo" : "Criar modelo"}</button>
+            <SubmitButton className="btn btn-sm btn-primary" pendingLabel={editing ? "Salvando..." : "Criando..."} data-template-save>{editing ? "Salvar modelo" : "Criar modelo"}</SubmitButton>
             {editing ? <Link href="/configuracoes/modelos-documentos" className="btn btn-sm btn-ghost">Cancelar</Link> : null}
           </div>
         </form>
@@ -79,7 +78,7 @@ export default async function ModelosDocumentosPage({ searchParams }: { searchPa
                 <form action={setDocTemplateActive}>
                   <input type="hidden" name="id" value={t.id} />
                   <input type="hidden" name="active" value={t.active ? "false" : "true"} />
-                  <button type="submit" className="btn btn-sm btn-ghost" data-template-toggle>{t.active ? "Arquivar" : "Reativar"}</button>
+                  <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Salvando..." data-template-toggle>{t.active ? "Arquivar" : "Reativar"}</SubmitButton>
                 </form>
               </div>
             </div>

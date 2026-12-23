@@ -44,7 +44,7 @@ export default async function ConversoesPage() {
 
   return (
     <div>
-      <PageHeader title="Conversões enviadas à Meta" subtitle="Eventos de atribuição de anúncios (Conversions API)." />
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Conversões enviadas à Meta" subtitle="Eventos de atribuição de anúncios (Conversions API)." />
 
       <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted" data-capi-connected={connected ? "yes" : "no"}>
         {connected
@@ -56,7 +56,7 @@ export default async function ConversoesPage() {
       {rows.length === 0 ? (
         <div className="empty"><p className="text-sm font-medium text-ink">Nenhum evento ainda</p><p className="text-xs text-muted">Os eventos de conversão aparecem aqui conforme acontecem.</p></div>
       ) : (
-        <div className="card overflow-hidden">
+        <div className="card overflow-x-auto">
           <table className="w-full text-sm" data-capi-events>
             <thead className="bg-surface-2 text-left text-xs text-muted">
               <tr><th className="p-3">Evento</th><th className="p-3">Contato</th><th className="p-3">Valor</th><th className="p-3">Situação</th><th className="p-3">Quando</th></tr>

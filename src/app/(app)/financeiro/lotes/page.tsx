@@ -1,12 +1,14 @@
 import Link from "next/link";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { tissBatches, tissGuides, insurers } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { brl } from "@/lib/format";
 import { createBatch } from "@/lib/actions/tiss-batches";
 import PageHeader from "@/components/PageHeader";
-import { IconArrowRight } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import LinkPending from "@/components/ui/LinkPending";
+import { IconArrowRight, IconWallet } from "@/components/icons";
 
 export const metadata = { title: "Lotes de convênio" };
 
@@ -14,11 +16,18 @@ const MANAGEMENT = new Set(["owner", "admin", "manager"]);
 const statusLabel: Record<string, string> = { open: "Aberto", sent: "Enviado", settled: "Conciliado", cancelled: "Cancelado" };
 const statusBadge: Record<string, string> = { open: "badge-muted", sent: "badge-warn", settled: "badge-success", cancelled: "badge-danger" };
 
-export default async function LotesPage({ searchParams }: { searchParams: Promise<{ err?: string }> }) {
+const PAGE_SIZE = 25;
+
+export default async function LotesPage({ searchParams }: { searchParams: Promise<{ err?: string; pg?: string }> }) {
   const user = await requireUser();
   await requireCap(user, "finance.view");
   const isManagement = MANAGEMENT.has(user.role);
-  const { err } = await searchParams;
+  const { err, pg } = await searchParams;
+
+  const batchWhere = tenantFilter(user, tissBatches.companyId, tissBatches.clinicId);
+  const [{ n: totalBatches } = { n: 0 }] = await db.select({ n: count() }).from(tissBatches).where(batchWhere);
+  const pageCount = Math.max(1, Math.ceil(totalBatches / PAGE_SIZE));
+  const page = Math.min(Math.max(1, Number(pg) || 1), pageCount);
 
   const rows = await db
     .select({
@@ -32,8 +41,13 @@ export default async function LotesPage({ searchParams }: { searchParams: Promis
       createdAt: tissBatches.createdAt,
     })
     .from(tissBatches)
-    .where(tenantFilter(user, tissBatches.companyId, tissBatches.clinicId))
-    .orderBy(desc(tissBatches.number));
+    .where(batchWhere)
+    .orderBy(desc(tissBatches.number))
+    .limit(PAGE_SIZE)
+    .offset((page - 1) * PAGE_SIZE);
+  const rangeFrom = totalBatches === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const rangeTo = Math.min(page * PAGE_SIZE, totalBatches);
+  const pageHref = (n: number) => `/financeiro/lotes${n > 1 ? `?pg=${n}` : ""}`;
 
   // Operadoras com guias emitidas e ainda sem lote (prontas para faturar).
   const ready = await db
@@ -47,7 +61,7 @@ export default async function LotesPage({ searchParams }: { searchParams: Promis
 
   return (
     <div>
-      <PageHeader title="Lotes de convênio" subtitle="Agrupe as guias emitidas por operadora e concilie o pagamento.">
+      <PageHeader Icon={IconWallet} iconColor="#0369a1" title="Lotes de convênio" subtitle="Agrupe as guias emitidas por operadora e concilie o pagamento.">
         <Link href="/financeiro/guias" className="btn btn-outline">Ver guias</Link>
       </PageHeader>
 
@@ -68,16 +82,21 @@ export default async function LotesPage({ searchParams }: { searchParams: Promis
                   ))}
                 </select>
               </label>
-              <button type="submit" className="btn btn-sm btn-primary" data-batch-produce-submit>Produzir lote</button>
+              <SubmitButton className="btn btn-sm btn-primary" data-batch-produce-submit pendingLabel="Produzindo...">Produzir lote</SubmitButton>
             </form>
           )}
         </div>
       ) : null}
 
+      {totalBatches > PAGE_SIZE ? (
+        <div className="mb-2 flex items-center justify-end">
+          <span className="text-xs text-faint" data-batches-range>{rangeFrom}–{rangeTo} de {totalBatches}</span>
+        </div>
+      ) : null}
       {rows.length === 0 ? (
         <div className="card card-pad text-sm text-muted">Nenhum lote ainda.</div>
       ) : (
-        <div className="card overflow-hidden">
+        <div className="card overflow-x-auto">
           <table className="w-full text-sm" data-batches-table>
             <thead>
               <tr className="border-b border-line text-left text-xs text-faint">
@@ -106,6 +125,17 @@ export default async function LotesPage({ searchParams }: { searchParams: Promis
           </table>
         </div>
       )}
+      {pageCount > 1 ? (
+        <nav className="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="Paginação de lotes" data-batches-pagination>
+          {page > 1 ? (
+            <Link href={pageHref(page - 1)} className="btn btn-sm btn-outline" data-page-prev>Anteriores<LinkPending /></Link>
+          ) : <span />}
+          <span className="text-xs text-faint">Página {page} de {pageCount}</span>
+          {page < pageCount ? (
+            <Link href={pageHref(page + 1)} className="btn btn-sm btn-outline" data-page-next>Próximos<LinkPending /></Link>
+          ) : <span />}
+        </nav>
+      ) : null}
     </div>
   );
 }

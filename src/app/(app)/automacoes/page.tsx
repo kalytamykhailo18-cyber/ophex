@@ -22,6 +22,7 @@ import {
   archiveAutomation,
 } from "@/lib/actions/automations";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { IconBolt, IconClock, IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Automações" };
@@ -61,6 +62,7 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
   const filterLink = (key: string, label: string) => (
     <Link
       href={key === "errors" ? "/automacoes?errors=1" : key ? `/automacoes?status=${key}` : "/automacoes"}
+      aria-current={((key === "errors" && onlyErrors) || (key !== "errors" && statusF === (key || undefined) && !onlyErrors) || (!key && !statusF && !onlyErrors)) || undefined}
       className={`btn btn-sm ${(key === "errors" && onlyErrors) || (key !== "errors" && statusF === (key || undefined) && !onlyErrors) || (!key && !statusF && !onlyErrors) ? "btn-primary" : "btn-ghost"}`}
     >
       {label}
@@ -69,7 +71,7 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
 
   return (
     <div>
-      <PageHeader title="Automações" subtitle="Fluxos automáticos em linguagem de clínica: um gatilho, condições opcionais e ações. Monte como rascunho, teste e ative.">
+      <PageHeader Icon={IconBolt} iconColor="#d97706" title="Automações" subtitle="Fluxos automáticos em linguagem de clínica: um gatilho, condições opcionais e ações. Monte como rascunho, teste e ative.">
         <Link href="/automacoes/execucoes" className="btn btn-sm btn-outline">Execuções</Link>
         <span className="text-sm opacity-60">{counts.all} automação(ões)</span>
       </PageHeader>
@@ -84,20 +86,20 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
               <input type="hidden" name="template" value={t.key} />
               <p className="text-sm font-semibold">{t.name}</p>
               <p className="mt-1 text-xs opacity-70">{t.description}</p>
-              <button type="submit" className="btn btn-sm btn-outline mt-2">Usar este modelo</button>
+              <SubmitButton className="btn btn-sm btn-outline mt-2" pendingLabel="Criando...">Usar este modelo</SubmitButton>
             </form>
           ))}
         </div>
         <form action={createBlankAutomation} className="mt-4 flex flex-wrap items-end gap-2 border-t border-black/10 pt-4">
           <input name="name" placeholder="Nome da automação em branco" className="input input-sm w-64" />
-          <button type="submit" className="btn btn-sm btn-ghost">Criar em branco</button>
+          <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Criando...">Criar em branco</SubmitButton>
         </form>
       </div>
 
       {/* Lembretes (presets simples, separados dos fluxos) */}
       <Link href="/automacoes/lembretes" className="card mt-4 flex items-center justify-between gap-3 p-4 hover:bg-black/[0.02]">
         <div className="flex items-center gap-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-50 text-brand"><IconClock className="h-5 w-5" /></span>
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ backgroundColor: "#d977061a", color: "#d97706" }}><IconClock className="h-5 w-5" /></span>
           <div>
             <p className="text-sm font-semibold">Lembretes</p>
             <p className="text-xs opacity-70">Consulta, retorno e aniversário. Horário, canal e mensagem, com confirmação por um toque.</p>
@@ -132,7 +134,7 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
       )}
 
       {/* Lista */}
-      <div className="mt-4 space-y-3">
+      <div className="stagger-cards mt-4 space-y-3">
         {visible.length === 0 ? (
           <div className="card p-8 text-center">
             <IconBolt className="mx-auto mb-2 h-6 w-6 opacity-40" />
@@ -145,7 +147,7 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-50 text-brand"><IconBolt className="h-4 w-4" /></span>
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg" style={{ backgroundColor: "#d977061a", color: "#d97706" }}><IconBolt className="h-4 w-4" /></span>
                     <Link href={`/automacoes/${a.id}`} className="font-semibold hover:underline">{a.name}</Link>
                     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusBadge[a.status]}`}>{statusLabel[a.status]}</span>
                     {health.hasErrors && <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs text-red-800">{health.failures} erro(s)</span>}
@@ -162,17 +164,17 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
                     <form action={setAutomationStatus}>
                       <input type="hidden" name="id" value={a.id} />
                       <input type="hidden" name="status" value={a.status === "active" ? "paused" : "active"} />
-                      <button type="submit" className="btn btn-sm btn-ghost">{a.status === "active" ? "Pausar" : "Ativar"}</button>
+                      <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="...">{a.status === "active" ? "Pausar" : "Ativar"}</SubmitButton>
                     </form>
                   )}
                   <form action={duplicateAutomation}>
                     <input type="hidden" name="id" value={a.id} />
-                    <button type="submit" className="btn btn-sm btn-ghost">Duplicar</button>
+                    <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Duplicando...">Duplicar</SubmitButton>
                   </form>
                   {a.status !== "archived" && (
                     <form action={archiveAutomation}>
                       <input type="hidden" name="id" value={a.id} />
-                      <button type="submit" className="btn btn-sm btn-ghost">Arquivar</button>
+                      <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Arquivando...">Arquivar</SubmitButton>
                     </form>
                   )}
                   <Link href={`/automacoes/${a.id}`} className="btn btn-sm btn-outline">Abrir <IconArrowRight className="h-4 w-4" /></Link>

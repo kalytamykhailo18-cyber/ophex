@@ -34,7 +34,7 @@ function brl(cents: number) {
 
 function ErrorBanner({ state }: { state: OnbState }) {
   if (!state?.error) return null;
-  return <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>;
+  return <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>;
 }
 
 // Botões de navegação entre passos (Voltar / Pular / Continuar), server-driven.

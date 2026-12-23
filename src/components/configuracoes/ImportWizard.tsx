@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { parseCsv } from "@/lib/csv";
 import { IMPORT_TYPES, importSpec, guessMapping, type ImportType } from "@/lib/import-spec";
 import { runImport, type ImportResult } from "@/lib/actions/import";
+import { useToast } from "@/components/ui/Toast";
 
 const STEPS = ["Arquivo", "Mapear colunas", "Conferir", "Confirmar"];
 
@@ -18,6 +19,8 @@ export default function ImportWizard() {
   const [result, setResult] = useState<ImportResult | null>(null);
   const [pending, startTransition] = useTransition();
   const fileRef = useRef<HTMLInputElement>(null);
+  const toast = useToast();
+  const shownResult = useRef<ImportResult | null>(null);
 
   const spec = importSpec(type)!;
 
@@ -26,7 +29,27 @@ export default function ImportWizard() {
     if (toType) setType(toType);
     setFileName(""); setHeaders([]); setRows([]); setMapping({}); setParseError(null); setResult(null);
     if (fileRef.current) fileRef.current.value = "";
+    shownResult.current = null;
   }
+
+  // Avisa por toast assim que o resultado chega (uma vez por importação).
+  useEffect(() => {
+    if (!result || shownResult.current === result) return;
+    shownResult.current = result;
+    if (!result.ok) {
+      toast.error(result.error || "Não foi possível importar o arquivo.");
+      return;
+    }
+    const added = result.imported ?? 0;
+    const ignored = result.skipped?.length ?? 0;
+    const failed = result.failed?.length ?? 0;
+    const parts = [`${added} ${added === 1 ? "registro adicionado" : "registros adicionados"}`];
+    if (ignored > 0) parts.push(`${ignored} ignorado${ignored === 1 ? "" : "s"}`);
+    if (failed > 0) parts.push(`${failed} com erro`);
+    const msg = `Importação concluída: ${parts.join(", ")}.`;
+    if (failed > 0) toast.error(msg);
+    else toast.success(msg);
+  }, [result, toast]);
 
   async function onFile(file: File | undefined) {
     setParseError(null);
@@ -65,10 +88,14 @@ export default function ImportWizard() {
   }, [rows, mapping, spec]);
 
   function doImport() {
+    if (pending) return;
+    // Mostra o estado "Importando..." na hora do clique e impede reenvio duplo.
+    setResult(null);
+    shownResult.current = null;
+    setStep(4);
     startTransition(async () => {
       const res = await runImport({ type, mapping, rows });
       setResult(res);
-      setStep(4);
     });
   }
 
@@ -90,7 +117,7 @@ export default function ImportWizard() {
           const done = step > n;
           const cur = step === n;
           return (
-            <li key={s} className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] ${cur ? "bg-brand text-white" : done ? "bg-brand-50 text-brand" : "bg-surface-2 text-faint"}`}>
+            <li key={s} aria-current={cur ? "step" : undefined} className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] ${cur ? "bg-brand text-white" : done ? "bg-brand-50 text-brand" : "bg-surface-2 text-faint"}`}>
               <span className="flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px]">{n}</span>
               {s}
             </li>
@@ -117,7 +144,7 @@ export default function ImportWizard() {
               <input ref={fileRef} type="file" accept=".csv,text/csv" className="block w-full text-sm text-muted file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-sm file:text-brand" onChange={(e) => onFile(e.target.files?.[0])} />
               <p className="mt-1 text-[11px] text-faint">A primeira linha deve ser o cabeçalho com os nomes das colunas.</p>
             </div>
-            {parseError ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{parseError}</p> : null}
+            {parseError ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{parseError}</p> : null}
             {fileName && rows.length ? (
               <p className="rounded-lg bg-surface-2 px-3 py-2 text-sm text-ink">
                 <span className="font-medium">{fileName}</span> · {rows.length} {rows.length === 1 ? "linha" : "linhas"} · {headers.length} colunas
@@ -192,7 +219,16 @@ export default function ImportWizard() {
             <p className="text-[12px] text-muted">Linhas duplicadas (já existentes) são ignoradas automaticamente. Nada é gravado até você confirmar.</p>
             <div className="flex justify-between border-t border-line pt-4">
               <button onClick={() => setStep(2)} className="btn btn-outline">Voltar</button>
-              <button onClick={doImport} className="btn btn-primary">Importar {rows.length} {rows.length === 1 ? "linha" : "linhas"}</button>
+              <button onClick={doImport} disabled={pending} aria-busy={pending} data-pending={pending ? "true" : undefined} className="btn btn-primary">
+                {pending ? (
+                  <span className="inline-flex items-center gap-2">
+                    <span aria-hidden className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                    Importando...
+                  </span>
+                ) : (
+                  <>Importar {rows.length} {rows.length === 1 ? "linha" : "linhas"}</>
+                )}
+              </button>
             </div>
           </div>
         ) : null}
@@ -207,7 +243,7 @@ export default function ImportWizard() {
               </div>
             ) : !result.ok ? (
               <>
-                <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{result.error}</p>
+                <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{result.error}</p>
                 <button onClick={() => setStep(3)} className="btn btn-outline">Voltar</button>
               </>
             ) : (

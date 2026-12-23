@@ -17,6 +17,7 @@ import {
   type AnnouncementLevel,
   type FlagState,
 } from "@/lib/platform/rollout";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Anúncios e flags — Ophex" };
 
@@ -107,7 +108,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
           </fieldset>
           <div className="flex items-center gap-3">
             <label className="flex items-center gap-1 text-xs text-muted"><input type="checkbox" name="publish" /> Publicar agora</label>
-            <button type="submit" className="btn btn-sm btn-primary">Salvar anúncio</button>
+            <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar anúncio</SubmitButton>
           </div>
         </form>
 
@@ -127,10 +128,10 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
                     </span>
                     <span className="flex items-center gap-2">
                       {!a.archivedAt && !a.publishedAt && (
-                        <form action={publishAnnouncement}><input type="hidden" name="id" value={a.id} /><button type="submit" className="btn btn-xs btn-outline">Publicar</button></form>
+                        <form action={publishAnnouncement}><input type="hidden" name="id" value={a.id} /><SubmitButton className="btn btn-xs btn-outline" pendingLabel="Publicando...">Publicar</SubmitButton></form>
                       )}
                       {!a.archivedAt && (
-                        <form action={archiveAnnouncement}><input type="hidden" name="id" value={a.id} /><button type="submit" className="btn btn-xs btn-ghost">Arquivar</button></form>
+                        <form action={archiveAnnouncement}><input type="hidden" name="id" value={a.id} /><SubmitButton className="btn btn-xs btn-ghost" pendingLabel="Arquivando...">Arquivar</SubmitButton></form>
                       )}
                     </span>
                   </div>
@@ -152,7 +153,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
           <input type="text" name="key" placeholder="Chave (opcional, ex.: nova_agenda)" className="input input-sm" aria-label="Chave da flag" />
           <input type="text" name="description" placeholder="Descrição (interna)" className="input input-sm sm:col-span-2" aria-label="Descrição" />
           <input type="text" name="tenantLabel" placeholder="Rótulo visível ao inquilino (opcional)" className="input input-sm sm:col-span-2" aria-label="Rótulo ao inquilino" />
-          <div className="sm:col-span-2"><button type="submit" className="btn btn-sm btn-primary">Criar flag</button></div>
+          <div className="sm:col-span-2"><SubmitButton className="btn btn-sm btn-primary" pendingLabel="Criando...">Criar flag</SubmitButton></div>
         </form>
 
         {flags.length === 0 ? (
@@ -168,7 +169,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
                     <span className={`badge ${FLAG_STATE_BADGE[f.state]}`} data-flag-state={f.state}>{FLAG_STATE_LABEL[f.state]}</span>
                   </span>
                   {f.state !== "killed" && (
-                    <form action={killFlag} data-flag-kill><input type="hidden" name="id" value={f.id} /><button type="submit" className="btn btn-xs btn-danger-ghost">Kill-switch</button></form>
+                    <form action={killFlag} data-flag-kill><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-xs btn-danger-ghost" pendingLabel="Desativando...">Kill-switch</SubmitButton></form>
                   )}
                 </div>
                 {f.description && <p className="mt-1 text-xs text-muted">{f.description}</p>}
@@ -185,7 +186,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
                         ))}
                       </select>
                     </label>
-                    <button type="submit" className="btn btn-xs btn-outline">Salvar liberação</button>
+                    <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Salvando...">Salvar liberação</SubmitButton>
                   </div>
                   <fieldset className="flex flex-wrap items-center gap-3 text-xs text-muted">
                     <span className="font-medium">Planos (em etapas):</span>

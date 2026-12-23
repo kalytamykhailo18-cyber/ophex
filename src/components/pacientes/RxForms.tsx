@@ -1,31 +1,32 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { addRxItem, signPrescription, saveRxTemplate } from "@/lib/actions/prescriptions";
 import { COMMON_MEDS } from "@/lib/meds";
 import { IconPlus } from "@/components/icons";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
 
 // Adiciona um item estruturado à receita (spec 8.3).
 export function RxItemForm({ rxId }: { rxId: string }) {
   const [state, action, pending] = useActionState(addRxItem, undefined);
   const [open, setOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open);
   useEffect(() => {
     if (state?.ok) {
-      formRef.current?.reset();
+      panelRef.current?.reset();
     }
-  }, [state]);
+  }, [state, panelRef]);
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
         <IconPlus className="h-4 w-4" /> Adicionar item
       </button>
     );
   }
 
   return (
-    <form ref={formRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="id" value={rxId} />
       <datalist id="common-meds">
         {COMMON_MEDS.map((m) => (
@@ -44,7 +45,7 @@ export function RxItemForm({ rxId }: { rxId: string }) {
         <div><label className="label">Quantidade</label><input name="quantity" placeholder="1 caixa" className="input" /></div>
       </div>
       <div><label className="label">Orientações</label><input name="instructions" placeholder="Tomar após as refeições" className="input" /></div>
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Adicionando..." : "Adicionar"}</button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Fechar</button>
@@ -77,7 +78,7 @@ export function RxSignPanel({ rxId }: { rxId: string }) {
         </div>
       ) : (
         <>
-          {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+          {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
           <button type="submit" disabled={pending} className="btn btn-primary">
             {pending ? "Enviando..." : "Enviar para assinatura"}
           </button>
@@ -91,19 +92,19 @@ export function RxSignPanel({ rxId }: { rxId: string }) {
 export function SaveTemplateForm({ rxId }: { rxId: string }) {
   const [state, action, pending] = useActionState(saveRxTemplate, undefined);
   const [open, setOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open);
   useEffect(() => {
     if (state?.ok) {
-      formRef.current?.reset();
+      panelRef.current?.reset();
       setOpen(false);
     }
-  }, [state]);
+  }, [state, panelRef]);
 
   if (!open) {
-    return <button onClick={() => setOpen(true)} className="btn btn-sm btn-outline">Salvar como modelo</button>;
+    return <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-outline">Salvar como modelo</button>;
   }
   return (
-    <form ref={formRef} action={action} className="flex items-end gap-2">
+    <form ref={panelRef} action={action} className="flex items-end gap-2">
       <input type="hidden" name="id" value={rxId} />
       <div className="flex-1">
         <label className="label">Nome do modelo</label>

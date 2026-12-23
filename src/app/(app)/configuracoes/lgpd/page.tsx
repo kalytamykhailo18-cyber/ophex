@@ -1,5 +1,6 @@
 import Link from "next/link";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { requireUser, requireCap } from "@/lib/guard";
 import { formatPhone } from "@/lib/format";
 import { getRetentionPolicies, searchPatients, findScopedPatient, getConsentHistory } from "@/lib/lgpd-server";
@@ -37,9 +38,7 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
 
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader title="LGPD e dados do titular" subtitle="Consentimento, exportação, anonimização e retenção dos dados de saúde.">
-        <Link href="/configuracoes" className="btn btn-sm btn-ghost">Administração</Link>
-      </PageHeader>
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="LGPD e dados do titular" subtitle="Consentimento, exportação, anonimização e retenção dos dados de saúde." />
 
       {sp.saved === "retencao" && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Retenção salva.</div>}
       {sp.saved === "consent" && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Consentimento atualizado.</div>}
@@ -54,8 +53,8 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
       )}
 
       {/* ---- Direitos do titular ---------------------------------------- */}
-      <section className="card card-pad" data-section="subject">
-        <h2 className="mb-1 text-sm font-semibold">Direitos do titular</h2>
+      <section className="card card-pad" data-section="subject" aria-labelledby="lgpd-subject-h">
+        <h2 id="lgpd-subject-h" className="mb-1 text-sm font-semibold">Direitos do titular</h2>
         <p className="mb-3 text-xs text-muted">Encontre a pessoa para ver o consentimento, exportar tudo o que guardamos ou atender a um pedido de exclusão.</p>
 
         <form method="get" className="flex flex-wrap items-center gap-2">
@@ -116,14 +115,14 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
                       <label className="block text-xs">Finalidade
                         <input name="purpose" maxLength={200} placeholder="Ex.: comunicação e atendimento" className="input input-xs w-56" data-consent-purpose-input />
                       </label>
-                      <button type="submit" className="btn btn-xs btn-outline">Registrar consentimento</button>
+                      <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Registrando...">Registrar consentimento</SubmitButton>
                     </form>
                   )}
                   {manage && selected.consentStatus !== "withdrawn" && (
                     <form action={setConsentFromLgpd}>
                       <input type="hidden" name="id" value={selected.id} />
                       <input type="hidden" name="status" value="withdrawn" />
-                      <button type="submit" className="btn btn-xs btn-danger-ghost">Retirar consentimento</button>
+                      <SubmitButton className="btn btn-xs btn-danger-ghost" pendingLabel="Retirando...">Retirar consentimento</SubmitButton>
                     </form>
                   )}
                   <span className="text-xs text-faint">A finalidade fica registrada com data. Retirar o consentimento interrompe o envio de mensagens a este contato.</span>
@@ -170,7 +169,7 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
                 <p className="mt-2 text-xs text-muted">Esta ação é irreversível e auditada. Digite <strong>{ANONYMIZE_CONFIRM_WORD}</strong> para confirmar.</p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <input name="confirm" placeholder={ANONYMIZE_CONFIRM_WORD} className="input input-sm w-40" aria-label="Confirmação" autoComplete="off" />
-                  <button type="submit" className="btn btn-sm btn-danger-ghost">Anonimizar titular</button>
+                  <SubmitButton className="btn btn-sm btn-danger-ghost" pendingLabel="Anonimizando...">Anonimizar titular</SubmitButton>
                 </div>
               </form>
             )}
@@ -179,8 +178,8 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
       </section>
 
       {/* ---- Retenção por tipo de dado ---------------------------------- */}
-      <section className="card card-pad mt-5" data-section="retention">
-        <h2 className="mb-1 text-sm font-semibold">Retenção por tipo de dado</h2>
+      <section className="card card-pad mt-5" data-section="retention" aria-labelledby="lgpd-retention-h">
+        <h2 id="lgpd-retention-h" className="mb-1 text-sm font-semibold">Retenção por tipo de dado</h2>
         <p className="mb-3 text-xs text-muted">Por quanto tempo cada categoria é mantida. Há um piso legal que não pode ser reduzido.</p>
         <div className="space-y-3">
           {policies.map(({ type, months }) => (
@@ -201,7 +200,7 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
                     <input type="number" name="months" defaultValue={months} min={type.minMonths} step={1} className="input input-xs w-20" aria-label={`Meses de retenção de ${type.label}`} />
                     meses
                   </label>
-                  <button type="submit" className="btn btn-xs btn-outline">Salvar</button>
+                  <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Salvando...">Salvar</SubmitButton>
                 </div>
               )}
             </form>

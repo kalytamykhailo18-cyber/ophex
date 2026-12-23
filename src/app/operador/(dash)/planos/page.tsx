@@ -6,6 +6,7 @@ import { listPlans } from "@/lib/platform/plans-server";
 import { FEATURE_GATES } from "@/lib/platform/plans";
 import { createPlan, setDefaultPlan, retirePlan, restorePlan } from "@/lib/platform/plan-actions";
 import { brl } from "@/lib/format";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Planos — Ophex" };
 
@@ -65,12 +66,12 @@ export default async function PlanosPage({ searchParams }: { searchParams: Promi
               <div className="flex shrink-0 flex-col items-end gap-1.5">
                 <Link href={`/operador/planos/${p.key}`} className="btn btn-xs btn-outline">Editar</Link>
                 {!p.isDefault && !p.retiredAt && (
-                  <form action={setDefaultPlan}><input type="hidden" name="key" value={p.key} /><button type="submit" className="btn btn-xs btn-ghost">Tornar padrão</button></form>
+                  <form action={setDefaultPlan}><input type="hidden" name="key" value={p.key} /><SubmitButton className="btn btn-xs btn-ghost" pendingLabel="Definindo...">Tornar padrão</SubmitButton></form>
                 )}
                 {p.retiredAt ? (
-                  <form action={restorePlan}><input type="hidden" name="key" value={p.key} /><button type="submit" className="btn btn-xs btn-ghost">Reativar</button></form>
+                  <form action={restorePlan}><input type="hidden" name="key" value={p.key} /><SubmitButton className="btn btn-xs btn-ghost" pendingLabel="Reativando...">Reativar</SubmitButton></form>
                 ) : (
-                  <form action={retirePlan}><input type="hidden" name="key" value={p.key} /><button type="submit" className="btn btn-xs btn-danger-ghost">Aposentar</button></form>
+                  <form action={retirePlan}><input type="hidden" name="key" value={p.key} /><SubmitButton className="btn btn-xs btn-danger-ghost" pendingLabel="Aposentando...">Aposentar</SubmitButton></form>
                 )}
               </div>
             </div>
@@ -86,7 +87,7 @@ export default async function PlanosPage({ searchParams }: { searchParams: Promi
           <label className="text-xs text-muted">Nome<input name="name" required className="input input-sm mt-1 block w-44" /></label>
           <label className="text-xs text-muted">Chave (opcional)<input name="key" placeholder="ex: starter" className="input input-sm mt-1 block w-36" /></label>
           <label className="text-xs text-muted">Preço (centavos)<input type="number" name="priceCents" defaultValue={0} min={0} className="input input-sm mt-1 block w-32" /></label>
-          <button type="submit" className="btn btn-sm btn-primary">Criar plano</button>
+          <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Criando...">Criar plano</SubmitButton>
         </form>
       </section>
     </div>

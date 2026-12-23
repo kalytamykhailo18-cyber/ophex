@@ -7,6 +7,8 @@ import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { brl } from "@/lib/format";
 import { markBatchSent, settleBatch, cancelBatch } from "@/lib/actions/tiss-batches";
 import PageHeader from "@/components/PageHeader";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Lote de convênio" };
 
@@ -59,8 +61,7 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
 
   return (
     <div data-batch-detail data-batch-status={bt.status}>
-      <PageHeader title={`Lote nº ${bt.number}`} subtitle={`${bt.insurerName ?? ""} · ${bt.guideCount} guia(s)`}>
-        <Link href="/financeiro/lotes" className="btn btn-outline">Voltar aos lotes</Link>
+      <PageHeader backHref="/financeiro/lotes" backLabel="Voltar aos lotes" title={`Lote nº ${bt.number}`} subtitle={`${bt.insurerName ?? ""} · ${bt.guideCount} guia(s)`}>
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -107,7 +108,7 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
 
           {canSettle ? (
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
-              <button type="submit" className="btn btn-sm btn-primary" data-batch-settle>Conciliar pagamento</button>
+              <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Conciliando..." data-batch-settle>Conciliar pagamento</SubmitButton>
               <span className="text-xs text-faint">Informe o valor pago por guia (ou deixe o faturado para pagamento integral). A diferença vira glosa.</span>
             </div>
           ) : null}
@@ -118,13 +119,22 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
             {bt.status === "open" ? (
               <form action={markBatchSent}>
                 <input type="hidden" name="id" value={bt.id} />
-                <button type="submit" className="btn btn-sm btn-outline" data-batch-send>Marcar como enviado</button>
+                <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando..." data-batch-send>Marcar como enviado</SubmitButton>
               </form>
             ) : null}
-            <form action={cancelBatch}>
-              <input type="hidden" name="id" value={bt.id} />
-              <button type="submit" className="btn btn-sm btn-outline" data-batch-cancel>Cancelar lote</button>
-            </form>
+            <ConfirmSubmitButton
+              action={cancelBatch}
+              fields={{ id: bt.id }}
+              triggerLabel="Cancelar lote"
+              triggerClassName="btn btn-sm btn-outline"
+              triggerProps={{ "data-batch-cancel": "" }}
+              danger={false}
+              title="Cancelar este lote?"
+              description={<>O lote <strong>{bt.number}</strong> passa a Cancelado e as {bt.guideCount} guia(s) voltam a ficar livres para outro lote. O registro é mantido.</>}
+              confirmLabel="Cancelar lote"
+              cancelLabel="Voltar"
+              successMessage="Lote cancelado."
+            />
             <span className="text-xs text-faint">A transmissão eletrônica ao convênio entra com as credenciais da operadora.</span>
           </div>
         ) : null}

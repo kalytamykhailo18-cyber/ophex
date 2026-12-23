@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 /**
  * Search + stage filter for the patient list. Debounced text search by name or
@@ -12,6 +13,7 @@ export default function PatientFilters({ q, stage, stageOptions }: { q: string; 
   const router = useRouter();
   const [text, setText] = useState(q);
   const first = useRef(true);
+  const [pending, startTransition] = useTransition();
 
   useEffect(() => {
     if (first.current) {
@@ -23,7 +25,7 @@ export default function PatientFilters({ q, stage, stageOptions }: { q: string; 
       if (text.trim()) params.set("q", text.trim());
       if (stage) params.set("stage", stage);
       const qs = params.toString();
-      router.push(qs ? `/pacientes?${qs}` : "/pacientes");
+      startTransition(() => router.push(qs ? `/pacientes?${qs}` : "/pacientes"));
     }, 300);
     return () => clearTimeout(t);
   }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -33,11 +35,11 @@ export default function PatientFilters({ q, stage, stageOptions }: { q: string; 
     if (text.trim()) params.set("q", text.trim());
     if (value) params.set("stage", value);
     const qs = params.toString();
-    router.push(qs ? `/pacientes?${qs}` : "/pacientes");
+    startTransition(() => router.push(qs ? `/pacientes?${qs}` : "/pacientes"));
   }
 
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-2">
+    <div className="mb-4 flex flex-wrap items-center gap-2" aria-busy={pending} data-patient-filters>
       <input
         type="search"
         value={text}
@@ -46,7 +48,7 @@ export default function PatientFilters({ q, stage, stageOptions }: { q: string; 
         className="input max-w-xs"
         aria-label="Buscar paciente"
       />
-      <select value={stage} onChange={(e) => onStage(e.target.value)} className="select w-auto" aria-label="Filtrar por etapa">
+      <select value={stage} disabled={pending} onChange={(e) => onStage(e.target.value)} className="select w-auto" aria-label="Filtrar por etapa">
         <option value="">Todas as etapas</option>
         {stageOptions.map((s) => (
           <option key={s.value} value={s.value}>
@@ -54,6 +56,11 @@ export default function PatientFilters({ q, stage, stageOptions }: { q: string; 
           </option>
         ))}
       </select>
+      {pending ? (
+        <span className="flex items-center gap-1.5 text-xs text-muted anim-field" role="status" data-patient-filters-pending>
+          <Spinner /> Atualizando…
+        </span>
+      ) : null}
     </div>
   );
 }

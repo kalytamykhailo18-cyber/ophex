@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/guard";
 import { listNotifications } from "@/lib/notifications-server";
-import { markNotificationRead, markAllNotificationsRead } from "@/lib/actions/notification-feed";
+import { markNotificationRead, markAllNotificationsRead, openNotification } from "@/lib/actions/notification-feed";
 import { timeAgo } from "@/lib/format";
 import { notifEvent } from "@/lib/notifications";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { IconBell, IconCheck } from "@/components/icons";
 
 export const metadata = { title: "Avisos" };
@@ -19,7 +20,7 @@ export default async function NotificacoesPage() {
       <PageHeader title="Avisos" subtitle="O que precisa da sua atenção: tarefas atribuídas a você e prazos vencendo. Nada se perde no meio do dia.">
         {unread > 0 ? (
           <form action={markAllNotificationsRead}>
-            <button className="btn btn-outline"><IconCheck className="h-4 w-4" /> Marcar tudo como lido</button>
+            <SubmitButton className="btn btn-outline" pendingLabel="Marcando..."><IconCheck className="h-4 w-4" /> Marcar tudo como lido</SubmitButton>
           </form>
         ) : null}
       </PageHeader>
@@ -47,19 +48,34 @@ export default async function NotificacoesPage() {
                     {n.body ? <p className="mt-1 text-sm text-muted">{n.body}</p> : null}
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 text-xs text-faint">
                       <span>{timeAgo(n.createdAt)}</span>
-                      {n.href ? <Link href={n.href} className="text-brand hover:underline">Abrir</Link> : null}
+                      {n.href ? (
+                        unreadRow ? (
+                          <form action={openNotification} className="contents">
+                            <input type="hidden" name="id" value={n.id} />
+                            <input type="hidden" name="href" value={n.href} />
+                            <SubmitButton className="text-brand hover:underline" pendingLabel="Abrindo..." data-open-notification>Abrir</SubmitButton>
+                          </form>
+                        ) : (
+                          <Link href={n.href} className="text-brand hover:underline">Abrir</Link>
+                        )
+                      ) : null}
                     </div>
                   </div>
                   {unreadRow ? (
                     <form action={markNotificationRead} className="shrink-0">
                       <input type="hidden" name="id" value={n.id} />
-                      <button className="btn btn-sm btn-ghost">Marcar como lido</button>
+                      <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Marcando...">Marcar como lido</SubmitButton>
                     </form>
                   ) : null}
                 </div>
               </div>
             );
           })}
+          {items.length === 100 && (
+            <p className="pt-1 text-xs text-faint" data-notifs-capped>
+              Mostrando os 100 avisos mais recentes. Marque como lido para manter a lista em dia.
+            </p>
+          )}
         </div>
       )}
     </div>

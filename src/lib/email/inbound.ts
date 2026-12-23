@@ -91,7 +91,7 @@ export async function handleEmailPayload(conn: EmailConnection, payload: EmailPa
       conversationId = existing[0].id;
       await db
         .update(waConversations)
-        .set({ lastMessageAt: now, unread: true, status: "open" })
+        .set({ lastMessageAt: now, unread: true, status: "open", snoozedUntil: null })
         .where(eq(waConversations.id, conversationId));
     } else {
       // Casa com um paciente existente pelo e-mail (§1.3) ou cria um lead.

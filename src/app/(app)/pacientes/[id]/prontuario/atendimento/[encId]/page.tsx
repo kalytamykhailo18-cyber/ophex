@@ -1,4 +1,4 @@
-import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
 import { and, desc, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
@@ -24,7 +24,9 @@ import EncounterEditor from "@/components/pacientes/EncounterEditor";
 import AiAssistPanel from "@/components/pacientes/AiAssistPanel";
 import DiagnosisPicker from "@/components/pacientes/DiagnosisPicker";
 import AddendumForm from "@/components/pacientes/AddendumForm";
-import { IconChevron, IconX } from "@/components/icons";
+import PrintRecordButton from "@/components/pacientes/PrintRecordButton";
+import { IconX } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Atendimento" };
 
@@ -67,9 +69,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
   const canViewClinical = user.role === "doctor" || user.role === "admin" || user.role === "owner";
 
   const backLink = (
-    <Link href={`/pacientes/${id}/prontuario`} className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-      <IconChevron className="h-4 w-4 rotate-180" /> Voltar ao prontuário
-    </Link>
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
   );
 
   // Papéis não-clínicos não abrem o editor de atendimento (spec 8.2).
@@ -133,7 +133,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
   const rightRail = (
     <div className="space-y-4">
       <div className="card card-pad">
-        <h3 className="text-sm font-semibold text-ink">Problemas ativos</h3>
+        <h2 className="text-sm font-semibold text-ink">Problemas ativos</h2>
         {activeProblems.length === 0 ? (
           <p className="mt-2 text-xs text-muted">Nenhum.</p>
         ) : (
@@ -145,7 +145,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
         )}
       </div>
       <div className="card card-pad">
-        <h3 className="text-sm font-semibold text-ink">Medicações em uso</h3>
+        <h2 className="text-sm font-semibold text-ink">Medicações em uso</h2>
         {currentMeds.length === 0 ? (
           <p className="mt-2 text-xs text-muted">Nenhuma.</p>
         ) : (
@@ -158,7 +158,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
       </div>
       {prevRows[0] ? (
         <div className="card card-pad">
-          <h3 className="text-sm font-semibold text-ink">Atendimento anterior</h3>
+          <h2 className="text-sm font-semibold text-ink">Atendimento anterior</h2>
           <p className="mt-1 text-xs text-muted line-clamp-4 whitespace-pre-wrap">
             {prevRows[0].assessment?.trim() || prevRows[0].plan?.trim() || prevRows[0].subjective?.trim() || "Sem seções preenchidas."}
           </p>
@@ -169,7 +169,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
 
   const diagnosesCard = (
     <div className="card card-pad">
-      <h3 className="text-sm font-semibold text-ink">Diagnósticos (CID-10)</h3>
+      <h2 className="text-sm font-semibold text-ink">Diagnósticos (CID-10)</h2>
       {dxRows.length === 0 ? (
         <p className="mt-2 text-xs text-muted">Nenhum diagnóstico codificado.</p>
       ) : (
@@ -180,7 +180,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
               {isAuthor && enc.status === "draft" ? (
                 <form action={removeDiagnosis}>
                   <input type="hidden" name="dxId" value={d.id} />
-                  <button type="submit" className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></button>
+                  <SubmitButton className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></SubmitButton>
                 </form>
               ) : null}
             </li>
@@ -194,10 +194,23 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
   return (
     <div>
       {backLink}
+      {/* Cabeçalho só da impressão (§467): contexto da nota na folha. */}
+      <div className="print-only mb-4">
+        <h1 className="text-lg font-bold text-ink">Atendimento — {patient.name}</h1>
+        <p className="text-xs text-muted">
+          {patient.clinicName} · {dtime(enc.happenedAt)} · {authorName}
+          {enc.status === "signed" ? " · Assinado" : " · Rascunho"}
+        </p>
+      </div>
       <div className="mt-3">
         <SafetyHeader
           patient={patient}
-          right={<span className={`badge ${enc.status === "signed" ? "badge-success" : "badge-warn"}`}>{enc.status === "signed" ? "Assinado" : "Rascunho"}</span>}
+          right={
+            <div className="flex items-center gap-2">
+              <span className={`badge ${enc.status === "signed" ? "badge-success" : "badge-warn"}`}>{enc.status === "signed" ? "Assinado" : "Rascunho"}</span>
+              {enc.status === "signed" ? <PrintRecordButton label="Imprimir atendimento" /> : null}
+            </div>
+          }
         />
       </div>
 
@@ -305,7 +318,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
               {enc.status === "signed" ? (
                 <div className="card card-pad">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-ink">Adendos</h3>
+                    <h2 className="text-sm font-semibold text-ink">Adendos</h2>
                     {user.role === "doctor" ? <AddendumForm encounterId={enc.id} /> : null}
                   </div>
                   {addRows.length === 0 ? (

@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, campaignRecipients, patients, segments, whatsappTemplates } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
 import { timeAgo } from "@/lib/format";
 import PageHeader from "@/components/PageHeader";
+import LinkPending from "@/components/ui/LinkPending";
 
 export const metadata = { title: "Campanha" };
 
@@ -26,10 +27,25 @@ const REC_LABEL: Record<string, string> = {
 };
 const CHANNEL_LABEL: Record<string, string> = { whatsapp: "WhatsApp", email: "E-mail" };
 
-export default async function CampaignDetailPage({ params }: { params: Promise<{ id: string }> }) {
+const PAGE_SIZE = 50;
+// Grupos de status que as tiles resumem — cada tile filtra a lista por este conjunto.
+const GROUPS: Record<string, string[]> = {
+  sent: ["sent", "delivered"],
+  replied: ["replied"],
+  skipped: ["skipped", "failed"],
+};
+
+export default async function CampaignDetailPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ g?: string; pg?: string }>;
+}) {
   const user = await requireUser();
   await requireCap(user, "automations.view");
   const { id } = await params;
+  const { g: gP, pg: pgP } = await searchParams;
 
   const [c] = await db
     .select()
@@ -49,6 +65,18 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
   const stats = new Map<string, number>(statRows.map((r) => [r.status as string, r.n]));
   const total = statRows.reduce((a, r) => a + r.n, 0);
 
+  const group = gP && GROUPS[gP] ? gP : undefined;
+  const statusConds: SQL[] = [eq(campaignRecipients.campaignId, c.id)];
+  if (group) statusConds.push(inArray(campaignRecipients.status, GROUPS[group] as ("sent" | "delivered" | "replied" | "skipped" | "failed")[]));
+  const recipWhere = and(...statusConds);
+
+  const [{ n: matchCount } = { n: 0 }] = await db
+    .select({ n: count() })
+    .from(campaignRecipients)
+    .where(recipWhere);
+  const pageCount = Math.max(1, Math.ceil(matchCount / PAGE_SIZE));
+  const page = Math.min(Math.max(1, Number(pgP) || 1), pageCount);
+
   const recips = await db
     .select({
       id: campaignRecipients.id,
@@ -60,23 +88,32 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
     })
     .from(campaignRecipients)
     .innerJoin(patients, eq(campaignRecipients.patientId, patients.id))
-    .where(eq(campaignRecipients.campaignId, c.id))
+    .where(recipWhere)
     .orderBy(desc(campaignRecipients.sentAt))
-    .limit(500);
+    .limit(PAGE_SIZE)
+    .offset((page - 1) * PAGE_SIZE);
 
   const tile = (k: string) => stats.get(k) ?? 0;
+  const qs = (patch: Record<string, string | undefined>) => {
+    const p = new URLSearchParams();
+    const merged: Record<string, string | undefined> = { g: group, pg: page > 1 ? String(page) : undefined, ...patch };
+    for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
+    const s = p.toString();
+    return s ? `/campanhas/${c.id}?${s}` : `/campanhas/${c.id}`;
+  };
+  const rangeFrom = matchCount === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const rangeTo = Math.min(page * PAGE_SIZE, matchCount);
 
   return (
     <div>
-      <PageHeader title={c.name} subtitle={`${CHANNEL_LABEL[c.channel]} · ${STATUS_LABEL[c.status] ?? c.status}${segName ? ` · público: ${segName}` : ""}`}>
-        <Link href="/campanhas" className="btn btn-outline">Voltar</Link>
+      <PageHeader backHref="/campanhas" backLabel="Voltar" title={c.name} subtitle={`${CHANNEL_LABEL[c.channel]} · ${STATUS_LABEL[c.status] ?? c.status}${segName ? ` · público: ${segName}` : ""}`}>
       </PageHeader>
 
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Destinatários" value={total} />
-        <Stat label="Enviadas" value={tile("sent") + tile("delivered")} tone="ok" />
-        <Stat label="Responderam" value={tile("replied")} tone="brand" />
-        <Stat label="Ignoradas" value={tile("skipped") + tile("failed")} tone="muted" />
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4" data-campaign-tiles>
+        <StatLink label="Destinatários" value={total} href={qs({ g: undefined, pg: undefined })} active={!group} />
+        <StatLink label="Enviadas" value={tile("sent") + tile("delivered")} tone="ok" href={qs({ g: group === "sent" ? undefined : "sent", pg: undefined })} active={group === "sent"} filter="sent" />
+        <StatLink label="Responderam" value={tile("replied")} tone="brand" href={qs({ g: group === "replied" ? undefined : "replied", pg: undefined })} active={group === "replied"} filter="replied" />
+        <StatLink label="Ignoradas" value={tile("skipped") + tile("failed")} tone="muted" href={qs({ g: group === "skipped" ? undefined : "skipped", pg: undefined })} active={group === "skipped"} filter="skipped" />
       </div>
 
       {c.body ? (
@@ -87,35 +124,87 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
         </div>
       ) : null}
 
-      <h2 className="mb-2 text-sm font-semibold text-ink">Entrega por contato</h2>
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold text-ink">
+          Entrega por contato{group ? ` · ${group === "sent" ? "Enviadas" : group === "replied" ? "Responderam" : "Ignoradas"}` : ""}
+        </h2>
+        {matchCount > 0 ? (
+          <span className="text-xs text-faint" data-campaign-range>
+            {rangeFrom}–{rangeTo} de {matchCount}
+          </span>
+        ) : null}
+      </div>
       {recips.length === 0 ? (
-        <div className="empty"><p className="text-sm text-faint">Ainda sem destinatários materializados.</p></div>
-      ) : (
-        <div className="space-y-1.5">
-          {recips.map((r) => (
-            <div key={r.id} className="card flex items-center justify-between gap-3 px-4 py-2.5">
-              <Link href={`/pacientes/${r.patientId}`} className="truncate text-sm font-medium text-ink hover:underline">{r.name}</Link>
-              <div className="flex items-center gap-2 text-xs text-faint">
-                {r.repliedAt ? <span>{timeAgo(r.repliedAt)}</span> : null}
-                {r.skipReason ? <span>{r.skipReason}</span> : null}
-                <span className={`badge ${r.status === "replied" ? "badge-info" : r.status === "sent" || r.status === "delivered" ? "badge-success" : r.status === "failed" ? "badge-danger" : "badge-muted"}`}>
-                  {REC_LABEL[r.status] ?? r.status}
-                </span>
-              </div>
-            </div>
-          ))}
+        <div className="empty">
+          <p className="text-sm text-faint">
+            {group ? "Nenhum destinatário neste filtro." : "Ainda sem destinatários materializados."}
+          </p>
+          {group ? (
+            <Link href={qs({ g: undefined, pg: undefined })} className="btn btn-outline mt-3" data-campaign-clear>Ver todos</Link>
+          ) : null}
         </div>
+      ) : (
+        <>
+          <div className="space-y-1.5" data-campaign-recips>
+            {recips.map((r) => (
+              <div key={r.id} className="card flex items-center justify-between gap-3 px-4 py-2.5">
+                <Link href={`/pacientes/${r.patientId}`} className="truncate text-sm font-medium text-ink hover:underline">{r.name}</Link>
+                <div className="flex items-center gap-2 text-xs text-faint">
+                  {r.repliedAt ? <span>{timeAgo(r.repliedAt)}</span> : null}
+                  {r.skipReason ? <span>{r.skipReason}</span> : null}
+                  <span className={`badge ${r.status === "replied" ? "badge-info" : r.status === "sent" || r.status === "delivered" ? "badge-success" : r.status === "failed" ? "badge-danger" : "badge-muted"}`}>
+                    {REC_LABEL[r.status] ?? r.status}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          {pageCount > 1 ? (
+            <nav className="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="Paginação de destinatários" data-campaign-pagination>
+              {page > 1 ? (
+                <Link href={qs({ pg: page - 1 === 1 ? undefined : String(page - 1) })} className="btn btn-sm btn-outline" data-page-prev>Anteriores<LinkPending /></Link>
+              ) : <span />}
+              <span className="text-xs text-faint">Página {page} de {pageCount}</span>
+              {page < pageCount ? (
+                <Link href={qs({ pg: String(page + 1) })} className="btn btn-sm btn-outline" data-page-next>Próximos<LinkPending /></Link>
+              ) : <span />}
+            </nav>
+          ) : null}
+        </>
       )}
     </div>
   );
 }
 
-function Stat({ label, value, tone }: { label: string; value: number; tone?: "ok" | "brand" | "muted" }) {
+function StatLink({
+  label,
+  value,
+  tone,
+  href,
+  active,
+  filter,
+}: {
+  label: string;
+  value: number;
+  tone?: "ok" | "brand" | "muted";
+  href: string;
+  active: boolean;
+  filter?: string;
+}) {
   const color = tone === "ok" ? "text-emerald-600" : tone === "brand" ? "text-brand" : tone === "muted" ? "text-faint" : "text-ink";
   return (
-    <div className="card card-pad">
-      <div className={`text-2xl font-bold ${color}`}>{value}</div>
+    <Link
+      href={href}
+      data-campaign-filter={filter ?? "all"}
+      data-active={active ? "1" : undefined}
+      className={`card card-pad block text-left transition-[box-shadow,border-color] hover:border-brand/40 ${active ? "ring-2 ring-brand/60 border-brand/40" : ""}`}
+      aria-pressed={active}
+    >
+      <div className="flex items-center gap-1.5">
+        <span className={`text-2xl font-bold ${color}`}>{value}</span>
+        <LinkPending />
+      </div>
       <div className="text-xs text-faint">{label}</div>
-    </div>
+    </Link>
   );
 }

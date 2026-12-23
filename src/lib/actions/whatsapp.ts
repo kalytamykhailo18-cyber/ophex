@@ -10,6 +10,7 @@ import { db } from "@/db";
 import { whatsappChannels, clinics, teams } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { canManageIntegrations, last4 } from "@/lib/integrations";
+import { encryptSecret } from "@/lib/secrets";
 import { providerVerify } from "@/lib/whatsapp/provider";
 import { logAudit } from "@/lib/audit";
 
@@ -75,6 +76,7 @@ export async function connectChannel(formData: FormData): Promise<void> {
     wabaId: d.wabaId ?? null,
     accessTokenLast4: d.token ? last4(d.token) : null,
     accessTokenHash: d.token ? await bcrypt.hash(d.token, 8) : null,
+    accessTokenEnc: d.token ? encryptSecret(d.token) : null,
     verifyToken: randomUUID().replace(/-/g, "").slice(0, 24),
     status: verify.ok ? "connected" : "error",
     statusDetail: verify.detail,

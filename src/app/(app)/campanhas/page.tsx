@@ -8,8 +8,9 @@ import { sanitizeDef } from "@/lib/segments";
 import { evaluateSegment } from "@/lib/segments-server";
 import { deleteSegment } from "@/lib/actions/segments";
 import PageHeader from "@/components/PageHeader";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import SegmentForm from "@/components/campanhas/SegmentForm";
-import { IconFunnel } from "@/components/icons";
+import { IconFunnel, IconMessage } from "@/components/icons";
 
 export const metadata = { title: "Campanhas" };
 
@@ -63,6 +64,8 @@ export default async function CampanhasPage({ searchParams }: { searchParams: Pr
   return (
     <div>
       <PageHeader
+        Icon={IconMessage}
+        iconColor="#db2777"
         title="Campanhas"
         subtitle="Fale com o grupo certo de pacientes de uma vez só: monte um público por critérios e dispare uma mensagem única, sempre respeitando quem pediu para não receber."
       >
@@ -72,7 +75,7 @@ export default async function CampanhasPage({ searchParams }: { searchParams: Pr
       {campaignRows.length > 0 ? (
         <div className="mb-6">
           <h2 className="mb-2 text-sm font-semibold text-ink">Campanhas</h2>
-          <div className="space-y-1.5">
+          <div className="stagger-cards space-y-1.5">
             {campaignRows.map((c) => (
               <Link key={c.id} href={`/campanhas/${c.id}`} className="card flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-surface-2">
                 <span className="truncate text-sm font-medium text-ink">{c.name}</span>
@@ -104,7 +107,7 @@ export default async function CampanhasPage({ searchParams }: { searchParams: Pr
           <p className="text-xs text-faint">Monte um público acima para reutilizar em campanhas.</p>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="stagger-cards space-y-2">
           {saved.map((s) => (
             <div key={s.id} className="card card-pad">
               <div className="flex items-start justify-between gap-3">
@@ -118,10 +121,16 @@ export default async function CampanhasPage({ searchParams }: { searchParams: Pr
                 <div className="flex shrink-0 items-center gap-2">
                   <Link href={`/campanhas?edit=${s.id}`} className="btn btn-sm btn-ghost">Editar</Link>
                   <Link href={`/campanhas/nova?segment=${s.id}`} className="btn btn-sm btn-outline">Criar campanha</Link>
-                  <form action={deleteSegment}>
-                    <input type="hidden" name="id" value={s.id} />
-                    <button className="btn btn-sm btn-ghost text-danger">Excluir</button>
-                  </form>
+                  <ConfirmSubmitButton
+                    action={deleteSegment}
+                    fields={{ id: s.id }}
+                    triggerLabel="Excluir"
+                    triggerClassName="btn btn-sm btn-ghost text-danger"
+                    title="Excluir este segmento?"
+                    description={<>O segmento <strong>{s.name}</strong> será removido. As campanhas já enviadas não são afetadas. Esta ação não pode ser desfeita.</>}
+                    confirmLabel="Excluir segmento"
+                    successMessage="Segmento excluído."
+                  />
                 </div>
               </div>
             </div>

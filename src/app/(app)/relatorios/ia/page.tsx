@@ -1,4 +1,5 @@
 import Link from "next/link";
+import FilterLink from "@/components/relatorios/FilterLink";
 import { and, eq, gte, lte } from "drizzle-orm";
 import { db } from "@/db";
 import { aiConversations, aiUsageEvents, clinics as clinicsTable } from "@/db/schema";
@@ -97,7 +98,7 @@ export default async function IaReportPage({ searchParams }: { searchParams: Pro
 
   return (
     <div>
-      <PageHeader title="Desempenho da IA" subtitle="A IA está valendo o custo: resolução, agendamentos, repasses e custo por resultado.">
+      <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Desempenho da IA" subtitle="A IA está valendo o custo: resolução, agendamentos, repasses e custo por resultado.">
         <div className="flex items-center gap-2">
           <a href={`/relatorios/ia/export${exportQs({ range, clinic: clinicFilter, channel: channelF, agent: agentF })}`} className="btn btn-sm btn-outline">Exportar CSV</a>
           <Link href="/relatorios" className="btn btn-sm btn-ghost">Relatórios</Link>
@@ -108,19 +109,19 @@ export default async function IaReportPage({ searchParams }: { searchParams: Pro
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
         <span className="opacity-50">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
-          <Link key={k} href={qs({ range: k })} className={`rounded px-2 py-0.5 ${range === k ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{rangeLabel(k)}</Link>
+          <FilterLink key={k} href={qs({ range: k })} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
       </div>
       {/* Canal + agente */}
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
         <span className="opacity-50">Canal:</span>
-        <Link href={qs({ channel: undefined })} className={`rounded px-2 py-0.5 ${!channelF ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todos</Link>
-        {CHANNELS.map((c) => <Link key={c} href={qs({ channel: c })} className={`rounded px-2 py-0.5 ${channelF === c ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{usageChannelLabel[c]}</Link>)}
+        <FilterLink href={qs({ channel: undefined })} active={!channelF}>Todos</FilterLink>
+        {CHANNELS.map((c) => <FilterLink key={c} href={qs({ channel: c })} active={channelF === c}>{usageChannelLabel[c]}</FilterLink>)}
         {agents.length > 0 && (
           <>
             <span className="ml-2 opacity-50">Agente:</span>
-            <Link href={qs({ agent: undefined })} className={`rounded px-2 py-0.5 ${!agentF ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todos</Link>
-            {agents.map((a) => <Link key={a} href={qs({ agent: a })} className={`rounded px-2 py-0.5 ${agentF === a ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{a}</Link>)}
+            <FilterLink href={qs({ agent: undefined })} active={!agentF}>Todos</FilterLink>
+            {agents.map((a) => <FilterLink key={a} href={qs({ agent: a })} active={agentF === a}>{a}</FilterLink>)}
           </>
         )}
       </div>
@@ -128,8 +129,8 @@ export default async function IaReportPage({ searchParams }: { searchParams: Pro
       {!user.clinicId && clinicList.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
           <span className="opacity-50">Clínica:</span>
-          <Link href={qs({ clinic: undefined })} className={`rounded px-2 py-0.5 ${!clinicFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
-          {clinicList.map((c) => <Link key={c.id} href={qs({ clinic: c.id })} className={`rounded px-2 py-0.5 ${clinicFilter === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>)}
+          <FilterLink href={qs({ clinic: undefined })} active={!clinicFilter}>Todas</FilterLink>
+          {clinicList.map((c) => <FilterLink key={c.id} href={qs({ clinic: c.id })} active={clinicFilter === c.id}>{c.name}</FilterLink>)}
         </div>
       )}
 

@@ -56,10 +56,7 @@ export default async function UsuariosPage() {
 
   return (
     <div>
-      <PageHeader title="Equipe" subtitle="Quem tem acesso e o que cada pessoa pode fazer.">
-        <Link href="/configuracoes" className="btn btn-outline">
-          Voltar
-        </Link>
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Equipe" subtitle="Quem tem acesso e o que cada pessoa pode fazer.">
       </PageHeader>
 
       <div

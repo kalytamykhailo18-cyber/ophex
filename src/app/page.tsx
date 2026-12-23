@@ -649,7 +649,7 @@ const FAQ = [
 const FOOTER_COLS = [
   { title: "Produto", links: [{ label: "Recursos", href: "#recursos" }, { label: "Inteligência", href: "#ia" }, { label: "Preços", href: "#precos" }, { label: "Segurança", href: "#seguranca" }] },
   { title: "Plataforma", links: [{ label: "Entrar", href: "/login" }, { label: "Demonstração", href: "/login" }, { label: "FAQ", href: "#faq" }] },
-  { title: "Legal", links: [{ label: "Privacidade (LGPD)", href: "#seguranca" }, { label: "Termos de uso", href: "#" }] },
+  { title: "Legal", links: [{ label: "Política de Privacidade", href: "/privacidade" }, { label: "Termos de uso", href: "/termos" }] },
 ];
 
 /* ======================================================================

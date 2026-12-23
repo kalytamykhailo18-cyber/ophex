@@ -3,6 +3,8 @@
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
 import { addContactNote, type PatientState } from "@/lib/actions/patients";
 import type { TimelineItem, TimelineCategory } from "@/lib/timeline";
+import { useToast } from "@/components/ui/Toast";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import {
   IconActivity,
   IconCalendar,
@@ -11,7 +13,6 @@ import {
   IconChevron,
   IconHeart,
   IconStar,
-  IconCheck,
 } from "@/components/icons";
 
 const META: Record<TimelineCategory, { label: string; dot: string; chip: string; Icon: typeof IconActivity }> = {
@@ -46,12 +47,21 @@ export default function ContactTimeline({
   categories: TimelineCategory[];
 }) {
   const [active, setActive] = useState<TimelineCategory | "all">("all");
-  const [state, action, pending] = useActionState<PatientState, FormData>(addContactNote, undefined);
+  const [state, action] = useActionState<PatientState, FormData>(addContactNote, undefined);
   const formRef = useRef<HTMLFormElement>(null);
+  const toast = useToast();
+  const lastShown = useRef<PatientState>(undefined);
 
   useEffect(() => {
-    if (state?.ok) formRef.current?.reset();
-  }, [state]);
+    if (!state || state === lastShown.current) return;
+    lastShown.current = state;
+    if (state.ok) {
+      toast.success("Anotação adicionada.");
+      formRef.current?.reset();
+    } else if (state.error) {
+      toast.error(state.error);
+    }
+  }, [state, toast]);
 
   const shown = useMemo(
     () => (active === "all" ? items : items.filter((i) => i.category === active)),
@@ -73,16 +83,8 @@ export default function ContactTimeline({
           placeholder="Registre um contato, combinado ou observação..."
           className="input min-h-[2.5rem] resize-y"
         />
-        {state?.error ? <p className="mt-2 text-sm text-danger">{state.error}</p> : null}
-        {state?.ok ? (
-          <p className="mt-2 flex items-center gap-1.5 text-sm text-success">
-            <IconCheck className="h-4 w-4" /> Anotação adicionada.
-          </p>
-        ) : null}
         <div className="mt-2 flex justify-end">
-          <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
-            {pending ? "Salvando..." : "Adicionar"}
-          </button>
+          <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Adicionar</SubmitButton>
         </div>
       </form>
 
@@ -91,6 +93,7 @@ export default function ContactTimeline({
         <button
           type="button"
           onClick={() => setActive("all")}
+          aria-pressed={active === "all"}
           className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
             active === "all" ? "bg-ink text-surface" : "bg-surface-2 text-muted hover:text-ink"
           }`}
@@ -102,6 +105,7 @@ export default function ContactTimeline({
             key={c}
             type="button"
             onClick={() => setActive(c)}
+            aria-pressed={active === c}
             className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
               active === c ? "bg-ink text-surface" : "bg-surface-2 text-muted hover:text-ink"
             }`}

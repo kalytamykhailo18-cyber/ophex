@@ -5,6 +5,8 @@ import { canManageIntegrations } from "@/lib/integrations";
 import { listTemplates } from "@/lib/whatsapp/templates";
 import { createTemplate, submitTemplate, deleteTemplate } from "@/lib/actions/whatsapp-templates";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 
 export const metadata = { title: "Modelos de WhatsApp" };
 
@@ -25,7 +27,7 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
 
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHeader title="Modelos de mensagem" subtitle="Modelos aprovados pela Meta reabrem conversas fora da janela de 24h. Use variáveis como {{1}}, {{2}} para nome, data etc.">
+      <PageHeader backHref="/configuracoes/whatsapp" backLabel="WhatsApp oficial" title="Modelos de mensagem" subtitle="Modelos aprovados pela Meta reabrem conversas fora da janela de 24h. Use variáveis como {{1}}, {{2}} para nome, data etc.">
         <Link href="/configuracoes/whatsapp" className="btn btn-sm btn-ghost">Números</Link>
       </PageHeader>
 
@@ -51,9 +53,18 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
                 </div>
                 <div className="flex shrink-0 gap-2">
                   {t.status !== "approved" ? (
-                    <form action={submitTemplate}><input type="hidden" name="id" value={t.id} /><button type="submit" className="btn btn-sm btn-outline">Enviar para aprovação</button></form>
+                    <form action={submitTemplate}><input type="hidden" name="id" value={t.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando...">Enviar para aprovação</SubmitButton></form>
                   ) : null}
-                  <form action={deleteTemplate}><input type="hidden" name="id" value={t.id} /><button type="submit" className="btn btn-sm btn-danger-ghost">Remover</button></form>
+                  <ConfirmSubmitButton
+                    action={deleteTemplate}
+                    fields={{ id: t.id }}
+                    triggerLabel="Remover"
+                    triggerClassName="btn btn-sm btn-danger-ghost"
+                    title="Remover este modelo?"
+                    description={<>O modelo <strong>{t.name}</strong> será removido. Se já estava aprovado na Meta, precisará ser reenviado para aprovação caso queira usá-lo de novo.</>}
+                    confirmLabel="Remover modelo"
+                    successMessage="Modelo removido."
+                  />
                 </div>
               </div>
             </div>
@@ -78,7 +89,7 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
         <label className="block text-sm">Corpo da mensagem
           <textarea name="bodyText" required rows={3} maxLength={1024} placeholder="Olá {{1}}, lembrando da sua consulta em {{2}}. Responda SIM para confirmar." className="input mt-1 w-full" />
         </label>
-        <button type="submit" className="btn btn-sm btn-primary">Criar modelo</button>
+        <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Criando...">Criar modelo</SubmitButton>
       </form>
     </div>
   );

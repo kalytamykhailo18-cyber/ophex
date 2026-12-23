@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   aiChannelAssignments,
@@ -10,6 +10,7 @@ import {
   aiRoutingSettings,
   aiConversations,
   aiConversationTurns,
+  services,
   subscriptions,
   waConversations,
   waConversationNotes,
@@ -22,6 +23,7 @@ import { providerSend } from "@/lib/whatsapp/provider";
 import { isWithinBusinessHours } from "@/lib/business-hours";
 import { logAudit } from "@/lib/audit";
 import { planAgentTurn, type PlanConfig } from "@/lib/ai/agent-plan";
+import { resolveNlu } from "@/lib/ai/nlu-provider";
 import { pickModelForTier } from "@/lib/ai/model-router";
 import { executeAgentTool, type ToolContext } from "@/lib/ai/tools";
 import { PLANS, type PlanId } from "@/lib/billing";
@@ -75,6 +77,7 @@ function configFromSnapshot(snap: Record<string, unknown>): PublishedConfig {
     knowledgeNote: s("knowledgeNote"),
     tools: Array.isArray(snap.tools) ? (snap.tools as string[]) : [],
     modelTier: (["economical", "balanced", "highest"].includes(snap.modelTier as string) ? (snap.modelTier as AiModelTier) : "balanced"),
+    discountCeilingPct: typeof snap.discountCeilingPct === "number" ? snap.discountCeilingPct : 0,
   };
 }
 
@@ -141,7 +144,45 @@ export async function runInboundAgent(channel: WebhookChannel, ctx: InboundConte
   const planLimit = PLANS[plan].limits.ai;
   const quotaExceeded = planLimit > 0 && usedRequests >= planLimit;
 
-  const planned = planAgentTurn(cfg, ctx.text, { returning: ctx.returning ?? !ctx.isNewConversation });
+  // Fase 8 §1 — memória curta: o flow do último turno do agente nesta conversa,
+  // para dar continuidade a uma resposta curta de confirmação ("pode ser").
+  const returning = ctx.returning ?? !ctx.isNewConversation;
+  let lastFlow: string | null = null;
+  try {
+    const convRows = await db
+      .select({ id: aiConversations.id })
+      .from(aiConversations)
+      .where(and(eq(aiConversations.companyId, channel.companyId), eq(aiConversations.waConversationId, ctx.conversationId)))
+      .limit(1);
+    if (convRows[0]) {
+      const turnRows = await db
+        .select({ annotation: aiConversationTurns.annotation })
+        .from(aiConversationTurns)
+        .where(and(eq(aiConversationTurns.conversationId, convRows[0].id), eq(aiConversationTurns.role, "agent")))
+        .orderBy(desc(aiConversationTurns.position))
+        .limit(1);
+      lastFlow = turnRows[0]?.annotation?.flow ?? null;
+    }
+  } catch {
+    // best-effort: a falta de memória não derruba o atendimento.
+  }
+
+  // Nomes de serviços ativos — reconhecimento de menção de serviço na mensagem.
+  let serviceNames: string[] = [];
+  try {
+    const svc = await db
+      .select({ name: services.name })
+      .from(services)
+      .where(and(eq(services.companyId, channel.companyId), eq(services.active, true)));
+    serviceNames = svc.map((s) => s.name);
+  } catch {
+    // best-effort
+  }
+
+  // §1: compreende a mensagem pela interface única de NLU (determinística no DEV
+  // e fallback; por modelo quando há credenciais) e planeja o turno com ela.
+  const interp = await resolveNlu().interpret(ctx.text, { returning, lastFlow, serviceNames });
+  const planned = planAgentTurn(cfg, ctx.text, { returning, lastFlow }, interp);
 
   const toolCtx: ToolContext = {
     companyId: channel.companyId,
@@ -153,6 +194,7 @@ export async function runInboundAgent(channel: WebhookChannel, ctx: InboundConte
     plan,
     patientId: ctx.patientId,
     patientName: ctx.patientName,
+    discountCeilingPct: cfg.discountCeilingPct ?? 0,
   };
 
   let reply = planned.reply;
@@ -276,6 +318,7 @@ export async function runInboundAgent(channel: WebhookChannel, ctx: InboundConte
     retrieved: planned.retrieved,
     guardrail: planned.guardrail,
     handoff,
+    understanding: { source: interp.source, intent: interp.intent, confidence: interp.confidence },
     ...(toolKey ? { tool: { key: toolKey, label: toolByKey[toolKey]?.label ?? toolKey, result: toolResultText, blocked: toolBlocked } } : {}),
   };
   try {

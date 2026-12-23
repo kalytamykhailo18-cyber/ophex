@@ -13,6 +13,7 @@ import { createProviderCharge } from "@/lib/actions/payments";
 import { syncAppointmentToCalendar } from "@/lib/calendar/sync";
 import { enqueueCapiEvent } from "@/lib/marketing/capi";
 import { logAudit } from "@/lib/audit";
+import { okResult, errResult, type FormResult } from "@/lib/form-result";
 
 const createSchema = z.object({
   patientId: z.string().uuid("Selecione um paciente."),
@@ -154,6 +155,10 @@ export async function createAppointment(
         payerType: patient!.payerType,
         insurancePlanId: patient!.payerType === "insurance" ? patient!.insurancePlanId : null,
         seriesId,
+        // Toda consulta ganha um token de autoatendimento (único por ocorrência),
+        // para o paciente abrir /consulta/<token>: confirmar, remarcar, cancelar e
+        // adicionar à agenda — não só as agendadas online.
+        publicToken: crypto.randomUUID().replace(/-/g, ""),
       })
       .returning({ id: appointments.id });
     if (pending && service) {
@@ -372,13 +377,13 @@ export async function setCheckIn(formData: FormData): Promise<void> {
 }
 
 // ---- Faturamento: particular x convênio por consulta (Fase 7 §2.2) -------
-export async function setAppointmentInsurance(formData: FormData): Promise<void> {
+export async function setAppointmentInsurance(_prev: FormResult, formData: FormData): Promise<FormResult> {
   const user = await requireUser();
   await assertCap(user, "agenda.view");
   const id = String(formData.get("id") ?? "");
-  if (!id) return;
+  if (!id) return errResult("Consulta inválida.");
   const appt = await loadAppt(user, id);
-  if (!appt) return;
+  if (!appt) return errResult("Consulta fora do seu acesso.");
   const payerType = String(formData.get("payerType") ?? "private") === "insurance" ? "insurance" : "private";
 
   if (payerType === "private") {
@@ -407,20 +412,22 @@ export async function setAppointmentInsurance(formData: FormData): Promise<void>
     { action: "appointment.insurance", targetType: "appointment", targetId: id, detail: `Marcou a consulta como ${payerType === "insurance" ? "convênio" : "particular"}.` },
   );
   revalidateAppt();
+  return okResult(`Faturamento salvo: ${payerType === "insurance" ? "convênio" : "particular"}.`);
 }
 
 // ---- Administrative note ------------------------------------------------
-export async function setAppointmentNote(formData: FormData): Promise<void> {
+export async function setAppointmentNote(_prev: FormResult, formData: FormData): Promise<FormResult> {
   const user = await requireUser();
   await assertCap(user, "agenda.view");
   const id = String(formData.get("id") ?? "");
-  if (!id) return;
+  if (!id) return errResult("Consulta inválida.");
   const appt = await loadAppt(user, id);
-  if (!appt) return;
+  if (!appt) return errResult("Consulta fora do seu acesso.");
   const note = String(formData.get("note") ?? "").trim();
   await db
     .update(appointments)
     .set({ adminNote: note || null })
     .where(and(eq(appointments.id, id), tenantFilter(user, appointments.companyId, appointments.clinicId)));
   revalidateAppt();
+  return okResult(note ? "Nota salva." : "Nota removida.");
 }

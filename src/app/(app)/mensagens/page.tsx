@@ -1,32 +1,42 @@
 import Link from "next/link";
-import { and, asc, eq, gte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { waConversations, patients, companies, appointments, aiChannelAssignments } from "@/db/schema";
+import { waConversations, patients, companies, appointments, aiChannelAssignments, services, payments, automationJobs } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { hasCap } from "@/lib/rbac";
 import { loadLatest } from "@/lib/chat";
 import { listReplies } from "@/lib/quick-replies-server";
 import { renderReply } from "@/lib/quick-replies";
 import { listApprovedTemplates } from "@/lib/whatsapp/templates";
 import { windowOpen } from "@/lib/whatsapp/window";
 import { listInboxConversations, tagsForConversations, listCompanyTags, conversationNotes, type InboxQuery } from "@/lib/conversations-server";
-import { setConversationStatus, addConversationNote, tagConversation, untagConversation, assignConversationTeam, routeConversationToChannel, takeOverConversation, handBackToAgent } from "@/lib/actions/conversations";
+import { tagConversation, untagConversation, assignConversationTeam, routeConversationToChannel } from "@/lib/actions/conversations";
 import { listChannels } from "@/lib/whatsapp/channels";
 import { teams } from "@/db/schema";
 import { timeAgo } from "@/lib/format";
 import { eligibleAssignees, assigneeNames } from "@/lib/assignment-server";
 import { assignConversation } from "@/lib/actions/assignment";
 import ConversationView from "@/components/mensagens/ConversationView";
+import ThreadActions from "@/components/mensagens/ThreadActions";
+import ChargeBar from "@/components/mensagens/ChargeBar";
+import NoteComposer from "@/components/mensagens/NoteComposer";
+import { BulkProvider, BulkBar, RowCheckbox } from "@/components/mensagens/InboxBulk";
 import InboxLive from "@/components/mensagens/InboxLive";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import PageHeader from "@/components/PageHeader";
 import { IconMessage, IconUsers, IconChevron, IconPlus } from "@/components/icons";
 
 type InboxFilter = InboxQuery["filter"];
+// Teto do painel de conversas: carrega as mais recentes e usa busca/filtros
+// para alcançar as antigas, em vez de rolar uma lista sem fim.
+const INBOX_LIMIT = 150;
 const FILTERS: { key: InboxFilter; label: string }[] = [
   { key: "all", label: "Todas" },
   { key: "unread", label: "Não lidas" },
   { key: "unassigned", label: "Sem responsável" },
   { key: "mine", label: "Minhas" },
   { key: "resolved", label: "Resolvidas" },
+  { key: "snoozed", label: "Adiadas" },
 ];
 
 function initials(name: string) {
@@ -45,17 +55,17 @@ function convSubtitle(cv: { platform: string; phone: string | null; externalId: 
   return cv.phone ?? "";
 }
 
-export default async function MensagensPage({ searchParams }: { searchParams: Promise<{ c?: string; filter?: string; q?: string; tag?: string; saved?: string; err?: string }> }) {
-  const { c, filter: filterRaw, q: qRaw, tag: tagRaw, saved, err } = await searchParams;
+export default async function MensagensPage({ searchParams }: { searchParams: Promise<{ c?: string; filter?: string; q?: string; tag?: string; saved?: string; err?: string; conflict?: string; want?: string }> }) {
+  const { c, filter: filterRaw, q: qRaw, tag: tagRaw, saved, err, conflict, want } = await searchParams;
   const user = await requireUser();
   await requireCap(user, "inbox.view");
 
-  const filter: InboxFilter = (["unassigned", "mine", "unread", "resolved"] as string[]).includes(filterRaw ?? "") ? (filterRaw as InboxFilter) : "all";
+  const filter: InboxFilter = (["unassigned", "mine", "unread", "resolved", "snoozed"] as string[]).includes(filterRaw ?? "") ? (filterRaw as InboxFilter) : "all";
   const q = (qRaw ?? "").trim();
   const tagId = tagRaw || undefined;
 
   const [convs, allTags, teamList, allChannels] = await Promise.all([
-    listInboxConversations(user, { filter, q, tagId }),
+    listInboxConversations(user, { filter, q, tagId, limit: INBOX_LIMIT }),
     listCompanyTags(user),
     db.select({ id: teams.id, name: teams.name }).from(teams).where(eq(teams.companyId, user.companyId)).orderBy(asc(teams.name)),
     listChannels(user),
@@ -108,6 +118,18 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
     if (pc[0]?.consent === "withdrawn") blocked = "Este contato retirou o consentimento. Envios estão bloqueados.";
   }
 
+  // Mensagens agendadas ainda pendentes nesta conversa (§2b): o operador vê as
+  // que vão disparar e pode cancelá-las antes.
+  let scheduled: { id: string; runAt: string; body: string }[] = [];
+  if (selected) {
+    const rows = await db
+      .select({ id: automationJobs.id, runAt: automationJobs.runAt, payload: automationJobs.payload })
+      .from(automationJobs)
+      .where(and(eq(automationJobs.companyId, user.companyId), eq(automationJobs.kind, "message.scheduled"), eq(automationJobs.refId, selected.id), eq(automationJobs.status, "pending")))
+      .orderBy(asc(automationJobs.runAt));
+    scheduled = rows.map((r) => ({ id: r.id, runAt: r.runAt.toISOString(), body: String((r.payload as { body?: string }).body ?? "") }));
+  }
+
   // Respostas rápidas (§14.9) com variáveis já preenchidas para este contato.
   let quickReplies: { id: string; shortcut: string; title: string | null; text: string }[] = [];
   let notes: Awaited<ReturnType<typeof conversationNotes>> = [];
@@ -131,6 +153,26 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
     }
     const ctx = { nome: selected.contactName, clinica: coRows[0]?.name, proximaConsulta };
     quickReplies = raws.map((r) => ({ id: r.id, shortcut: r.shortcut, title: r.title, text: renderReply(r.body, ctx) }));
+  }
+
+  // Fase 8 §4 — "função de escolha" da equipe: enviar cobrança e confirmar
+  // pagamento de dentro da conversa. Só para quem tem financeiro (finance.view).
+  const canFinance = hasCap(user.capabilities, "finance.view");
+  let chargeServices: { id: string; name: string }[] = [];
+  let openCharge: { id: string; amountCents: number } | null = null;
+  if (canFinance && selected?.patientId) {
+    chargeServices = await db
+      .select({ id: services.id, name: services.name })
+      .from(services)
+      .where(and(eq(services.companyId, user.companyId), eq(services.active, true)))
+      .orderBy(asc(services.name));
+    const oc = await db
+      .select({ id: payments.id, amountCents: payments.amountCents })
+      .from(payments)
+      .where(and(eq(payments.companyId, user.companyId), eq(payments.patientId, selected.patientId), inArray(payments.status, ["pending", "sent", "awaiting"])))
+      .orderBy(desc(payments.createdAt))
+      .limit(1);
+    openCharge = oc[0] ?? null;
   }
 
   // Janela de atendimento de 24h (§1.5). Só o WhatsApp tem essa regra da Meta; os
@@ -165,9 +207,12 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
       {saved === "responsavel" && <div className="mb-3 rounded-lg bg-green-50 p-2 text-sm text-green-800" data-saved>Responsável atualizado.</div>}
       {saved === "lead" && <div className="mb-3 rounded-lg bg-green-50 p-2 text-sm text-green-800" data-saved>Novo contato registrado e distribuído.</div>}
       {err === "responsavel" && <div className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Responsável inválido.</div>}
+      {saved === "agendada" && <div className="mb-3 rounded-lg bg-green-50 p-2 text-sm text-green-800" data-saved>Mensagem agendada.</div>}
+      {saved === "reagendada" && <div className="mb-3 rounded-lg bg-green-50 p-2 text-sm text-green-800" data-saved>Agendamento atualizado.</div>}
+      {err === "agendar" && <div className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Escolha uma data e hora futuras (até 60 dias) e escreva a mensagem.</div>}
 
       <div className="hidden lg:block">
-        <PageHeader title="Mensagens" subtitle="Inbox de WhatsApp da clínica.">
+        <PageHeader Icon={IconMessage} iconColor="#0284c7" title="Mensagens" subtitle="Inbox de WhatsApp da clínica.">
           <Link href="/configuracoes/respostas" className="btn btn-sm btn-outline">Respostas rápidas</Link>
         </PageHeader>
       </div>
@@ -175,6 +220,7 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
       <div className="flex h-[calc(100dvh-6.25rem)] min-h-[28rem] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-[var(--shadow-card)] lg:h-[calc(100dvh-9rem)] lg:flex-row">
         {/* Conversas */}
         <div className={`${hasSelection ? "hidden" : "flex"} min-w-0 flex-1 flex-col lg:flex lg:w-[21rem] lg:flex-none lg:border-r lg:border-line`}>
+          <BulkProvider>
           <div className="border-b border-line px-4 py-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-faint">Conversas</span>
@@ -209,6 +255,7 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
               </div>
             ) : null}
           </div>
+          <BulkBar allIds={convs.map((x) => x.id)} assignees={eligible} tags={allTags} />
           <ul className="flex-1 overflow-y-auto">
             {convs.map((cv) => {
               const active = cv.id === selectedId;
@@ -219,8 +266,9 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                 : "border-transparent hover:bg-surface-2 active:bg-surface-2";
               const cvTags = rowTags.get(cv.id) ?? [];
               return (
-                <li key={cv.id}>
-                  <Link href={convHref(cv.id)} data-conv={cv.id} className={`flex items-center gap-3 border-l-2 px-4 py-3.5 transition-colors lg:py-3 ${activeCls}`}>
+                <li key={cv.id} className="flex items-stretch">
+                  <span className="flex items-center pl-3"><RowCheckbox id={cv.id} /></span>
+                  <Link href={convHref(cv.id)} data-conv={cv.id} className={`flex min-w-0 flex-1 items-center gap-3 border-l-2 py-3.5 pl-2 pr-4 transition-colors lg:py-3 ${activeCls}`}>
                     <span className="avatar">{initials(cv.contactName)}</span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
@@ -246,14 +294,45 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                 </li>
               );
             })}
-            {convs.length === 0 ? <li className="p-6 text-center text-sm text-muted">Nenhuma conversa.</li> : null}
+            {convs.length === 0 ? (
+              <li className="px-6 py-10 text-center">
+                {q || tagId || filter !== "all" ? (
+                  <>
+                    <p className="text-sm text-muted">Nenhuma conversa encontrada com esses filtros.</p>
+                    <Link href="/mensagens" className="mt-2 inline-block text-xs font-medium text-brand hover:underline" data-clear-inbox-filters>Limpar filtros e busca</Link>
+                  </>
+                ) : (
+                  <p className="text-sm text-muted">Nenhuma conversa ainda. As mensagens recebidas aparecem aqui.</p>
+                )}
+              </li>
+            ) : null}
+            {convs.length >= INBOX_LIMIT ? (
+              <li className="px-4 py-3 text-center text-[11px] text-faint" data-inbox-capped>
+                Mostrando as {INBOX_LIMIT} conversas mais recentes. Use a busca para encontrar outras.
+              </li>
+            ) : null}
           </ul>
+          </BulkProvider>
         </div>
 
         {/* Thread */}
         <div className={`${hasSelection ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col lg:flex`}>
           {selected ? (
             <>
+              {conflict ? (
+                <div className="flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 lg:px-5" data-assign-conflict>
+                  <span>
+                    Esta conversa foi assumida por <span className="font-semibold">{conflict}</span> enquanto você a via. Reatribuir assim mesmo?
+                  </span>
+                  <form action={assignConversation} className="ml-auto flex items-center gap-2">
+                    <input type="hidden" name="conversationId" value={selected.id} />
+                    <input type="hidden" name="assigneeId" value={want ?? ""} />
+                    <input type="hidden" name="force" value="1" />
+                    <SubmitButton className="btn btn-xs btn-danger" pendingLabel="Reatribuindo..." data-assign-conflict-confirm>Reatribuir assim mesmo</SubmitButton>
+                  </form>
+                  <Link href={`/mensagens?c=${selected.id}`} className="rounded px-2 py-0.5 text-xs font-medium text-amber-900 hover:bg-amber-100">Manter como está</Link>
+                </div>
+              ) : null}
               <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2.5 lg:px-5 lg:py-3">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <Link href="/mensagens" aria-label="Voltar para conversas" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 lg:hidden">
@@ -272,11 +351,12 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                 <div className="flex shrink-0 items-center gap-2">
                   <form action={assignConversation} className="flex items-center gap-1" data-assign-form>
                     <input type="hidden" name="conversationId" value={selected.id} />
+                    <input type="hidden" name="knownAssigneeId" value={selected.assigneeId ?? ""} />
                     <select name="assigneeId" defaultValue={selected.assigneeId ?? ""} className="select select-xs max-w-[8.5rem]" aria-label="Responsável" data-assignee-select>
                       <option value="">Sem responsável</option>
                       {eligible.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
                     </select>
-                    <button type="submit" className="btn btn-xs btn-outline">Atribuir</button>
+                    <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Atribuindo...">Atribuir</SubmitButton>
                   </form>
                   {teamList.length > 0 ? (
                     <form action={assignConversationTeam} className="flex items-center gap-1" data-team-form>
@@ -285,7 +365,7 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                         <option value="">Sem setor</option>
                         {teamList.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                       </select>
-                      <button type="submit" className="btn btn-xs btn-outline">Setor</button>
+                      <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Salvando...">Setor</SubmitButton>
                     </form>
                   ) : null}
                   {connectedChannels.length > 1 && !isExternalChannel ? (
@@ -294,30 +374,17 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                       <select name="channelId" defaultValue={selected.channelId ?? ""} className="select select-xs max-w-[8.5rem]" aria-label="Número" data-channel-select>
                         {connectedChannels.map((ch) => <option key={ch.id} value={ch.id}>{ch.label}</option>)}
                       </select>
-                      <button type="submit" className="btn btn-xs btn-outline">Mover</button>
+                      <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Movendo...">Mover</SubmitButton>
                     </form>
                   ) : null}
-                  <form action={setConversationStatus} data-status-form>
-                    <input type="hidden" name="conversationId" value={selected.id} />
-                    <input type="hidden" name="status" value={selected.status === "resolved" ? "open" : "resolved"} />
-                    <button type="submit" className="btn btn-xs btn-outline" data-status-toggle>
-                      {selected.status === "resolved" ? "Reabrir" : "Resolver"}
-                    </button>
-                  </form>
-                  {/* §6.3 — assumir o atendimento (pausa a IA) ou devolver para a IA */}
-                  {!aiActiveOnChannel && !selected.aiPaused ? null : selected.aiPaused ? (
-                    <form action={handBackToAgent} data-handback-form>
-                      <input type="hidden" name="conversationId" value={selected.id} />
-                      <span className="badge badge-muted mr-1" data-ai-state="paused">Atendimento humano</span>
-                      <button type="submit" className="btn btn-xs btn-outline" data-handback>Devolver para a IA</button>
-                    </form>
-                  ) : (
-                    <form action={takeOverConversation} data-takeover-form>
-                      <input type="hidden" name="conversationId" value={selected.id} />
-                      <span className="badge badge-success mr-1" data-ai-state="ai">IA ativa</span>
-                      <button type="submit" className="btn btn-xs btn-outline" data-takeover>Assumir atendimento</button>
-                    </form>
-                  )}
+                  {/* §6.3 — situação da conversa + assumir/devolver o atendimento da IA */}
+                  <ThreadActions
+                    conversationId={selected.id}
+                    status={selected.status === "resolved" ? "resolved" : "open"}
+                    showAiControl={aiActiveOnChannel}
+                    aiPaused={!!selected.aiPaused}
+                    snoozedUntil={selected.snoozedUntil ? new Date(selected.snoozedUntil).toISOString() : null}
+                  />
                   {selected.patientId ? (
                     <Link href={`/pacientes/${selected.patientId}`} className="btn btn-sm btn-outline">
                       <IconUsers className="h-4 w-4" /> <span className="hidden sm:inline">Ver ficha</span>
@@ -342,7 +409,7 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                   {availableTags.length > 0 ? (
                     <details className="relative inline-block">
                       <summary className="cursor-pointer list-none rounded border border-line-strong px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface" data-add-tag>+ etiqueta</summary>
-                      <div className="absolute left-0 top-full z-20 mt-1 w-44 rounded-lg border border-line bg-surface p-1 shadow-[var(--shadow-lift)]">
+                      <div className="anim-pop origin-top-left absolute left-0 top-full z-20 mt-1 w-44 rounded-lg border border-line bg-surface p-1 shadow-[var(--shadow-lift)]">
                         {availableTags.map((t) => (
                           <form key={t.id} action={tagConversation}>
                             <input type="hidden" name="conversationId" value={selected.id} />
@@ -366,14 +433,16 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                         <div className="whitespace-pre-wrap text-xs text-ink">{n.body}</div>
                       </div>
                     ))}
-                    <form action={addConversationNote} className="flex gap-2">
-                      <input type="hidden" name="conversationId" value={selected.id} />
-                      <input name="noteBody" required placeholder="Escreva uma nota interna" className="min-w-0 flex-1 rounded-lg border border-line-strong bg-surface px-2 py-1 text-xs outline-none focus:border-brand" data-note-input />
-                      <button type="submit" className="btn btn-xs btn-outline">Salvar nota</button>
-                    </form>
+                    <NoteComposer conversationId={selected.id} colleagues={eligible} />
                   </div>
                 </details>
               </div>
+
+              {/* §4 — cobrança pela conversa: enviar link e confirmar pagamento,
+                  sem sair do thread. Mesma regra de pré-pagamento e auditoria da IA. */}
+              {canFinance && selected.patientId ? (
+                <ChargeBar conversationId={selected.id} services={chargeServices} openCharge={openCharge} />
+              ) : null}
 
               <ConversationView
                 key={selected.id}
@@ -384,6 +453,7 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                 quickReplies={quickReplies}
                 windowOpen={isWindowOpen}
                 templates={templates}
+                scheduled={scheduled}
               />
             </>
           ) : (

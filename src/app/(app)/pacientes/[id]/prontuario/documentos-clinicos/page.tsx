@@ -4,9 +4,11 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, clinics, documentTemplates, clinicalDocuments } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
-import { issueClinicalDocument, requestDocSignature, simulateDocSignature, markDocSent, cancelClinicalDocument } from "@/lib/actions/clinical-documents";
+import { issueClinicalDocument, requestDocSignature, simulateDocSignature, markDocSent } from "@/lib/actions/clinical-documents";
 import { docKindLabel, docStatusLabel, docStatusBadge, renderTemplate, type DocKind } from "@/lib/clinical-documents";
 import PageHeader from "@/components/PageHeader";
+import CancelDocumentButton from "@/components/pacientes/CancelDocumentButton";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Documentos clínicos" };
 
@@ -60,9 +62,7 @@ export default async function DocumentosClinicosPage({
 
   return (
     <div data-clinical-docs>
-      <PageHeader title="Documentos clínicos" subtitle={patient.name}>
-        <Link href={`/pacientes/${id}/prontuario`} className="btn btn-outline">Voltar ao prontuário</Link>
-      </PageHeader>
+      <PageHeader backHref={`/pacientes/${id}/prontuario`} backLabel="Voltar ao prontuário" title="Documentos clínicos" subtitle={patient.name} />
 
       {err === "perfil" ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">Apenas o profissional emite ou assina documentos.</p> : null}
       {err === "dados" ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">Informe o título e o corpo do documento.</p> : null}
@@ -99,7 +99,7 @@ export default async function DocumentosClinicosPage({
                 <label className="block text-xs">Texto do documento
                   <textarea name="body" defaultValue={prefill.body} rows={7} className="input w-full text-sm" data-doc-body />
                 </label>
-                <button type="submit" className="btn btn-sm btn-primary" data-doc-issue-save>Emitir documento</button>
+                <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Emitindo..." data-doc-issue-save>Emitir documento</SubmitButton>
               </form>
             </div>
           ) : (
@@ -122,18 +122,18 @@ export default async function DocumentosClinicosPage({
               {canAuthor ? (
                 <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
                   {(selected.status === "issued" || selected.status === "signature_failed") ? (
-                    <form action={requestDocSignature}><input type="hidden" name="id" value={selected.id} /><button type="submit" className="btn btn-sm btn-outline" data-doc-sign-request>Assinar (Memed/ICP)</button></form>
+                    <form action={requestDocSignature}><input type="hidden" name="id" value={selected.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando..." data-doc-sign-request>Assinar (Memed/ICP)</SubmitButton></form>
                   ) : null}
                   {selected.status === "signature_pending" ? (
                     <>
-                      <form action={simulateDocSignature}><input type="hidden" name="id" value={selected.id} /><input type="hidden" name="outcome" value="signed" /><button type="submit" className="btn btn-sm btn-primary" data-doc-sign-confirm>Confirmar assinatura (simulado)</button></form>
+                      <form action={simulateDocSignature}><input type="hidden" name="id" value={selected.id} /><input type="hidden" name="outcome" value="signed" /><SubmitButton className="btn btn-sm btn-primary" pendingLabel="Confirmando..." data-doc-sign-confirm>Confirmar assinatura (simulado)</SubmitButton></form>
                       <span className="text-xs text-faint">Aguardando o provedor. A assinatura real chega por retorno do Memed/ICP quando as credenciais estiverem configuradas.</span>
                     </>
                   ) : null}
                   {selected.status !== "cancelled" ? (
                     <>
-                      <form action={markDocSent}><input type="hidden" name="id" value={selected.id} /><button type="submit" className="btn btn-sm btn-ghost" data-doc-send>Registrar envio</button></form>
-                      <form action={cancelClinicalDocument}><input type="hidden" name="id" value={selected.id} /><button type="submit" className="btn btn-sm btn-ghost" data-doc-cancel>Cancelar</button></form>
+                      <form action={markDocSent}><input type="hidden" name="id" value={selected.id} /><SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Registrando..." data-doc-send>Registrar envio</SubmitButton></form>
+                      <CancelDocumentButton documentId={selected.id} title={selected.title} />
                     </>
                   ) : null}
                 </div>
@@ -148,7 +148,7 @@ export default async function DocumentosClinicosPage({
           {docs.length === 0 ? (
             <p className="card card-pad text-sm text-muted">Nenhum documento emitido.</p>
           ) : (
-            <ul className="space-y-2" data-doc-list>
+            <ul className="stagger-cards space-y-2" data-doc-list>
               {docs.map((d) => (
                 <li key={d.id}>
                   <Link href={`/pacientes/${id}/prontuario/documentos-clinicos?doc=${d.id}`} className={`card card-pad block hover:border-brand-100 ${selected?.id === d.id ? "border-brand" : ""}`} data-doc-item data-doc-item-status={d.status}>

@@ -1,9 +1,14 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useId, useMemo, useRef, useState } from "react";
 import { updatePatientDetails, setConsent, type PatientState } from "@/lib/actions/patients";
 import { formatPhone } from "@/lib/format";
-import { IconCheck } from "@/components/icons";
+import { useToast } from "@/components/ui/Toast";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { FieldError } from "@/components/ui/FieldError";
+import { useInlineValidation, type FieldValidators } from "@/components/ui/useInlineValidation";
+import { useUnsavedGuard } from "@/components/ui/UnsavedGuard";
+import { isValidCPF, looksLikeEmail, phoneError } from "@/lib/client-validators";
 
 export type PatientDetails = {
   id: string;
@@ -53,16 +58,16 @@ function ConsentPanel({ id, status, canEdit }: { id: string; status: PatientDeta
             <form action={setConsent}>
               <input type="hidden" name="id" value={id} />
               <input type="hidden" name="status" value="granted" />
-              <button type="submit" disabled={status === "granted"} className="btn btn-sm btn-outline disabled:opacity-40">
+              <SubmitButton className="btn btn-sm btn-outline disabled:opacity-40" pendingLabel="Registrando..." disabled={status === "granted"}>
                 Registrar
-              </button>
+              </SubmitButton>
             </form>
             <form action={setConsent}>
               <input type="hidden" name="id" value={id} />
               <input type="hidden" name="status" value="withdrawn" />
-              <button type="submit" disabled={status === "withdrawn"} className="btn btn-sm btn-outline disabled:opacity-40">
+              <SubmitButton className="btn btn-sm btn-outline disabled:opacity-40" pendingLabel="Retirando..." disabled={status === "withdrawn"}>
                 Retirar
-              </button>
+              </SubmitButton>
             </form>
           </div>
         ) : null}
@@ -75,14 +80,45 @@ function ConsentPanel({ id, status, canEdit }: { id: string; status: PatientDeta
 }
 
 export default function PatientDetailsForm({ patient, canEdit }: { patient: PatientDetails; canEdit: boolean }) {
-  const [state, action, pending] = useActionState<PatientState, FormData>(updatePatientDetails, undefined);
+  const [state, action] = useActionState<PatientState, FormData>(updatePatientDetails, undefined);
   const [payer, setPayer] = useState(patient.payerType);
-  const formRef = useRef<HTMLFormElement>(null);
+  const [dirty, setDirty] = useState(false);
+  useUnsavedGuard(dirty);
+  const toast = useToast();
+  const lastShown = useRef<PatientState>(undefined);
+
+  const validators = useMemo<FieldValidators>(
+    () => ({
+      name: (value) => {
+        const t = value.trim();
+        if (!t) return "Informe o nome.";
+        if (t.length < 2) return "Informe o nome.";
+        return null;
+      },
+      phone: (value) => phoneError(value),
+      email: (value) => (!value.trim() || looksLikeEmail(value) ? null : "E-mail inválido."),
+      document: (value) => (!value.trim() || isValidCPF(value) ? null : "CPF inválido."),
+      responsiblePhone: (value) => phoneError(value, { label: "telefone do responsável" }),
+    }),
+    [],
+  );
+  const uid = useId();
+  const { validateAll, reset: resetValidation, fieldProps, errorFor, errorId, formRef } = useInlineValidation(validators, `${uid}-`);
 
   useEffect(() => {
     // keep the insurance toggle in sync if the server round-trips a change
     setPayer(patient.payerType);
   }, [patient.payerType]);
+
+  useEffect(() => {
+    if (!state || state === lastShown.current) return;
+    lastShown.current = state;
+    if (state.ok) {
+      toast.success("Dados atualizados.");
+      resetValidation();
+      setDirty(false);
+    } else if (state.error) toast.error(state.error);
+  }, [state, toast, resetValidation]);
 
   if (!canEdit) {
     return (
@@ -106,24 +142,37 @@ export default function PatientDetailsForm({ patient, canEdit }: { patient: Pati
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <form ref={formRef} action={action} className="card card-pad space-y-3">
+      <form
+        ref={formRef}
+        action={action}
+        noValidate
+        onChange={() => { if (!dirty) setDirty(true); }}
+        onSubmit={(e) => {
+          if (!validateAll()) e.preventDefault();
+        }}
+        className="card card-pad space-y-3"
+      >
         <input type="hidden" name="id" value={patient.id} />
         <div>
           <label htmlFor="d-name" className="label">Nome</label>
-          <input id="d-name" name="name" defaultValue={patient.name} required className="input" />
+          <input id="d-name" name="name" defaultValue={patient.name} required className="input" {...fieldProps("name")} />
+          <FieldError id={errorId("name")} message={errorFor("name")} />
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor="d-phone" className="label">Telefone</label>
-            <input id="d-phone" name="phone" defaultValue={patient.phone ?? ""} className="input" placeholder="(11) 90000-0000" />
+            <input id="d-phone" name="phone" defaultValue={patient.phone ?? ""} className="input" placeholder="(11) 90000-0000" {...fieldProps("phone")} />
+            <FieldError id={errorId("phone")} message={errorFor("phone")} />
           </div>
           <div>
             <label htmlFor="d-email" className="label">E-mail</label>
-            <input id="d-email" name="email" type="email" defaultValue={patient.email ?? ""} className="input" />
+            <input id="d-email" name="email" type="email" defaultValue={patient.email ?? ""} className="input" {...fieldProps("email")} />
+            <FieldError id={errorId("email")} message={errorFor("email")} />
           </div>
           <div>
             <label htmlFor="d-doc" className="label">CPF</label>
-            <input id="d-doc" name="document" defaultValue={patient.document ?? ""} className="input" placeholder="000.000.000-00" />
+            <input id="d-doc" name="document" defaultValue={patient.document ?? ""} className="input" placeholder="000.000.000-00" {...fieldProps("document")} />
+            <FieldError id={errorId("document")} message={errorFor("document")} />
           </div>
           <div>
             <label htmlFor="d-birth" className="label">Nascimento</label>
@@ -158,21 +207,13 @@ export default function PatientDetailsForm({ patient, canEdit }: { patient: Pati
           </div>
           <div>
             <label htmlFor="d-respphone" className="label">Telefone do responsável</label>
-            <input id="d-respphone" name="responsiblePhone" defaultValue={patient.responsiblePhone ?? ""} className="input" />
+            <input id="d-respphone" name="responsiblePhone" defaultValue={patient.responsiblePhone ?? ""} className="input" {...fieldProps("responsiblePhone")} />
+            <FieldError id={errorId("responsiblePhone")} message={errorFor("responsiblePhone")} />
           </div>
         </div>
 
-        {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
-        {state?.ok ? (
-          <p className="flex items-center gap-1.5 rounded-lg bg-success-50 px-3 py-2 text-sm text-success">
-            <IconCheck className="h-4 w-4" /> Dados atualizados.
-          </p>
-        ) : null}
-
         <div className="flex justify-end">
-          <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
-            {pending ? "Salvando..." : "Salvar dados"}
-          </button>
+          <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar dados</SubmitButton>
         </div>
       </form>
 

@@ -2,9 +2,11 @@
 
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { waConversations, waMessages, patients, whatsappTemplates } from "@/db/schema";
+import { waConversations, waMessages, patients, whatsappTemplates, automationJobs } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
+import { logAudit } from "@/lib/audit";
 import { getChannel, defaultConnectedChannel } from "@/lib/whatsapp/channels";
 import { randomUUID } from "crypto";
 import { providerSend } from "@/lib/whatsapp/provider";
@@ -294,5 +296,113 @@ export async function markRead(formData: FormData): Promise<void> {
         tenantFilter(user, waConversations.companyId, waConversations.clinicId),
       ),
     );
+  revalidatePath("/mensagens");
+}
+
+// Agenda uma mensagem para enviar depois (spec §2b). Reaproveita a fila de
+// automação (automation_jobs, kind "message.scheduled"): o tick do motor dispara
+// no horário e, no disparo, respeita opt-out e a janela de 24h. Pode ser
+// cancelada antes de disparar. Só quem tem inbox.view, e a conversa precisa ser
+// do inquilino.
+const MAX_SCHEDULE_DAYS = 60;
+export async function scheduleMessage(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  await assertCap(user, "inbox.view");
+  const conversationId = String(formData.get("conversationId") ?? "");
+  const body = String(formData.get("body") ?? "").trim();
+  const runAtRaw = String(formData.get("runAt") ?? "").trim();
+  if (!conversationId || !body || !runAtRaw) redirect(`/mensagens?c=${conversationId}&err=agendar`);
+
+  const [conv] = await db
+    .select({ id: waConversations.id, clinicId: waConversations.clinicId })
+    .from(waConversations)
+    .where(and(eq(waConversations.id, conversationId), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
+    .limit(1);
+  if (!conv) redirect("/mensagens");
+
+  const runAt = new Date(runAtRaw);
+  const now = Date.now();
+  // Precisa ser no futuro e no máximo 60 dias à frente.
+  if (Number.isNaN(runAt.getTime()) || runAt.getTime() <= now || runAt.getTime() > now + MAX_SCHEDULE_DAYS * 24 * 3600 * 1000) {
+    redirect(`/mensagens?c=${conversationId}&err=agendar`);
+  }
+
+  await db.insert(automationJobs).values({
+    companyId: user.companyId,
+    clinicId: conv.clinicId,
+    kind: "message.scheduled",
+    runAt,
+    dedupeKey: `msgsched:${conversationId}:${now}:${Math.random().toString(36).slice(2, 8)}`,
+    refType: "wa_conversation",
+    refId: conversationId,
+    payload: { body, scheduledBy: user.id, scheduledByName: user.name },
+  });
+  await logAudit(user, { action: "message.scheduled", targetType: "wa_conversation", targetId: conversationId, detail: `Agendou uma mensagem para ${runAt.toLocaleString("pt-BR")}.` });
+  revalidatePath("/mensagens");
+  redirect(`/mensagens?c=${conversationId}&saved=agendada`);
+}
+
+// Edita uma mensagem agendada ainda pendente (spec §2b): muda o texto e/ou o
+// horário sem perder o lugar na fila. Mesmas regras de scheduleMessage (futuro,
+// ≤60 dias, escopo do inquilino, só se pendente); preserva quem agendou.
+export async function editScheduledMessage(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  await assertCap(user, "inbox.view");
+  const id = String(formData.get("id") ?? "");
+  const conversationId = String(formData.get("conversationId") ?? "");
+  const body = String(formData.get("body") ?? "").trim();
+  const runAtRaw = String(formData.get("runAt") ?? "").trim();
+  if (!id || !conversationId || !body || !runAtRaw) redirect(`/mensagens?c=${conversationId}&err=agendar`);
+
+  const [job] = await db
+    .select({ id: automationJobs.id, payload: automationJobs.payload })
+    .from(automationJobs)
+    .where(
+      and(
+        eq(automationJobs.id, id),
+        eq(automationJobs.companyId, user.companyId),
+        eq(automationJobs.kind, "message.scheduled"),
+        eq(automationJobs.status, "pending"),
+        eq(automationJobs.refId, conversationId),
+      ),
+    )
+    .limit(1);
+  if (!job) redirect(`/mensagens?c=${conversationId}&err=agendar`);
+
+  const runAt = new Date(runAtRaw);
+  const now = Date.now();
+  if (Number.isNaN(runAt.getTime()) || runAt.getTime() <= now || runAt.getTime() > now + MAX_SCHEDULE_DAYS * 24 * 3600 * 1000) {
+    redirect(`/mensagens?c=${conversationId}&err=agendar`);
+  }
+
+  const prev = (job.payload ?? {}) as Record<string, unknown>;
+  await db
+    .update(automationJobs)
+    .set({ runAt, payload: { ...prev, body } })
+    .where(and(eq(automationJobs.id, id), eq(automationJobs.companyId, user.companyId)));
+  await logAudit(user, { action: "message.scheduled.edit", targetType: "wa_conversation", targetId: conversationId, detail: `Editou uma mensagem agendada para ${runAt.toLocaleString("pt-BR")}.` });
+  revalidatePath("/mensagens");
+  redirect(`/mensagens?c=${conversationId}&saved=reagendada`);
+}
+
+// Cancela uma mensagem agendada ainda pendente (spec §2b "cancelar antes de
+// disparar"). Remove o trabalho da fila; só do próprio inquilino e só se pendente.
+export async function cancelScheduledMessage(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  await assertCap(user, "inbox.view");
+  const id = String(formData.get("id") ?? "");
+  const conversationId = String(formData.get("conversationId") ?? "");
+  if (!id) return;
+  await db
+    .delete(automationJobs)
+    .where(
+      and(
+        eq(automationJobs.id, id),
+        eq(automationJobs.companyId, user.companyId),
+        eq(automationJobs.kind, "message.scheduled"),
+        eq(automationJobs.status, "pending"),
+      ),
+    );
+  await logAudit(user, { action: "message.scheduled.cancel", targetType: "wa_conversation", targetId: conversationId, detail: "Cancelou uma mensagem agendada." });
   revalidatePath("/mensagens");
 }

@@ -160,8 +160,10 @@ export async function cancelClinicalDocument(formData: FormData): Promise<void> 
   const doc = await loadDoc(user, id);
   if (!doc) return;
   if (user.role !== "doctor" || doc.issuedBy !== user.id) return redirect(`${docsPath(doc.patientId)}?err=perfil`);
+  if (doc.status === "cancelled") return;
   await db.update(clinicalDocuments).set({ status: "cancelled" }).where(and(eq(clinicalDocuments.id, id), eq(clinicalDocuments.companyId, user.companyId)));
   await logAudit(user, { action: "clinical_doc.cancel", targetType: "patient", targetId: doc.patientId, detail: `Cancelou o documento "${doc.title}".` });
+  // Sem redirect: o botão cliente dá o aviso e atualiza a página no lugar, deixando
+  // o documento visível já como "Cancelado" (o cancelamento é destrutivo e registrado).
   revalidatePath(docsPath(doc.patientId));
-  redirect(docsPath(doc.patientId));
 }

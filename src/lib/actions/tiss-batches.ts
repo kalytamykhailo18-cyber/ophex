@@ -157,7 +157,7 @@ export async function cancelBatch(formData: FormData): Promise<void> {
   await db.update(tissGuides).set({ batchId: null, settledCents: null }).where(and(eq(tissGuides.batchId, id), eq(tissGuides.companyId, user.companyId)));
   await db.update(tissBatches).set({ status: "cancelled" }).where(and(eq(tissBatches.id, id), eq(tissBatches.companyId, user.companyId)));
   await logAudit(user, { action: "tiss_batch.cancel", targetType: "tiss_batch", targetId: id, detail: `Cancelou o lote ${batch.number} e soltou as guias.` });
+  // Sem redirect: o botão cliente confirma, dá o aviso e atualiza a página no lugar.
   revalidatePath(`${LIST}/${id}`);
   revalidatePath(LIST);
-  redirect(`${LIST}/${id}`);
 }

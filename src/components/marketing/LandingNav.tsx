@@ -37,7 +37,7 @@ export default function LandingNav() {
           <span className="font-display text-lg font-extrabold tracking-tight">MedFlow</span>
         </Link>
 
-        <nav className="hidden items-center gap-7 md:flex">
+        <nav aria-label="Seções da página" className="hidden items-center gap-7 md:flex">
           {LINKS.map((l) => (
             <a key={l.href} href={l.href} className="text-sm font-medium text-white/75 transition-colors hover:text-white">
               {l.label}
@@ -54,15 +54,15 @@ export default function LandingNav() {
           </Link>
         </div>
 
-        <button onClick={() => setOpen((v) => !v)} className="text-white md:hidden" aria-label="Menu">
+        <button onClick={() => setOpen((v) => !v)} className="text-white md:hidden" aria-label="Menu" aria-expanded={open}>
           {open ? <IconX className="h-6 w-6" /> : <IconMenu className="h-6 w-6" />}
         </button>
       </div>
 
       {/* Mobile menu */}
       {open ? (
-        <div className="border-t border-white/10 bg-brand-700/95 px-5 py-4 backdrop-blur-md md:hidden">
-          <nav className="flex flex-col gap-1">
+        <div className="anim-pop origin-top border-t border-white/10 bg-brand-700/95 px-5 py-4 backdrop-blur-md md:hidden">
+          <nav aria-label="Seções da página (celular)" className="flex flex-col gap-1">
             {LINKS.map((l) => (
               <a key={l.href} href={l.href} onClick={() => setOpen(false)} className="rounded-lg px-3 py-2.5 text-sm font-medium text-white/80 hover:bg-white/10">
                 {l.label}

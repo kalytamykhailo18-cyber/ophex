@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { createEncounter } from "@/lib/actions/encounters";
 import { summarizeTranscript } from "@/lib/actions/ai";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
 import { IconSparkles } from "@/components/icons";
 
 export default function AiConsult({ patientId }: { patientId: string }) {
@@ -16,6 +17,7 @@ export default function AiConsult({ patientId }: { patientId: string }) {
   const [notConfigured, setNotConfigured] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aiPending, startAi] = useTransition();
+  const { triggerRef, panelRef } = useRevealFocus<HTMLDivElement>(open, undefined, { focusPanel: true });
 
   const mediaRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -96,14 +98,20 @@ export default function AiConsult({ patientId }: { patientId: string }) {
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-accent">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-accent">
         <IconSparkles className="h-4 w-4" /> Atendimento com IA
       </button>
     );
   }
 
   return (
-    <div className="w-full space-y-3 rounded-2xl border border-accent/30 bg-accent-50/50 p-5">
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      role="group"
+      aria-label="Atendimento com IA"
+      className="w-full space-y-3 rounded-2xl border border-accent/30 bg-accent-50/50 p-5 outline-none"
+    >
       <div className="flex items-center justify-between">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
           <IconSparkles className="h-4 w-4 text-accent" /> Atendimento com IA
@@ -111,7 +119,7 @@ export default function AiConsult({ patientId }: { patientId: string }) {
         <button onClick={() => setOpen(false)} className="text-xs font-medium text-muted hover:text-ink">fechar</button>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2" aria-live="polite">
         <button
           type="button"
           onClick={toggleRec}
@@ -135,20 +143,22 @@ export default function AiConsult({ patientId }: { patientId: string }) {
         <IconSparkles className="h-4 w-4" /> {aiPending ? "Resumindo..." : "Gerar resumo com IA"}
       </button>
 
-      {notConfigured ? (
-        <p className="rounded-lg bg-warn-50 px-3 py-2 text-xs text-warn">
-          Conecte uma chave de IA (aba Inteligência) para transcrição e resumo automáticos. Você
-          ainda pode escrever o atendimento manualmente abaixo.
-        </p>
-      ) : null}
-      {error ? <p className="text-xs text-danger">{error}</p> : null}
+      <div aria-live="polite">
+        {notConfigured ? (
+          <p className="rounded-lg bg-warn-50 px-3 py-2 text-xs text-warn">
+            Conecte uma chave de IA (aba Inteligência) para transcrição e resumo automáticos. Você
+            ainda pode escrever o atendimento manualmente abaixo.
+          </p>
+        ) : null}
+        {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
+      </div>
 
       <form action={saveAction} className="space-y-2 border-t border-accent/20 pt-3">
         <input type="hidden" name="patientId" value={patientId} />
         <input name="complaint" value={complaint} onChange={(e) => setComplaint(e.target.value)} placeholder="Queixa principal" className="input bg-surface" />
         <textarea name="notes" required value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} placeholder="Evolução, exame, conduta" className="textarea bg-surface" />
         <input name="diagnosis" value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} placeholder="Diagnóstico / CID" className="input bg-surface" />
-        {saveState?.error ? <p className="text-xs text-danger">{saveState.error}</p> : null}
+        {saveState?.error ? <p role="alert" className="text-xs text-danger">{saveState.error}</p> : null}
         <p className="text-xs text-muted">O médico revisa e confirma. Nada é salvo no prontuário sem esta confirmação.</p>
         <button type="submit" disabled={saving} className="btn btn-sm btn-primary">
           {saving ? "Salvando..." : "Salvar no prontuário"}

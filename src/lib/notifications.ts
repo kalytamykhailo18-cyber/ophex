@@ -24,6 +24,7 @@ export type NotifEvent = {
 
 export const NOTIF_EVENTS: NotifEvent[] = [
   { key: "new_conversation", label: "Nova conversa atribuída", desc: "Quando uma conversa do inbox é atribuída a você.", cap: "inbox.view", default: { inapp: true, email: false } },
+  { key: "mention", label: "Menção em nota interna", desc: "Quando um colega menciona você (@) numa nota interna do inbox.", cap: "inbox.view", default: { inapp: true, email: false } },
   { key: "task_assigned", label: "Tarefa atribuída a você", desc: "Quando uma tarefa é atribuída a você ou à sua equipe.", cap: "tasks.view", default: { inapp: true, email: false } },
   { key: "task_due", label: "Tarefa vencendo", desc: "Quando uma tarefa sob sua responsabilidade vence ou está atrasada.", cap: "tasks.view", default: { inapp: true, email: false } },
   { key: "appointment_request", label: "Pedido de agendamento", desc: "Quando chega um novo pedido de consulta.", cap: "agenda.view", default: { inapp: true, email: true } },

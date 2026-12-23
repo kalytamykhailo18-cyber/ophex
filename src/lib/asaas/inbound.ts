@@ -3,6 +3,8 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { integrations, payments, paymentEvents, appointments, settlements } from "@/db/schema";
 import { enqueueCapiEvent } from "@/lib/marketing/capi";
+import { logAudit } from "@/lib/audit";
+import { brl } from "@/lib/format";
 
 /**
  * Entrada do webhook do Asaas (Fase 4 §3). O Asaas chama
@@ -135,12 +137,17 @@ export async function handleAsaasEvent(company: AsaasWebhookCompany, payload: As
       // Fase 7 §1.5: conversão Purchase para a Meta CAPI (respeita consentimento).
       await enqueueCapiEvent(company.companyId, { eventName: "Purchase", patientId: charge.patientId, valueCents: charge.amountCents, sourceType: "payment", sourceId: charge.id });
       await sysEvent(company.companyId, charge.id, "paid", "Pagamento confirmado (webhook Asaas)", "Consulta vinculada confirmada automaticamente.", charge.amountCents);
+      // Trilha de auditoria: a confirmação automática também é registrada (ator de
+      // sistema, sem usuário), para o pagamento confirmado pelo webhook ficar na
+      // auditoria como qualquer ação manual — exigência do portão da Fase 8 §4.
+      await logAudit({ id: null, name: "Webhook Asaas", companyId: company.companyId }, { action: "payment.paid_webhook", targetType: "payment", targetId: charge.id, detail: `Webhook do Asaas confirmou ${brl(charge.amountCents)}${charge.appointmentId ? " e confirmou a consulta vinculada" : ""}.` });
       return { handled: true, action: "paid", paymentId: charge.id };
     }
     case "PAYMENT_REFUNDED": {
       if (charge.status !== "paid" && charge.status !== "partially_refunded") return { handled: true, action: "ignored", paymentId: charge.id };
       await db.update(payments).set({ status: "refunded", refundedAt: new Date(), amountRefundedCents: charge.amountCents, statusReason: "Estorno confirmado pelo webhook do Asaas" }).where(eq(payments.id, charge.id));
       await sysEvent(company.companyId, charge.id, "refunded", "Estorno confirmado (webhook Asaas)", null, charge.amountCents);
+      await logAudit({ id: null, name: "Webhook Asaas", companyId: company.companyId }, { action: "payment.refunded_webhook", targetType: "payment", targetId: charge.id, detail: `Webhook do Asaas confirmou o estorno de ${brl(charge.amountCents)}.` });
       return { handled: true, action: "refunded", paymentId: charge.id };
     }
     case "PAYMENT_OVERDUE": {

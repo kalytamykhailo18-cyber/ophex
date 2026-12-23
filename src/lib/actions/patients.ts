@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ilike, isNull, or, asc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import {
@@ -15,6 +15,7 @@ import {
   pipelineStages,
 } from "@/db/schema";
 import { requireUser, assertCap, assertClinicInScope, tenantFilter } from "@/lib/guard";
+import { hasCap } from "@/lib/rbac";
 import { logContactEvent } from "@/lib/contact-events";
 import { logAudit } from "@/lib/audit";
 import { activeStageKeys, stageLabelMap, getDefaultPipeline } from "@/lib/pipelines-server";
@@ -470,4 +471,29 @@ export async function reorderPatients(formData: FormData): Promise<void> {
 
   revalidatePath("/funil");
   revalidatePath(`/pacientes/${id}`);
+}
+
+// Busca rápida de contatos para a paleta de comandos (⌘K). Somente leitura,
+// escopada ao tenant e à visão do usuário; devolve [] se o papel não pode ver
+// pacientes (a paleta ainda oferece navegação). Limite pequeno (foco em achar).
+export async function searchContacts(
+  q: string,
+): Promise<{ id: string; name: string; phone: string | null; stage: string }[]> {
+  const user = await requireUser();
+  if (!hasCap(user.capabilities, "patients.view")) return [];
+  const term = (q ?? "").trim();
+  if (term.length < 2) return [];
+  const like = `%${term}%`;
+  return db
+    .select({ id: patients.id, name: patients.name, phone: patients.phone, stage: patients.stage })
+    .from(patients)
+    .where(
+      and(
+        tenantFilter(user, patients.companyId, patients.clinicId),
+        isNull(patients.archivedAt),
+        or(ilike(patients.name, like), ilike(patients.phone, like), ilike(patients.email, like))!,
+      ),
+    )
+    .orderBy(asc(patients.name))
+    .limit(8);
 }

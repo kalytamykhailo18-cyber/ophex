@@ -21,6 +21,9 @@ import {
   type TaskView,
 } from "@/lib/tasks";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import TaskForm from "@/components/TaskForm";
+import LinkPending from "@/components/ui/LinkPending";
 import { IconCheck, IconArrowRight, IconClock } from "@/components/icons";
 
 export const metadata = { title: "Tarefas" };
@@ -60,7 +63,7 @@ type Row = {
 export default async function TarefasPage({
   searchParams,
 }: {
-  searchParams: Promise<{ view?: string; status?: string; layout?: string }>;
+  searchParams: Promise<{ view?: string; status?: string; layout?: string; pg?: string }>;
 }) {
   const user = await requireUser();
   await requireCap(user, "tasks.view");
@@ -150,6 +153,14 @@ export default async function TarefasPage({
 
   const overdueCount = rows.filter((r) => isOverdue(r.status, r.dueAt, now)).length;
 
+  // Paginação só da visão em lista (o quadro precisa de todas as linhas por coluna).
+  const PAGE_SIZE = 25;
+  const listPageCount = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+  const listPage = Math.min(Math.max(1, Number(sp.pg) || 1), listPageCount);
+  const pageSorted = layout === "list" ? sorted.slice((listPage - 1) * PAGE_SIZE, listPage * PAGE_SIZE) : sorted;
+  const listFrom = sorted.length === 0 ? 0 : (listPage - 1) * PAGE_SIZE + 1;
+  const listTo = Math.min(listPage * PAGE_SIZE, sorted.length);
+
   // Dados para o quick-add: colegas (só gestão atribui a outros) e clínicas.
   const teammates = manage
     ? await db.select({ id: users.id, name: users.name }).from(users).where(and(eq(users.companyId, user.companyId), eq(users.active, true))).orderBy(users.name)
@@ -165,71 +176,38 @@ export default async function TarefasPage({
     const p = new URLSearchParams({ view, status, layout, ...over });
     return `/tarefas?${p.toString()}`;
   };
+  // Link de paginação: preserva view/status/layout e só mexe no pg.
+  const pageHref = (n: number) => {
+    const p = new URLSearchParams({ view, status, layout });
+    if (n > 1) p.set("pg", String(n));
+    return `/tarefas?${p.toString()}`;
+  };
 
   return (
     <div>
-      <PageHeader title="Tarefas" subtitle="A rede de segurança do trabalho da clínica: nada combinado se perde, nada vence em silêncio.">
+      <PageHeader Icon={IconCheck} iconColor="#059669" title="Tarefas" subtitle="A rede de segurança do trabalho da clínica: nada combinado se perde, nada vence em silêncio.">
         <Link href={qs({ layout: layout === "board" ? "list" : "board" })} className="btn btn-outline">
           {layout === "board" ? "Ver em lista" : "Ver em quadro"}
         </Link>
       </PageHeader>
 
       {/* Quick-add */}
-      <form action={createTask} className="card card-pad mb-5">
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="min-w-[14rem] flex-1">
-            <label className="label">Nova tarefa</label>
-            <input name="title" required className="input" placeholder="Ex.: Retornar ligação para a paciente sobre o resultado" />
-          </div>
-          <div>
-            <label className="label">Prazo</label>
-            <input name="dueAt" type="datetime-local" className="input" />
-          </div>
-          <div>
-            <label className="label">Prioridade</label>
-            <select name="priority" defaultValue="normal" className="select">
-              {Object.entries(taskPriorityLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="label">Tipo</label>
-            <select name="type" defaultValue="internal" className="select">
-              {Object.entries(taskTypeLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          {manage ? (
-            <div>
-              <label className="label">Responsável</label>
-              <select name="assigneeId" defaultValue={user.id} className="select">
-                <option value="">Sem responsável</option>
-                {teammates.map((m) => <option key={m.id} value={m.id}>{m.id === user.id ? `${m.name} (eu)` : m.name}</option>)}
-                {teamList.length > 0 ? (
-                  <optgroup label="Equipes">
-                    {teamList.map((t) => <option key={t.id} value={`team:${t.id}`}>{t.name}</option>)}
-                  </optgroup>
-                ) : null}
-              </select>
-            </div>
-          ) : null}
-          {!user.clinicId ? (
-            <div>
-              <label className="label">Clínica</label>
-              <select name="clinicId" required className="select">
-                <option value="">— Clínica —</option>
-                {clinicList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-          ) : null}
-          <button type="submit" className="btn btn-primary">Adicionar</button>
-        </div>
-      </form>
+      <TaskForm
+        action={createTask}
+        manage={manage}
+        teammates={teammates}
+        teamList={teamList}
+        userId={user.id}
+        showClinic={!user.clinicId}
+        clinicList={clinicList}
+      />
 
       {/* Visões My/Team + filtros de status */}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {manage ? (
           <div className="flex gap-2">
             {(["my", "team"] as TaskView[]).map((v) => (
-              <Link key={v} href={qs({ view: v })} className={`btn btn-sm ${view === v ? "btn-primary" : "btn-outline"}`}>{TASK_VIEW_LABEL[v]}</Link>
+              <Link key={v} href={qs({ view: v })} aria-current={view === v || undefined} className={`btn btn-sm ${view === v ? "btn-primary" : "btn-outline"}`}>{TASK_VIEW_LABEL[v]}{view === v ? null : <LinkPending />}</Link>
             ))}
           </div>
         ) : (
@@ -240,10 +218,12 @@ export default async function TarefasPage({
           <Link
             key={f.key}
             href={qs({ status: f.key })}
+            aria-current={status === f.key || undefined}
             className={`btn btn-sm ${status === f.key ? "btn-primary" : "btn-ghost"}`}
           >
             {f.label}
             {f.key === "overdue" && overdueCount > 0 ? <span className="ml-1 badge badge-danger">{overdueCount}</span> : null}
+            {status === f.key ? null : <LinkPending />}
           </Link>
         ))}
       </div>
@@ -257,11 +237,29 @@ export default async function TarefasPage({
       ) : layout === "board" ? (
         <Board rows={sorted} checklist={checklist} comments={comments} now={now} />
       ) : (
-        <div className="space-y-3">
-          {sorted.map((r) => (
-            <TaskCard key={r.id} r={r} checklist={checklist.get(r.id)} comments={comments.get(r.id) ?? 0} now={now} />
-          ))}
-        </div>
+        <>
+          {sorted.length > PAGE_SIZE ? (
+            <div className="mb-2 flex items-center justify-end">
+              <span className="text-xs text-faint" data-tasks-range>{listFrom}–{listTo} de {sorted.length}</span>
+            </div>
+          ) : null}
+          <div className="stagger-cards space-y-3" data-tasks-list>
+            {pageSorted.map((r) => (
+              <TaskCard key={r.id} r={r} checklist={checklist.get(r.id)} comments={comments.get(r.id) ?? 0} now={now} />
+            ))}
+          </div>
+          {listPageCount > 1 ? (
+            <nav className="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="Paginação de tarefas" data-tasks-pagination>
+              {listPage > 1 ? (
+                <Link href={pageHref(listPage - 1)} className="btn btn-sm btn-outline" data-page-prev>Anteriores<LinkPending /></Link>
+              ) : <span />}
+              <span className="text-xs text-faint">Página {listPage} de {listPageCount}</span>
+              {listPage < listPageCount ? (
+                <Link href={pageHref(listPage + 1)} className="btn btn-sm btn-outline" data-page-next>Próximas<LinkPending /></Link>
+              ) : <span />}
+            </nav>
+          ) : null}
+        </>
       )}
     </div>
   );
@@ -283,7 +281,7 @@ function Board({ rows, checklist, comments, now }: { rows: Row[]; checklist: Map
               <span className="text-sm font-semibold text-ink">{col.label}</span>
               <span className="badge badge-muted">{items.length}</span>
             </div>
-            <div className="space-y-2">
+            <div className="stagger-cards space-y-2">
               {items.map((r) => (
                 <TaskCard key={r.id} r={r} checklist={checklist.get(r.id)} comments={comments.get(r.id) ?? 0} now={now} compact />
               ))}
@@ -330,15 +328,15 @@ function TaskCard({ r, checklist, comments, now, compact }: { r: Row; checklist?
       <div className="mt-3 flex flex-wrap gap-2">
         {!done ? (
           <>
-            <form action={completeTask}><input type="hidden" name="id" value={r.id} /><button className="btn btn-sm btn-outline"><IconCheck className="h-4 w-4" /> Concluir</button></form>
+            <form action={completeTask}><input type="hidden" name="id" value={r.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Concluindo..."><IconCheck className="h-4 w-4" /> Concluir</SubmitButton></form>
             {r.status === "todo" ? (
-              <form action={setTaskStatus}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="status" value="doing" /><button className="btn btn-sm btn-ghost">Iniciar</button></form>
+              <form action={setTaskStatus}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="status" value="doing" /><SubmitButton className="btn btn-sm btn-ghost">Iniciar</SubmitButton></form>
             ) : (
-              <form action={setTaskStatus}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="status" value="todo" /><button className="btn btn-sm btn-ghost">Voltar p/ a fazer</button></form>
+              <form action={setTaskStatus}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="status" value="todo" /><SubmitButton className="btn btn-sm btn-ghost">Voltar p/ a fazer</SubmitButton></form>
             )}
           </>
         ) : (
-          <form action={reopenTask}><input type="hidden" name="id" value={r.id} /><button className="btn btn-sm btn-ghost">Reabrir</button></form>
+          <form action={reopenTask}><input type="hidden" name="id" value={r.id} /><SubmitButton className="btn btn-sm btn-ghost">Reabrir</SubmitButton></form>
         )}
       </div>
     </div>

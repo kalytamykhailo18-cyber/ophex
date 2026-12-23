@@ -1,16 +1,15 @@
-import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, clinics, documents } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
-import { recategorizeDocument, deleteDocument } from "@/lib/actions/documents";
 import { DOC_CATEGORIES, docSourceLabel, docKindLabel, formatKb } from "@/lib/documents";
 import SafetyHeader from "@/components/pacientes/SafetyHeader";
 import { UploadForm, ReplaceForm, DownloadButton, AttachInboxForm } from "@/components/pacientes/DocumentForms";
 import DocumentAiActions from "@/components/pacientes/DocumentAiActions";
-import { IconChevron, IconX } from "@/components/icons";
+import { RecategorizeControl, DeleteDocumentButton } from "@/components/pacientes/DocumentRowActions";
 
 export const metadata = { title: "Documentos" };
 
@@ -61,9 +60,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
   const docs = await db.select().from(documents).where(and(...where)).orderBy(desc(documents.createdAt));
 
   const backLink = (
-    <Link href={`/pacientes/${id}/prontuario`} className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-      <IconChevron className="h-4 w-4 rotate-180" /> Voltar ao prontuário
-    </Link>
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
   );
 
   return (
@@ -89,7 +86,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
             {docs.length === 0 ? (
               <p className="text-sm text-muted">Nenhum documento {canSeeClinical ? "" : "administrativo "}anexado.</p>
             ) : (
-              <ul className="divide-y divide-line">
+              <ul className="stagger divide-y divide-line">
                 {docs.map((d) => {
                   const canEditThis = canSeeClinical || d.administrative;
                   return (
@@ -113,21 +110,14 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
                         <div className="flex shrink-0 flex-col items-end gap-2">
                           <DownloadButton documentId={d.id} />
                           {canEditThis ? (
-                            <form action={recategorizeDocument} className="flex items-center gap-1">
-                              <input type="hidden" name="id" value={d.id} />
-                              <select name="category" defaultValue={d.category} className="select w-auto text-xs">
-                                {DOC_CATEGORIES.filter((c) => canSeeClinical || c.administrative).map((c) => (
-                                  <option key={c.name} value={c.name}>{c.name}</option>
-                                ))}
-                              </select>
-                              <button className="btn btn-sm btn-ghost" title="Recategorizar">OK</button>
-                            </form>
+                            <RecategorizeControl
+                              documentId={d.id}
+                              category={d.category}
+                              options={DOC_CATEGORIES.filter((c) => canSeeClinical || c.administrative).map((c) => c.name)}
+                            />
                           ) : null}
                           {canSeeClinical ? (
-                            <form action={deleteDocument}>
-                              <input type="hidden" name="id" value={d.id} />
-                              <button className="btn btn-sm btn-ghost text-danger" title="Excluir (retido)"><IconX className="h-4 w-4" /></button>
-                            </form>
+                            <DeleteDocumentButton documentId={d.id} fileName={d.fileName} />
                           ) : null}
                         </div>
                       </div>

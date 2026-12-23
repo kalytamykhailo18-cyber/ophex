@@ -64,6 +64,8 @@ export default async function CanaisPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
+        backHref="/ia"
+        backLabel="Inteligência"
         title="Canais e cobertura de IA"
         subtitle="Quem atende cada canal, em horário comercial e fora dele. Cada canal tem exatamente um comportamento definido a cada momento."
       >

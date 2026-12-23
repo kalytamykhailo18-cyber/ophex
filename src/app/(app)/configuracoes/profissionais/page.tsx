@@ -7,6 +7,7 @@ import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import PageHeader from "@/components/PageHeader";
 import { ProfessionalForm, ProfessionalDeactivate } from "@/components/configuracoes/ProfessionalForms";
 import { reactivateProfessional } from "@/lib/actions/professionals";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Profissionais" };
 
@@ -61,7 +62,7 @@ export default async function ProfissionaisPage() {
 
   return (
     <div>
-      <PageHeader title="Profissionais" subtitle="Quem atende, o que realizam e como aparecem na agenda.">
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Profissionais" subtitle="Quem atende, o que realizam e como aparecem na agenda.">
         <Link href="/configuracoes/usuarios" className="btn btn-outline">Adicionar pela Equipe</Link>
       </PageHeader>
 
@@ -105,7 +106,7 @@ export default async function ProfissionaisPage() {
                     ) : (
                       <form action={reactivateProfessional} className="inline">
                         <input type="hidden" name="doctorId" value={d.id} />
-                        <button type="submit" className="btn btn-sm btn-ghost">Reativar</button>
+                        <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Reativando...">Reativar</SubmitButton>
                       </form>
                     )}
                   </div>

@@ -2,12 +2,12 @@
 
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { clinics } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { isHexColor, isLogoUrl, TIMEZONES, LANGUAGES, validateDay, WEEKDAYS } from "@/lib/clinic-profile";
+import { okResult, errResult, type FormResult } from "@/lib/form-result";
 import type { BusinessHours, DayHours } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth";
 
@@ -20,14 +20,13 @@ async function loadClinic(user: CurrentUser, clinicId: string) {
   const [c] = await db.select().from(clinics).where(and(eq(clinics.id, clinicId), eq(clinics.companyId, user.companyId))).limit(1);
   return c ?? null;
 }
-const ret = (clinicId: string, err?: string) => redirect(`${base}?clinic=${clinicId}${err ? `&err=${err}` : ""}`);
 
-export async function updateClinicProfile(formData: FormData): Promise<void> {
+export async function updateClinicProfile(_prev: FormResult, formData: FormData): Promise<FormResult> {
   const user = await requireUser();
   await assertCap(user, "settings.view");
   const clinicId = String(formData.get("clinicId") ?? "");
   const c = await loadClinic(user, clinicId);
-  if (!c) return;
+  if (!c) return errResult("Clínica fora do seu acesso.");
 
   const name = String(formData.get("name") ?? "").trim().slice(0, 160);
   const brandColor = String(formData.get("brandColor") ?? "").trim();
@@ -39,11 +38,11 @@ export async function updateClinicProfile(formData: FormData): Promise<void> {
   const timezone = String(formData.get("timezone") ?? "");
   const language = String(formData.get("language") ?? "");
 
-  if (!name) return ret(clinicId, "profile");
-  if (brandColor && !isHexColor(brandColor)) return ret(clinicId, "color");
-  if (logoUrl && !isLogoUrl(logoUrl)) return ret(clinicId, "logo");
-  if (!TIMEZONES.some((t) => t.value === timezone)) return ret(clinicId, "profile");
-  if (!LANGUAGES.some((l) => l.value === language)) return ret(clinicId, "profile");
+  if (!name) return errResult("Informe o nome da clínica.");
+  if (brandColor && !isHexColor(brandColor)) return errResult("A cor da marca precisa ser um hexadecimal, por exemplo #22385D.");
+  if (logoUrl && !isLogoUrl(logoUrl)) return errResult("O logotipo precisa ser uma URL de imagem (png, jpg, svg ou webp).");
+  if (!TIMEZONES.some((t) => t.value === timezone)) return errResult("Selecione um fuso horário válido.");
+  if (!LANGUAGES.some((l) => l.value === language)) return errResult("Selecione um idioma válido.");
 
   const tzChanged = timezone !== c.timezone;
   await db
@@ -58,15 +57,15 @@ export async function updateClinicProfile(formData: FormData): Promise<void> {
     detail: `Atualizou o perfil da clínica "${name}"${tzChanged ? `; fuso alterado para ${timezone} (afeta como horários aparecem e quando os lembretes disparam)` : ""}.`,
   });
   revalidatePath(base);
-  ret(clinicId);
+  return okResult("Perfil da clínica salvo.");
 }
 
-export async function saveBusinessHours(formData: FormData): Promise<void> {
+export async function saveBusinessHours(_prev: FormResult, formData: FormData): Promise<FormResult> {
   const user = await requireUser();
   await assertCap(user, "settings.view");
   const clinicId = String(formData.get("clinicId") ?? "");
   const c = await loadClinic(user, clinicId);
-  if (!c) return;
+  if (!c) return errResult("Clínica fora do seu acesso.");
 
   const hours: BusinessHours = {};
   for (const d of WEEKDAYS) {
@@ -77,14 +76,15 @@ export async function saveBusinessHours(formData: FormData): Promise<void> {
     const be = String(formData.get(`d${d.key}_breakEnd`) ?? "").trim();
     const day: DayHours = { closed, open, close };
     if (bs || be) { day.breakStart = bs; day.breakEnd = be; }
-    if (validateDay(day)) return ret(clinicId, "hours"); // bloqueia config inválida com motivo
+    // bloqueia config inválida com motivo: a abertura precisa ser antes do fechamento e o intervalo cabe dentro do expediente.
+    if (validateDay(day)) return errResult(`Há um horário inválido em ${d.label}: a abertura precisa ser antes do fechamento e o intervalo cabe dentro do expediente.`);
     hours[d.key] = day;
   }
 
   await db.update(clinics).set({ businessHours: hours }).where(eq(clinics.id, clinicId));
   await logAudit(user, { action: "clinic.hours.update", targetType: "clinic", targetId: clinicId, targetLabel: c.name, detail: `Atualizou o horário de funcionamento da clínica "${c.name}".` });
   revalidatePath(base);
-  ret(clinicId);
+  return okResult("Horário de funcionamento salvo.");
 }
 
 // Gera um slug estável e legível para a página pública a partir do nome da
@@ -100,29 +100,34 @@ function makeSlug(name: string): string {
   return `${stem}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export async function togglePublicPage(formData: FormData): Promise<void> {
+export async function togglePublicPage(_prev: FormResult, formData: FormData): Promise<FormResult> {
   const user = await requireUser();
   await assertCap(user, "settings.view");
   const clinicId = String(formData.get("clinicId") ?? "");
   const field = String(formData.get("field") ?? "");
   const c = await loadClinic(user, clinicId);
-  if (!c || (field !== "booking" && field !== "payment" && field !== "autoconfirm")) return;
+  if (!c) return errResult("Clínica fora do seu acesso.");
+  if (field !== "booking" && field !== "payment" && field !== "autoconfirm") return errResult("Opção inválida.");
 
+  let message: string;
   if (field === "booking") {
     const next = !c.publicBooking;
     // Ao ativar pela primeira vez, garante um slug público estável.
     const slug = next && !c.publicSlug ? makeSlug(c.name) : c.publicSlug;
     await db.update(clinics).set({ publicBooking: next, publicSlug: slug }).where(eq(clinics.id, clinicId));
     await logAudit(user, { action: "clinic.public.toggle", targetType: "clinic", targetId: clinicId, targetLabel: c.name, detail: `${next ? "Ativou" : "Desativou"} o agendamento online (página pública) da clínica "${c.name}".` });
+    message = next ? "Agendamento online ativado." : "Agendamento online desativado.";
   } else if (field === "autoconfirm") {
     const next = !c.onlineAutoConfirm;
     await db.update(clinics).set({ onlineAutoConfirm: next }).where(eq(clinics.id, clinicId));
     await logAudit(user, { action: "clinic.public.autoconfirm", targetType: "clinic", targetId: clinicId, targetLabel: c.name, detail: `Agendamento online passou a ${next ? "confirmar automaticamente" : "exigir confirmação do balcão"} na clínica "${c.name}".` });
+    message = next ? "Marcações online passam a confirmar automaticamente." : "Marcações online passam a aguardar confirmação do balcão.";
   } else {
     const next = !c.publicPayment;
     await db.update(clinics).set({ publicPayment: next }).where(eq(clinics.id, clinicId));
     await logAudit(user, { action: "clinic.public.toggle", targetType: "clinic", targetId: clinicId, targetLabel: c.name, detail: `${next ? "Ativou" : "Desativou"} a página pública de pagamento da clínica "${c.name}".` });
+    message = next ? "Página de pagamento ativada." : "Página de pagamento desativada.";
   }
   revalidatePath(base);
-  ret(clinicId);
+  return okResult(message);
 }

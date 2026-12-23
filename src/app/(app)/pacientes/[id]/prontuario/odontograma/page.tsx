@@ -10,6 +10,7 @@ import {
   DECIDUOUS_UPPER, DECIDUOUS_LOWER, isValidTooth, conditionLabel, conditionTone, CONDITION_ORDER, type ToothCondition,
 } from "@/lib/dental";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Odontograma" };
 
@@ -63,6 +64,8 @@ export default async function OdontogramaPage({
         href={`${base}?tooth=${code}`}
         data-tooth={code}
         data-tooth-condition={cond ?? ""}
+        aria-label={`Dente ${code}, ${cond ? conditionLabel[cond] : "sem registro"}`}
+        aria-current={isSel || undefined}
         className={`flex h-10 w-9 flex-col items-center justify-center rounded border text-xs font-medium ${tone} ${isSel ? "ring-2 ring-brand ring-offset-1" : ""}`}
         title={cond ? conditionLabel[cond] : "Sem registro"}
       >
@@ -79,9 +82,7 @@ export default async function OdontogramaPage({
 
   return (
     <div data-odontograma>
-      <PageHeader title="Odontograma" subtitle={patient.name}>
-        <Link href={`/pacientes/${id}/prontuario`} className="btn btn-outline">Voltar ao prontuário</Link>
-      </PageHeader>
+      <PageHeader backHref={`/pacientes/${id}/prontuario`} backLabel="Voltar ao prontuário" title="Odontograma" subtitle={patient.name} />
 
       {errMsg ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
 
@@ -131,7 +132,7 @@ export default async function OdontogramaPage({
                 <input name="note" maxLength={500} placeholder="Observação do lançamento" className="input input-sm w-full" data-dental-note />
               </label>
               <div className="sm:col-span-4">
-                <button type="submit" className="btn btn-sm btn-primary" data-dental-save>Registrar no dente {selected}</button>
+                <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Registrando..." data-dental-save>Registrar no dente {selected}</SubmitButton>
               </div>
             </form>
           ) : (

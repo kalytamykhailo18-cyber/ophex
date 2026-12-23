@@ -51,10 +51,11 @@ export default function AutomationTester({ id }: { id: string }) {
         ))}
       </div>
 
-      {pending && <p className="mt-3 text-xs opacity-60">Simulando…</p>}
+      <div aria-live="polite">
+        {pending && <p className="mt-3 text-xs opacity-60">Simulando…</p>}
 
-      {result && !pending && (
-        <div className="mt-4">
+        {result && !pending && (
+          <div className="mt-4">
           <ol className="space-y-2">
             {result.steps.map((st, i) => (
               <li key={i} className="text-sm">
@@ -68,8 +69,9 @@ export default function AutomationTester({ id }: { id: string }) {
             ))}
           </ol>
           <p className="mt-3 rounded-lg bg-black/[0.03] p-2 text-xs opacity-80">{result.summary}</p>
-        </div>
-      )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

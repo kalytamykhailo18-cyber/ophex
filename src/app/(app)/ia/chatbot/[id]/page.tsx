@@ -1,6 +1,6 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, asc, desc, eq } from "drizzle-orm";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { db } from "@/db";
 import { chatbotFlows, chatbotNodes, chatbotFlowVersions, subscriptions } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
@@ -32,6 +32,8 @@ import {
 import { agentStatusLabel, agentStatusBadge, planAllowsTool } from "@/lib/ai-agents";
 import ChatbotTester from "@/components/ia/ChatbotTester";
 import PageHeader from "@/components/PageHeader";
+import ConfirmFormButton from "@/components/ui/ConfirmFormButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import { IconX } from "@/components/icons";
 import type { PlanId } from "@/lib/billing";
 
@@ -60,8 +62,7 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
 
   return (
     <div>
-      <PageHeader title={f.name} subtitle={`Chatbot de menu · ${f.publishedVersion > 0 ? `v${f.publishedVersion} publicada` : "nunca publicado"}`}>
-        <Link href="/ia/chatbot" className="btn btn-outline">Voltar</Link>
+      <PageHeader backHref="/ia/chatbot" backLabel="Voltar" title={f.name} subtitle={`Chatbot de menu · ${f.publishedVersion > 0 ? `v${f.publishedVersion} publicada` : "nunca publicado"}`}>
       </PageHeader>
 
       <div className="card card-pad mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -71,21 +72,28 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
           <form action={renameFlow} className="flex items-center gap-1">
             <input type="hidden" name="id" value={f.id} />
             <input name="name" defaultValue={f.name} className="input input-sm w-44" />
-            <button className="btn btn-sm btn-ghost">Renomear</button>
+            <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Renomeando...">Renomear</SubmitButton>
           </form>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {f.status === "published" ? (
-            <form action={pauseFlow}><input type="hidden" name="id" value={f.id} /><button className="btn btn-sm btn-outline">Pausar</button></form>
+            <form action={pauseFlow}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Pausando...">Pausar</SubmitButton></form>
           ) : f.publishedVersion > 0 ? (
-            <form action={resumeFlow}><input type="hidden" name="id" value={f.id} /><button className="btn btn-sm btn-outline">Retomar</button></form>
+            <form action={resumeFlow}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Retomando...">Retomar</SubmitButton></form>
           ) : null}
-          <form action={publishFlow}>
-            <input type="hidden" name="id" value={f.id} />
-            <button className="btn btn-sm btn-primary" disabled={!canPublish} title={canPublish ? "" : "Resolva os itens de validação antes de publicar"}>
-              {f.publishedVersion > 0 ? "Publicar alterações" : "Publicar"}
-            </button>
-          </form>
+          <ConfirmSubmitButton
+            action={publishFlow}
+            fields={{ id: f.id }}
+            triggerLabel={f.publishedVersion > 0 ? "Publicar alterações" : "Publicar"}
+            triggerClassName="btn btn-sm btn-primary"
+            disabled={!canPublish}
+            triggerTitle={canPublish ? undefined : "Resolva os itens de validação antes de publicar"}
+            title={f.publishedVersion > 0 ? "Publicar as alterações do chatbot?" : "Publicar o chatbot?"}
+            description={<>O chatbot passa a responder os pacientes automaticamente nos canais em que está ativo, usando esta versão. Você pode pausar ou reverter depois.</>}
+            confirmLabel="Publicar"
+            successMessage={f.publishedVersion > 0 ? "Alterações publicadas." : "Chatbot publicado."}
+            danger={false}
+          />
         </div>
       </div>
 
@@ -120,7 +128,7 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
                 {Object.entries(fallbackLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </div>
-            <button className="btn btn-sm btn-outline">Salvar configuração</button>
+            <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Salvando...">Salvar configuração</SubmitButton>
           </form>
 
           {/* Nós */}
@@ -137,9 +145,20 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
                   </div>
                   <div className="flex items-center gap-2">
                     {f.startNodeId !== n.id ? (
-                      <form action={setStartNode}><input type="hidden" name="id" value={f.id} /><input type="hidden" name="nodeId" value={n.id} /><button className="btn btn-sm btn-ghost">Definir como início</button></form>
+                      <form action={setStartNode}><input type="hidden" name="id" value={f.id} /><input type="hidden" name="nodeId" value={n.id} /><SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Definindo...">Definir como início</SubmitButton></form>
                     ) : null}
-                    <form action={deleteNode}><input type="hidden" name="id" value={n.id} /><button className="btn btn-sm btn-danger-ghost" aria-label="Remover nó"><IconX className="h-4 w-4" /></button></form>
+                    <ConfirmSubmitButton
+                      action={deleteNode}
+                      fields={{ id: n.id }}
+                      triggerLabel={<IconX className="h-4 w-4" />}
+                      triggerClassName="btn btn-sm btn-danger-ghost"
+                      triggerProps={{ "aria-label": `Remover nó ${n.title}` }}
+                      triggerTitle="Remover nó"
+                      title="Remover este nó do fluxo?"
+                      description={`"${n.title}" e sua configuração serão removidos, e as opções e ligações que apontam para ele são desfeitas. Esta ação não pode ser desfeita.`}
+                      confirmLabel="Remover nó"
+                      successMessage={`Nó "${n.title}" removido.`}
+                    />
                   </div>
                 </div>
 
@@ -166,7 +185,7 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
                       </select>
                     </div>
                   ) : null}
-                  <button className="btn btn-sm btn-outline">Salvar nó</button>
+                  <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Salvando...">Salvar nó</SubmitButton>
                 </form>
 
                 {/* Opções (ramificações) — só para nós de menu */}
@@ -178,7 +197,18 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
                         {n.options.map((o, idx) => (
                           <li key={idx} className="flex items-center justify-between gap-2 text-sm">
                             <span className="text-ink">{o.label} <span className="text-faint">→ {o.targetNodeId ? (nodeTitle.get(o.targetNodeId) ?? "(inválido)") : "(sem destino)"}</span></span>
-                            <form action={deleteOption}><input type="hidden" name="nodeId" value={n.id} /><input type="hidden" name="index" value={idx} /><button className="text-faint hover:text-danger" aria-label="Remover opção"><IconX className="h-4 w-4" /></button></form>
+                            <ConfirmSubmitButton
+                              action={deleteOption}
+                              fields={{ nodeId: n.id, index: String(idx) }}
+                              triggerLabel={<IconX className="h-4 w-4" />}
+                              triggerClassName="text-faint hover:text-danger"
+                              triggerProps={{ "aria-label": `Remover opção ${o.label}` }}
+                              triggerTitle="Remover opção"
+                              title="Remover esta opção do menu?"
+                              description={`A ramificação "${o.label}" será removida deste menu. Esta ação não pode ser desfeita.`}
+                              confirmLabel="Remover opção"
+                              successMessage={`Opção "${o.label}" removida.`}
+                            />
                           </li>
                         ))}
                       </ul>
@@ -192,7 +222,7 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
                           {nodes.filter((o) => o.id !== n.id).map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
                         </select>
                       </div>
-                      <button className="btn btn-sm btn-ghost">Adicionar opção</button>
+                      <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Adicionando...">Adicionar opção</SubmitButton>
                     </form>
                   </div>
                 ) : null}
@@ -210,13 +240,13 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
                   <option value="handoff">Passar para humano</option>
                 </select>
               </div>
-              <button className="btn btn-sm btn-primary">Adicionar nó</button>
+              <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Adicionando...">Adicionar nó</SubmitButton>
             </form>
           </div>
 
           {/* Versões */}
-          <section className="card card-pad space-y-2">
-            <h2 className="section-title">Versões</h2>
+          <section className="card card-pad space-y-2" aria-labelledby="chatbot-versoes-h">
+            <h2 id="chatbot-versoes-h" className="section-title">Versões</h2>
             {versions.length === 0 ? <p className="text-sm text-faint">Nenhuma versão publicada ainda.</p> : (
               <ul className="space-y-2">
                 {versions.map((v) => (
@@ -227,7 +257,17 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
                       <div className="text-xs text-faint">{v.note} · {v.publishedByName ?? "—"} · {new Date(v.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</div>
                     </div>
                     {v.version !== f.publishedVersion ? (
-                      <form action={rollbackFlow}><input type="hidden" name="id" value={f.id} /><input type="hidden" name="version" value={v.version} /><button className="btn btn-sm btn-ghost">Reverter para esta</button></form>
+                      <ConfirmSubmitButton
+                        action={rollbackFlow}
+                        fields={{ id: f.id, version: String(v.version) }}
+                        triggerLabel="Reverter para esta"
+                        triggerClassName="btn btn-sm btn-ghost"
+                        title={`Reverter para a v${v.version}?`}
+                        description={<>Publica uma nova versão a partir da v{v.version}. O chatbot passa a responder com esta configuração nos próximos atendimentos; a versão atual fica guardada no histórico.</>}
+                        confirmLabel="Reverter"
+                        successMessage={`Chatbot revertido para a v${v.version}.`}
+                        danger={false}
+                      />
                     ) : null}
                   </li>
                 ))}
@@ -235,7 +275,14 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
             )}
           </section>
 
-          <form action={deleteFlow}><input type="hidden" name="id" value={f.id} /><button className="btn btn-sm btn-danger-ghost">Excluir fluxo</button></form>
+          <ConfirmFormButton
+            action={deleteFlow}
+            fields={{ id: f.id }}
+            triggerLabel="Excluir fluxo"
+            title="Excluir este fluxo?"
+            description={<>O fluxo <strong>{f.name}</strong> e seus nós serão removidos. Esta ação não pode ser desfeita.</>}
+            confirmLabel="Excluir fluxo"
+          />
         </div>
 
         {/* Testador */}

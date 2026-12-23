@@ -1,12 +1,14 @@
 import Link from "next/link";
-import { and, desc, eq, gte, ilike, lte, or, like, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, ilike, lte, notLike, or, like, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLogs } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
+import LinkPending from "@/components/ui/LinkPending";
 import PageHeader from "@/components/PageHeader";
 import {
   AUDIT_CATEGORIES,
-  auditCategory,
+  AUDIT_PREFIXES,
+  prefixesForCategory,
   isAiAction,
   actionLabel,
   DANGER_ACTIONS,
@@ -15,7 +17,7 @@ import {
 
 export const metadata = { title: "Auditoria" };
 
-type SP = { cat?: string; q?: string; from?: string; to?: string; ai?: string };
+type SP = { cat?: string; q?: string; from?: string; to?: string; ai?: string; pg?: string };
 
 function fmt(d: Date): string {
   return d.toLocaleString("pt-BR", {
@@ -28,7 +30,7 @@ function fmt(d: Date): string {
   });
 }
 
-const LIMIT = 200;
+const PAGE_SIZE = 50;
 
 export default async function AuditoriaPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requireUser();
@@ -39,8 +41,8 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
   const q = (sp.q ?? "").trim();
   const aiOnly = sp.ai === "1";
 
-  // Filtros aplicados no banco: empresa (isolamento), data e busca textual.
-  const conds = [eq(auditLogs.companyId, user.companyId)];
+  // Filtros aplicados no banco: empresa (isolamento), data, busca textual e categoria.
+  const conds: SQL[] = [eq(auditLogs.companyId, user.companyId)];
   if (q.length >= 1) {
     const term = `%${q}%`;
     const textMatch = or(ilike(auditLogs.detail, term), ilike(auditLogs.actorName, term), ilike(auditLogs.action, term));
@@ -59,8 +61,26 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
     const aiMatch = or(like(auditLogs.action, "ai.%"), like(auditLogs.action, "ai_agent.%"), like(auditLogs.actorName, "Agente:%"));
     if (aiMatch) conds.push(aiMatch);
   }
+  // Categoria vem do prefixo da action (antes do 1º ponto), agora resolvida em SQL
+  // para que a paginação seja correta. "outros" = nenhum prefixo conhecido.
+  if (cat) {
+    if (cat === "outros") {
+      for (const p of AUDIT_PREFIXES) conds.push(notLike(auditLogs.action, `${p}.%`));
+    } else {
+      const prefixes = prefixesForCategory(cat as AuditCategory);
+      const catMatch = prefixes.length ? or(...prefixes.map((p) => like(auditLogs.action, `${p}.%`))) : sql`false`;
+      if (catMatch) conds.push(catMatch);
+    }
+  }
+  const where = and(...conds);
 
-  let events = await db
+  const pgParam = Math.max(1, parseInt(sp.pg ?? "1", 10) || 1);
+  const [countRow] = await db.select({ n: count() }).from(auditLogs).where(where);
+  const totalEvents = Number(countRow?.n ?? 0);
+  const pageCount = Math.max(1, Math.ceil(totalEvents / PAGE_SIZE));
+  const page = Math.min(pgParam, pageCount);
+
+  const events = await db
     .select({
       id: auditLogs.id,
       actorName: auditLogs.actorName,
@@ -69,12 +89,10 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
       createdAt: auditLogs.createdAt,
     })
     .from(auditLogs)
-    .where(and(...conds))
+    .where(where)
     .orderBy(desc(auditLogs.createdAt))
-    .limit(LIMIT);
-
-  // Categoria é derivada do prefixo da action (filtro em memória sobre a página).
-  if (cat) events = events.filter((e) => auditCategory(e.action) === cat);
+    .limit(PAGE_SIZE)
+    .offset((page - 1) * PAGE_SIZE);
 
   // Total de ações de IA no período/empresa (para o rótulo "todas revisáveis").
   const aiCountRow = await db
@@ -141,7 +159,7 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
       ) : (
         <div className="card overflow-hidden">
           <div className="border-b border-line px-4 py-2 text-[11px] text-faint" data-audit-count>
-            {events.length}{events.length === LIMIT ? "+" : ""} evento(s) — do mais recente ao mais antigo.
+            {totalEvents} evento(s){pageCount > 1 ? ` — página ${page} de ${pageCount}` : ""} — do mais recente ao mais antigo.
           </div>
           <ul className="divide-y divide-line" data-audit-list>
             {events.map((e) => {
@@ -168,6 +186,24 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
               );
             })}
           </ul>
+          {pageCount > 1 ? (
+            <nav className="flex items-center justify-between gap-3 border-t border-line px-4 py-2 text-sm" aria-label="Paginação da auditoria" data-audit-pagination>
+              <span className="text-muted">{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, totalEvents)} de {totalEvents}</span>
+              <div className="flex items-center gap-2">
+                {page > 1 ? (
+                  <Link href={`/configuracoes/auditoria${qs({ pg: page - 1 === 1 ? "" : String(page - 1) })}`} className="btn btn-sm btn-outline" data-page-prev>Anterior<LinkPending /></Link>
+                ) : (
+                  <span className="btn btn-sm btn-outline pointer-events-none opacity-50">Anterior</span>
+                )}
+                <span className="text-faint">Página {page} de {pageCount}</span>
+                {page < pageCount ? (
+                  <Link href={`/configuracoes/auditoria${qs({ pg: String(page + 1) })}`} className="btn btn-sm btn-outline" data-page-next>Próxima<LinkPending /></Link>
+                ) : (
+                  <span className="btn btn-sm btn-outline pointer-events-none opacity-50">Próxima</span>
+                )}
+              </div>
+            </nav>
+          ) : null}
         </div>
       )}
     </div>

@@ -53,17 +53,19 @@ export default function DocumentAiActions({
           </button>
         ) : null}
       </div>
-      {summary ? (
-        <div className="mt-1 rounded-lg bg-surface-2 p-2 text-xs" data-doc-interpretation>
-          <p>{summary}</p>
-          {confNote ? <p className="mt-1 text-faint" data-doc-confidence>{confNote}</p> : null}
-        </div>
-      ) : null}
-      {sendMsg ? (
-        <p className={`mt-1 text-xs ${sendMsg.ok ? "text-success" : "text-danger"}`} data-doc-send-result data-doc-send-ok={sendMsg.ok ? "1" : "0"}>
-          {sendMsg.text}
-        </p>
-      ) : null}
+      <div aria-live="polite">
+        {summary ? (
+          <div className="mt-1 rounded-lg bg-surface-2 p-2 text-xs" data-doc-interpretation>
+            <p>{summary}</p>
+            {confNote ? <p className="mt-1 text-faint" data-doc-confidence>{confNote}</p> : null}
+          </div>
+        ) : null}
+        {sendMsg ? (
+          <p className={`mt-1 text-xs ${sendMsg.ok ? "text-success" : "text-danger"}`} data-doc-send-result data-doc-send-ok={sendMsg.ok ? "1" : "0"}>
+            {sendMsg.text}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }

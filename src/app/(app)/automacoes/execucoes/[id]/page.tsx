@@ -15,6 +15,8 @@ import {
 } from "@/lib/automation-runs";
 import { retryRunStep, removeFromSequence } from "@/lib/actions/automation-runs";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import { IconClock } from "@/components/icons";
 
 export const metadata = { title: "Execução" };
@@ -42,9 +44,7 @@ export default async function ExecucaoDetailPage({ params }: { params: Promise<{
 
   return (
     <div className="mx-auto max-w-2xl">
-      <PageHeader title={r.contactLabel} subtitle={`Execução de "${row.automationName}"`}>
-        <Link href={`/automacoes/execucoes?automation=${row.automationId}`} className="btn btn-sm btn-ghost">Voltar ao log</Link>
-      </PageHeader>
+      <PageHeader backHref={`/automacoes/execucoes?automation=${row.automationId}`} backLabel="Voltar ao log" title={r.contactLabel} subtitle={`Execução de "${row.automationName}"`} />
 
       {/* Resumo */}
       <div className="card p-5">
@@ -83,7 +83,7 @@ export default async function ExecucaoDetailPage({ params }: { params: Promise<{
             {canRetryRun(r) ? (
               <form action={retryRunStep}>
                 <input type="hidden" name="id" value={r.id} />
-                <button type="submit" className="btn btn-sm btn-primary">Reprocessar o passo</button>
+                <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Reprocessando...">Reprocessar o passo</SubmitButton>
               </form>
             ) : (
               <button type="button" disabled className="btn btn-sm btn-outline opacity-50">Reprocessar o passo</button>
@@ -127,10 +127,19 @@ export default async function ExecucaoDetailPage({ params }: { params: Promise<{
             <h2 className="text-sm font-medium">Remover da sequência</h2>
             <p className="mt-1 text-xs opacity-70">Encerra a inscrição deste contato. Os próximos passos não acontecem.</p>
           </div>
-          <form action={removeFromSequence}>
-            <input type="hidden" name="id" value={r.id} />
-            <button type="submit" className="btn btn-sm btn-outline">Remover da sequência</button>
-          </form>
+          <ConfirmSubmitButton
+            action={removeFromSequence}
+            fields={{ id: r.id }}
+            triggerLabel="Remover da sequência"
+            triggerClassName="btn btn-sm btn-outline"
+            triggerProps={{ "data-run-remove": "" }}
+            danger={false}
+            title="Remover este contato da sequência?"
+            description={<>A inscrição de <strong>{r.contactLabel}</strong> é encerrada e os próximos passos não acontecem. O histórico desta execução é mantido.</>}
+            confirmLabel="Remover da sequência"
+            cancelLabel="Voltar"
+            successMessage="Contato removido da sequência."
+          />
         </div>
       )}
     </div>

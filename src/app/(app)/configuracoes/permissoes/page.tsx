@@ -10,7 +10,7 @@ export default async function PermissoesPage() {
 
   return (
     <div>
-      <PageHeader title="Matriz de permissões" subtitle="O que cada papel padrão acessa, por módulo. Referência do modelo de acesso da clínica." />
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Matriz de permissões" subtitle="O que cada papel padrão acessa, por módulo. Referência do modelo de acesso da clínica." />
 
       {/* Legenda */}
       <div className="card card-pad mb-4" data-legend>

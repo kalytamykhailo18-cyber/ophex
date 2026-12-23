@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { reorderPatients } from "@/lib/actions/patients";
 import { IconChevron } from "@/components/icons";
+import { useToast } from "@/components/ui/Toast";
 
 // Etapa dinâmica do funil (vinda do editor §14.4): chave estável + rótulo + cor.
 type StageDef = { key: string; label: string; dot: string };
@@ -71,8 +72,12 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
   const [preview, setPreview] = useState<Card[] | null>(null);
   const [overStage, setOverStage] = useState<Stage | null>(null);
   const [ghost, setGhost] = useState<{ name: string; x: number; y: number } | null>(null);
+  // Card whose move is still being persisted (icon chevron or drop): its controls
+  // announce aria-busy and lock out a second click until the server write settles.
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [, startTransition] = useTransition();
   const router = useRouter();
+  const toast = useToast();
 
   const boardRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -103,8 +108,15 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
   }, []);
 
   // Persist a finished move: destination stage + the manual order of that column.
+  // Optimistic — the board already shows `next`. On a stage change we confirm with
+  // a toast that offers Desfazer (§146); if the server write fails we roll the board
+  // back to where it was and tell the user, so a move never silently disappears (§135).
+  // `silent` suppresses the confirmation/undo toast (used by Desfazer itself).
   const commit = useCallback(
-    (next: Card[], movedId: string, toStage: Stage) => {
+    (next: Card[], movedId: string, toStage: Stage, opts?: { silent?: boolean }) => {
+      const prev = cardsRef.current;
+      const moved = prev.find((c) => c.id === movedId);
+      const fromStage = moved?.stage;
       setCards(next);
       cardsRef.current = next;
       const ids = next.filter((c) => c.stage === toStage).map((c) => c.id);
@@ -112,12 +124,33 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
       fd.set("id", movedId);
       fd.set("stage", toStage);
       fd.set("ids", JSON.stringify(ids));
+      setBusyId(movedId);
       startTransition(async () => {
-        await reorderPatients(fd);
-        router.refresh();
+        try {
+          await reorderPatients(fd);
+          router.refresh();
+          if (!opts?.silent && moved && fromStage && fromStage !== toStage) {
+            toast.toast({
+              message: `${moved.name} movido para ${labelOf(toStage)}.`,
+              kind: "success",
+              action: {
+                label: "Desfazer",
+                onClick: () => commit(prev, movedId, fromStage, { silent: true }),
+              },
+            });
+          }
+        } catch {
+          setCards(prev);
+          cardsRef.current = prev;
+          toast.error("Não foi possível mover o contato. Tente de novo.");
+        } finally {
+          setBusyId(null);
+        }
       });
     },
-    [router],
+    // `commit` recurses (Desfazer) — safe, it is assigned by the time onClick fires.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [router, toast, labelOf],
   );
 
   // Chevron fallback: send a card one stage over, to the bottom of that column.
@@ -303,7 +336,7 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
                 </span>
               </div>
 
-              <div className="space-y-2">
+              <div className="stagger-cards space-y-2">
                 {items.map((p) => {
                   const dragging = ghost != null && dragRef.current?.id === p.id;
                   return (
@@ -337,9 +370,12 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
                           <button
                             type="button"
                             onClick={() => moveStage(p.id, prev)}
+                            disabled={busyId === p.id}
+                            aria-busy={busyId === p.id || undefined}
+                            data-pending={busyId === p.id ? "" : undefined}
                             title={`Mover para ${labelOf(prev)}`}
                             aria-label={`Mover ${p.name} para ${labelOf(prev)}`}
-                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint hover:border-brand-100 hover:bg-brand-50 hover:text-brand"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint hover:border-brand-100 hover:bg-brand-50 hover:text-brand disabled:opacity-50"
                           >
                             <IconChevron className="h-4 w-4 rotate-180" />
                           </button>
@@ -350,9 +386,12 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
                           <button
                             type="button"
                             onClick={() => moveStage(p.id, next)}
+                            disabled={busyId === p.id}
+                            aria-busy={busyId === p.id || undefined}
+                            data-pending={busyId === p.id ? "" : undefined}
                             title={`Mover para ${labelOf(next)}`}
                             aria-label={`Mover ${p.name} para ${labelOf(next)}`}
-                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint hover:border-brand-100 hover:bg-brand-50 hover:text-brand"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint hover:border-brand-100 hover:bg-brand-50 hover:text-brand disabled:opacity-50"
                           >
                             <IconChevron className="h-4 w-4" />
                           </button>

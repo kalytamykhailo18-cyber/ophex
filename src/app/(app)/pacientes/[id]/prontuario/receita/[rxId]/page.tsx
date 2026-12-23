@@ -1,4 +1,4 @@
-import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -19,12 +19,13 @@ import {
   confirmSignature,
   failSignature,
   sendPrescription,
-  cancelPrescription,
   reissuePrescription,
 } from "@/lib/actions/prescriptions";
 import SafetyHeader from "@/components/pacientes/SafetyHeader";
 import { RxItemForm, RxSignPanel, SaveTemplateForm, PrintButton } from "@/components/pacientes/RxForms";
-import { IconChevron, IconX } from "@/components/icons";
+import CancelPrescriptionButton from "@/components/pacientes/CancelPrescriptionButton";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { IconX } from "@/components/icons";
 
 export const metadata = { title: "Receita" };
 
@@ -80,9 +81,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
   const canViewClinical = user.role === "doctor" || user.role === "admin" || user.role === "owner";
 
   const backLink = (
-    <Link href={`/pacientes/${id}/prontuario`} className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-      <IconChevron className="h-4 w-4 rotate-180" /> Voltar ao prontuário
-    </Link>
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
   );
 
   if (!canViewClinical) {
@@ -147,7 +146,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
               {editable ? (
                 <form action={removeRxItem}>
                   <input type="hidden" name="itemId" value={it.id} />
-                  <button type="submit" className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></button>
+                  <SubmitButton className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></SubmitButton>
                 </form>
               ) : null}
             </li>
@@ -207,7 +206,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
                         {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                       </select>
                     </div>
-                    <button type="submit" className="btn btn-sm btn-outline">Aplicar</button>
+                    <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Aplicando...">Aplicar</SubmitButton>
                   </form>
                 ) : null}
                 <div className="border-t border-line pt-3"><SaveTemplateForm rxId={rx.id} /></div>
@@ -231,8 +230,8 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
                 Na integração real, o resultado chega por webhook do Memed/ICP-Brasil. Nesta demonstração, simule o retorno:
               </p>
               <div className="flex gap-2">
-                <form action={confirmSignature}><input type="hidden" name="id" value={rx.id} /><button className="btn btn-sm btn-primary">Simular assinatura concluída</button></form>
-                <form action={failSignature}><input type="hidden" name="id" value={rx.id} /><button className="btn btn-sm btn-outline">Simular falha</button></form>
+                <form action={confirmSignature}><input type="hidden" name="id" value={rx.id} /><SubmitButton className="btn btn-sm btn-primary" pendingLabel="Confirmando...">Simular assinatura concluída</SubmitButton></form>
+                <form action={failSignature}><input type="hidden" name="id" value={rx.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Processando...">Simular falha</SubmitButton></form>
               </div>
             </div>
           ) : null}
@@ -240,7 +239,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
           {/* Assinatura falhou: retry */}
           {isAuthor && rx.status === "signature_failed" ? (
             <div className="card card-pad space-y-3">
-              <div className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{rx.signatureError ?? "A assinatura falhou."}</div>
+              <div className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{rx.signatureError ?? "A assinatura falhou."}</div>
               <RxSignPanel rxId={rx.id} />
             </div>
           ) : null}
@@ -263,7 +262,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
                     <label className="label">Canal</label>
                     <select name="channel" className="select w-auto"><option value="whatsapp">WhatsApp</option><option value="email">E-mail</option></select>
                   </div>
-                  <button type="submit" className="btn btn-sm btn-primary">Enviar</button>
+                  <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Enviando...">Enviar</SubmitButton>
                 </form>
               ) : null}
               {rx.sentAt ? (
@@ -274,7 +273,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
               {isAuthor ? (
                 <form action={reissuePrescription} className="border-t border-line pt-3">
                   <input type="hidden" name="id" value={rx.id} />
-                  <button type="submit" className="btn btn-sm btn-outline">Reemitir / renovar</button>
+                  <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Reemitindo...">Reemitir / renovar</SubmitButton>
                 </form>
               ) : null}
             </div>
@@ -286,28 +285,21 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
                 Receita cancelada{rx.canceledReason ? `: ${rx.canceledReason}` : ""}. O registro é mantido.
               </div>
               {isAuthor ? (
-                <form action={reissuePrescription} className="mt-3"><input type="hidden" name="id" value={rx.id} /><button className="btn btn-sm btn-outline">Reemitir a partir desta</button></form>
+                <form action={reissuePrescription} className="mt-3"><input type="hidden" name="id" value={rx.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Reemitindo...">Reemitir a partir desta</SubmitButton></form>
               ) : null}
             </div>
           ) : null}
 
           {/* Cancelar (enquanto não cancelada) */}
           {isAuthor && rx.status !== "canceled" ? (
-            <form action={cancelPrescription} className="card card-pad flex items-end gap-2">
-              <input type="hidden" name="id" value={rx.id} />
-              <div className="flex-1">
-                <label className="label">Cancelar receita</label>
-                <input name="reason" required placeholder="Motivo (obrigatório)" className="input" />
-              </div>
-              <button type="submit" className="btn btn-sm btn-danger-ghost">Cancelar</button>
-            </form>
+            <CancelPrescriptionButton prescriptionId={rx.id} />
           ) : null}
         </div>
 
         {/* Trilho de segurança para prescrever */}
         <div className="space-y-4">
           <div className="card card-pad">
-            <h3 className="text-sm font-semibold text-ink">Alergias</h3>
+            <h2 className="text-sm font-semibold text-ink">Alergias</h2>
             {allergyList.length === 0 ? (
               <p className="mt-2 text-xs text-muted">Nenhuma alergia registrada.</p>
             ) : (
@@ -317,7 +309,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
             )}
           </div>
           <div className="card card-pad">
-            <h3 className="text-sm font-semibold text-ink">Medicações em uso</h3>
+            <h2 className="text-sm font-semibold text-ink">Medicações em uso</h2>
             {currentMeds.length === 0 ? (
               <p className="mt-2 text-xs text-muted">Nenhuma.</p>
             ) : (

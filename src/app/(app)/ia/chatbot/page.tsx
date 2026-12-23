@@ -7,6 +7,8 @@ import { createFlow, duplicateFlow, pauseFlow, resumeFlow, archiveFlow } from "@
 import { channelLabel, FLOW_TEMPLATES } from "@/lib/chatbot";
 import { agentStatusLabel, agentStatusBadge } from "@/lib/ai-agents";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmFormButton from "@/components/ui/ConfirmFormButton";
 import { IconMessage, IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Chatbot de menu" };
@@ -29,7 +31,7 @@ export default async function ChatbotListPage({ searchParams }: { searchParams: 
 
   return (
     <div>
-      <PageHeader title="Chatbot de menu" subtitle="A alternativa estruturada e sem IA: menus, respostas fixas e ações confirmadas pelo sistema. Pode trabalhar sozinho ou com um agente de IA.">
+      <PageHeader backHref="/ia" backLabel="Inteligência" title="Chatbot de menu" subtitle="A alternativa estruturada e sem IA: menus, respostas fixas e ações confirmadas pelo sistema. Pode trabalhar sozinho ou com um agente de IA.">
         <Link href="/ia" className="btn btn-outline">Visão geral</Link>
       </PageHeader>
 
@@ -47,7 +49,7 @@ export default async function ChatbotListPage({ searchParams }: { searchParams: 
                 <input type="hidden" name="name" value={t.title} />
                 <h3 className="text-sm font-semibold text-ink">{t.title}</h3>
                 <p className="mt-1 flex-1 text-xs text-faint">{t.description}</p>
-                <button className="btn btn-sm btn-primary mt-3 w-full">Usar este modelo</button>
+                <SubmitButton className="btn btn-sm btn-primary mt-3 w-full" pendingLabel="Criando...">Usar este modelo</SubmitButton>
               </form>
             ))}
             <form action={createFlow} className="card card-pad flex flex-col">
@@ -55,15 +57,15 @@ export default async function ChatbotListPage({ searchParams }: { searchParams: 
               <input type="hidden" name="name" value="Novo fluxo" />
               <h3 className="text-sm font-semibold text-ink">Começar do zero</h3>
               <p className="mt-1 flex-1 text-xs text-faint">Um fluxo em branco para você montar os nós.</p>
-              <button className="btn btn-sm btn-outline mt-3 w-full">Criar em branco</button>
+              <SubmitButton className="btn btn-sm btn-outline mt-3 w-full" pendingLabel="Criando...">Criar em branco</SubmitButton>
             </form>
           </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-          <div className="space-y-3 lg:col-span-2">
+          <div className="stagger-cards space-y-3 lg:col-span-2">
             {flows.length === 0 ? (
-              <div className="empty"><p className="text-sm font-medium text-ink">Nenhum fluxo neste filtro</p></div>
+              <div className="empty"><p className="text-sm font-medium text-ink">Nenhum fluxo neste filtro</p><Link href="/ia/chatbot" className="btn btn-sm btn-outline mt-3">Ver todos os fluxos</Link></div>
             ) : flows.map((f) => (
               <div key={f.id} className="card card-pad">
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -82,12 +84,20 @@ export default async function ChatbotListPage({ searchParams }: { searchParams: 
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {f.status === "published" ? (
-                    <form action={pauseFlow}><input type="hidden" name="id" value={f.id} /><button className="btn btn-sm btn-outline">Pausar</button></form>
+                    <form action={pauseFlow}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Pausando...">Pausar</SubmitButton></form>
                   ) : (
-                    <form action={resumeFlow}><input type="hidden" name="id" value={f.id} /><button className="btn btn-sm btn-outline">{f.publishedVersion > 0 ? "Retomar" : "Continuar rascunho"}</button></form>
+                    <form action={resumeFlow}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-sm btn-outline">{f.publishedVersion > 0 ? "Retomar" : "Continuar rascunho"}</SubmitButton></form>
                   )}
-                  <form action={duplicateFlow}><input type="hidden" name="id" value={f.id} /><button className="btn btn-sm btn-ghost">Duplicar</button></form>
-                  <form action={archiveFlow}><input type="hidden" name="id" value={f.id} /><button className="btn btn-sm btn-danger-ghost">Arquivar</button></form>
+                  <form action={duplicateFlow}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Duplicando...">Duplicar</SubmitButton></form>
+                  <ConfirmFormButton
+                    action={archiveFlow}
+                    fields={{ id: f.id }}
+                    triggerLabel="Arquivar"
+                    triggerClassName="btn btn-sm btn-danger-ghost"
+                    title="Arquivar este chatbot?"
+                    description={`"${f.name}" sai do ar, é desconectado de todos os canais e deixa esta lista. Se quiser usá-lo de novo, será preciso recriá-lo e reconectar os canais.`}
+                    confirmLabel="Arquivar"
+                  />
                 </div>
               </div>
             ))}
@@ -95,7 +105,7 @@ export default async function ChatbotListPage({ searchParams }: { searchParams: 
 
           <div>
             <form action={createFlow} className="card card-pad space-y-2">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconMessage className="h-4 w-4 text-brand" /> Novo fluxo</h3>
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconMessage className="h-4 w-4 text-[#2563eb]" /> Novo fluxo</h3>
               <div><label className="label">Nome</label><input name="name" required className="input" placeholder="Ex.: Atendimento WhatsApp" /></div>
               <div><label className="label">Começar de</label>
                 <select name="template" className="select" defaultValue="reception">
@@ -103,7 +113,7 @@ export default async function ChatbotListPage({ searchParams }: { searchParams: 
                   {FLOW_TEMPLATES.map((t) => <option key={t.key} value={t.key}>{t.title}</option>)}
                 </select>
               </div>
-              <button className="btn btn-sm btn-primary w-full">Criar fluxo</button>
+              <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Criando...">Criar fluxo</SubmitButton>
             </form>
           </div>
         </div>

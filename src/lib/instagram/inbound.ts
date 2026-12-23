@@ -100,7 +100,7 @@ export async function handleInstagramPayload(
         conversationId = existing[0].id;
         await db
           .update(waConversations)
-          .set({ lastMessageAt: now, unread: true, status: "open" })
+          .set({ lastMessageAt: now, unread: true, status: "open", snoozedUntil: null })
           .where(eq(waConversations.id, conversationId));
       } else {
         // Contato novo pelo Instagram = lead (sem duplicar). O vínculo a um

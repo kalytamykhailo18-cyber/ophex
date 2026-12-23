@@ -1,9 +1,71 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
-import { markRead, sendMessage, retryMessage, sendTemplate, sendMedia } from "@/lib/actions/messages";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useTransition } from "react";
+import { markRead, sendMessage, retryMessage, sendTemplate, sendMedia, scheduleMessage, cancelScheduledMessage, editScheduledMessage } from "@/lib/actions/messages";
 import { suggestReply } from "@/lib/actions/ai";
 import { IconSparkles } from "@/components/icons";
+import { Spinner, SubmitButton } from "@/components/ui/SubmitButton";
+
+// Valor mínimo para o seletor de data/hora (agora + 1 min), no formato que o
+// <input type="datetime-local"> espera (horário local do navegador).
+const pad2 = (n: number) => String(n).padStart(2, "0");
+// "YYYY-MM-DDTHH:MM" de um Date no horário local, para o <input datetime-local>.
+function toLocalInput(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+function localMin(): string {
+  return toLocalInput(new Date(Date.now() + 60 * 1000));
+}
+
+// Rascunho do compositor preservado por conversa (spec §557): o texto não enviado
+// sobrevive à troca de conversa e a um recarregamento. Guardado no localStorage
+// por id da conversa; limpo ao enviar.
+const draftKey = (conversationId: string) => `ophex:inbox:draft:${conversationId}`;
+function readDraft(conversationId: string): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(draftKey(conversationId)) ?? "";
+  } catch {
+    return "";
+  }
+}
+function writeDraft(conversationId: string, value: string) {
+  if (typeof window === "undefined") return;
+  try {
+    if (value.trim()) window.localStorage.setItem(draftKey(conversationId), value);
+    else window.localStorage.removeItem(draftKey(conversationId));
+  } catch {
+    /* localStorage indisponível (modo privado/cota): o rascunho só não persiste */
+  }
+}
+
+// Rascunho de ANEXO preservado por conversa (§557, continuação): o anexo ainda
+// não enviado sobrevive à troca de conversa e ao recarregar, igual ao texto.
+// Neste produto o anexo é descrito por campos de texto (nome do arquivo + legenda
+// + tamanho; o binário é simulado), então cabe no localStorage.
+type AttachDraft = { fileName: string; caption: string; sizeKb: string };
+const ATTACH_EMPTY: AttachDraft = { fileName: "", caption: "", sizeKb: "256" };
+const attachKey = (conversationId: string) => `ophex:inbox:attach:${conversationId}`;
+function readAttachDraft(conversationId: string): AttachDraft {
+  if (typeof window === "undefined") return { ...ATTACH_EMPTY };
+  try {
+    const raw = window.localStorage.getItem(attachKey(conversationId));
+    if (!raw) return { ...ATTACH_EMPTY };
+    const p = JSON.parse(raw) as Partial<AttachDraft>;
+    return { fileName: p.fileName ?? "", caption: p.caption ?? "", sizeKb: p.sizeKb ?? "256" };
+  } catch {
+    return { ...ATTACH_EMPTY };
+  }
+}
+function writeAttachDraft(conversationId: string, value: AttachDraft | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (value && value.fileName.trim()) window.localStorage.setItem(attachKey(conversationId), JSON.stringify(value));
+    else window.localStorage.removeItem(attachKey(conversationId));
+  } catch {
+    /* localStorage indisponível: o anexo só não persiste */
+  }
+}
 
 type MsgKind = "text" | "image" | "audio" | "document";
 type MsgStatus = "queued" | "sent" | "delivered" | "read" | "failed";
@@ -80,6 +142,7 @@ export default function ConversationView({
   quickReplies = [],
   windowOpen = true,
   templates = [],
+  scheduled = [],
 }: {
   conversationId: string;
   initialMessages: Msg[];
@@ -88,14 +151,42 @@ export default function ConversationView({
   quickReplies?: QuickReply[];
   windowOpen?: boolean;
   templates?: Template[];
+  scheduled?: { id: string; runAt: string; body: string }[];
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [aiPending, startAi] = useTransition();
+  const [sending, setSending] = useState(false);
+  // Ids estáveis para ligar cada botão do compositor ao seu painel (aria-controls).
+  const uid = useId();
+  const qrPanelId = `${uid}-qr`;
+  const attachPanelId = `${uid}-attach`;
+  const schedPanelId = `${uid}-sched`;
+  // Agendar envio (§2b): painel com data/hora; o texto vem do compositor.
+  const [showSchedule, setShowSchedule] = useState(false);
+  const [schedText, setSchedText] = useState("");
+  // Editar uma mensagem agendada pendente (§2b): editor embutido na tira de
+  // agendadas; muda texto/horário sem perder o lugar na fila.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editBody, setEditBody] = useState("");
+  const [editAt, setEditAt] = useState("");
   const [qualification, setQualification] = useState<string | null>(null);
   const [notConfigured, setNotConfigured] = useState(false);
+
+  // Persiste o rascunho do campo de texto (debounced) e restaura ao montar/trocar
+  // de conversa. O compositor é não-controlado (usa inputRef), então guardamos o
+  // valor cru no localStorage por conversa.
+  const saveDraft = useCallback(() => {
+    writeDraft(conversationId, inputRef.current?.value ?? "");
+  }, [conversationId]);
+
+  // Busca dentro da conversa (spec §556): filtra as mensagens já carregadas pelo
+  // texto. Enquanto busca, a lista não gruda no rodapé (searchingRef).
+  const [showSearch, setShowSearch] = useState(false);
+  const [search, setSearch] = useState("");
+  const searchingRef = useRef(false);
 
   // §14.9: seletor de respostas rápidas (variáveis já preenchidas para este contato).
   const [showQR, setShowQR] = useState(false);
@@ -108,6 +199,7 @@ export default function ConversationView({
     if (inputRef.current) {
       inputRef.current.value = text;
       inputRef.current.focus();
+      writeDraft(conversationId, text);
     }
     setShowQR(false);
     setQrSearch("");
@@ -150,6 +242,8 @@ export default function ConversationView({
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    // Durante a busca a lista mostra um recorte filtrado: não reposiciona o scroll.
+    if (searchingRef.current) return;
     if (pendingPrepend.current) {
       const { prevHeight, prevTop } = pendingPrepend.current;
       el.scrollTop = el.scrollHeight - prevHeight + prevTop;
@@ -164,6 +258,20 @@ export default function ConversationView({
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
     stickToBottom.current = true;
+    // Restaura o rascunho desta conversa (§557): texto não enviado volta ao
+    // trocar de conversa e após recarregar.
+    if (inputRef.current) inputRef.current.value = readDraft(conversationId);
+    // Restaura o rascunho de anexo desta conversa (§557): anexo não enviado volta.
+    const ad = readAttachDraft(conversationId);
+    setAttachFile(ad.fileName);
+    setAttachCaption(ad.caption);
+    setAttachSize(ad.sizeKb);
+    setShowAttach(false);
+    // Fecha o editor de agendamento ao trocar de conversa.
+    setEditingId(null);
+    // A busca é por conversa: fecha ao trocar.
+    setShowSearch(false);
+    setSearch("");
     const fd = new FormData();
     fd.set("conversationId", conversationId);
     void markRead(fd);
@@ -278,21 +386,32 @@ export default function ConversationView({
         setNotConfigured(true);
         return;
       }
-      if (res.reply && inputRef.current) inputRef.current.value = res.reply;
+      if (res.reply && inputRef.current) {
+        inputRef.current.value = res.reply;
+        writeDraft(conversationId, res.reply);
+      }
       if (res.qualification) setQualification(res.qualification);
     });
   }
 
   async function handleSend(fd: FormData) {
     const body = String(fd.get("body") ?? "").trim();
-    if (!body) return;
+    if (!body || sending) return;
     const temp: Msg = { id: `optimistic-${Date.now()}`, direction: "out", kind: "text", body, mediaType: null, fileName: null, status: "queued", statusDetail: null, createdAt: new Date() };
     stickToBottom.current = true;
+    setSending(true);
     setMessages((prev) => [...prev, temp]);
     formRef.current?.reset();
+    // Mensagem a caminho (bolha otimista + reenvio em caso de falha): o rascunho
+    // guardado já cumpriu seu papel, então é limpo aqui.
+    writeDraft(conversationId, "");
     setQualification(null);
     setNotConfigured(false);
-    await sendMessage(fd);
+    try {
+      await sendMessage(fd);
+    } finally {
+      setSending(false);
+    }
     // Pull the stored row straight away so the optimistic bubble reconciles fast.
     void poll();
   }
@@ -308,8 +427,16 @@ export default function ConversationView({
     });
   }, []);
 
-  // Anexo de mídia/documento (§1.7). Painel simples: nome do arquivo + legenda.
+  // Anexo de mídia/documento (§1.7). Campos controlados para preservar o anexo
+  // não enviado por conversa (§557): nome do arquivo + legenda + tamanho.
   const [showAttach, setShowAttach] = useState(false);
+  const [attachFile, setAttachFile] = useState("");
+  const [attachCaption, setAttachCaption] = useState("");
+  const [attachSize, setAttachSize] = useState("256");
+  const persistAttach = useCallback(
+    (next: AttachDraft) => writeAttachDraft(conversationId, next),
+    [conversationId],
+  );
   const attachKind = (name: string): MsgKind => {
     const ext = name.trim().toLowerCase().split(".").pop() ?? "";
     if (["jpg", "jpeg", "png", "webp", "gif"].includes(ext)) return "image";
@@ -325,6 +452,11 @@ export default function ConversationView({
     setMessages((prev) => [...prev, temp]);
     setShowAttach(false);
     await sendMedia(fd);
+    // Anexo enviado: o rascunho de anexo já cumpriu seu papel, limpa.
+    writeAttachDraft(conversationId, null);
+    setAttachFile("");
+    setAttachCaption("");
+    setAttachSize("256");
     void poll();
   }
 
@@ -341,20 +473,61 @@ export default function ConversationView({
     void poll();
   }
 
+  const sq = search.trim().toLowerCase();
+  searchingRef.current = sq.length > 0;
+  const shown = sq ? messages.filter((m) => m.body.toLowerCase().includes(sq)) : messages;
+
   return (
     <>
+      {/* Busca dentro da conversa (spec §556) */}
+      <div className="flex items-center gap-2 border-b border-line bg-surface px-3 py-1.5">
+        {showSearch ? (
+          <>
+            <input
+              autoFocus
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar nesta conversa"
+              data-thread-search-input
+              className="min-w-0 flex-1 rounded-lg border border-line-strong bg-surface px-3 py-1 text-xs outline-none focus:border-brand"
+            />
+            <span className="shrink-0 text-[11px] text-faint" data-thread-search-count>
+              {sq ? `${shown.length} resultado(s)` : ""}
+            </span>
+            <button
+              type="button"
+              onClick={() => { setSearch(""); setShowSearch(false); }}
+              className="shrink-0 rounded px-2 py-0.5 text-[11px] font-medium text-muted hover:bg-surface-2"
+            >
+              Fechar
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setShowSearch(true)}
+            data-thread-search-toggle
+            className="ml-auto flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-muted hover:bg-surface-2"
+          >
+            Buscar na conversa
+          </button>
+        )}
+      </div>
       <div
         ref={scrollRef}
         onScroll={onScroll}
         className="flex-1 space-y-2 overflow-y-auto p-5"
         style={{ background: "linear-gradient(180deg,#f4f6fb,#eef2f8)" }}
       >
-        {hasMore ? (
+        {sq && shown.length === 0 ? (
+          <div className="py-6 text-center text-xs text-faint">Nenhuma mensagem com “{search.trim()}”.</div>
+        ) : null}
+        {hasMore && !sq ? (
           <div className="py-1 text-center text-[11px] text-faint">
             {loadingOlder ? "Carregando mensagens..." : "Role para cima para ver o histórico"}
           </div>
         ) : null}
-        {messages.map((m) => (
+        {shown.map((m) => (
           <div key={m.id} className={`flex ${m.direction === "out" ? "justify-end" : "justify-start"}`}>
             <div
               className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-sm shadow-[var(--shadow-card)] lg:max-w-[75%] ${
@@ -393,6 +566,70 @@ export default function ConversationView({
       </div>
 
       <div className="border-t border-line bg-surface">
+        {/* Mensagens agendadas pendentes (§2b): visível mesmo fora da janela,
+            para o operador poder cancelar antes de disparar. */}
+        {scheduled.length > 0 ? (
+          <div data-scheduled-list className="border-b border-line bg-amber-50/70 px-4 py-2 text-xs text-amber-900">
+            <p className="mb-1 font-semibold">Mensagens agendadas</p>
+            <ul className="space-y-1">
+              {scheduled.map((s) => (
+                <li key={s.id} data-scheduled={s.id}>
+                  {editingId === s.id ? (
+                    <form action={editScheduledMessage} data-edit-scheduled-form={s.id} className="flex flex-col gap-1 rounded-lg border border-amber-300 bg-surface p-2">
+                      <input type="hidden" name="id" value={s.id} />
+                      <input type="hidden" name="conversationId" value={conversationId} />
+                      <textarea
+                        name="body"
+                        required
+                        rows={2}
+                        value={editBody}
+                        onChange={(e) => setEditBody(e.target.value)}
+                        data-edit-scheduled-body
+                        className="w-full rounded-lg border border-line-strong bg-surface px-2 py-1 text-xs text-ink outline-none focus:border-brand"
+                      />
+                      <input
+                        type="datetime-local"
+                        name="runAt"
+                        required
+                        min={localMin()}
+                        value={editAt}
+                        onChange={(e) => setEditAt(e.target.value)}
+                        data-edit-scheduled-at
+                        className="w-full rounded-lg border border-line-strong bg-surface px-2 py-1 text-xs text-ink outline-none focus:border-brand"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button type="button" onClick={() => setEditingId(null)} className="rounded px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-100">Cancelar</button>
+                        <SubmitButton className="btn btn-xs btn-wa" pendingLabel="Salvando..." data-edit-scheduled-save={s.id}>Salvar</SubmitButton>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 flex-1 truncate">
+                        <span className="font-medium">{new Date(s.runAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</span>
+                        {" · "}{s.body}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          data-edit-scheduled={s.id}
+                          onClick={() => { setEditingId(s.id); setEditBody(s.body); setEditAt(toLocalInput(new Date(s.runAt))); }}
+                          className="rounded px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-100"
+                        >
+                          Editar
+                        </button>
+                        <form action={cancelScheduledMessage}>
+                          <input type="hidden" name="id" value={s.id} />
+                          <input type="hidden" name="conversationId" value={conversationId} />
+                          <SubmitButton className="rounded px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-100" pendingLabel="..." data-cancel-scheduled={s.id}>Cancelar</SubmitButton>
+                        </form>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {blocked ? (
           <div className="flex items-start gap-2 bg-danger-50 px-4 py-3 text-sm text-danger">
             <span className="mt-0.5 shrink-0 font-semibold">Bloqueado:</span>
@@ -422,7 +659,7 @@ export default function ConversationView({
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
                 </select>
-                <button type="submit" className="btn btn-sm btn-wa shrink-0 rounded-full px-4">Enviar modelo</button>
+                <SubmitButton className="btn btn-sm btn-wa shrink-0 rounded-full px-4" pendingLabel="Enviando...">Enviar modelo</SubmitButton>
               </form>
             )}
           </div>
@@ -443,7 +680,7 @@ export default function ConversationView({
         ) : null}
         <div className="relative">
           {showQR ? (
-            <div data-testid="qr-panel" className="absolute bottom-full left-0 z-20 mb-2 max-h-72 w-[20rem] max-w-[90vw] overflow-y-auto rounded-xl border border-line bg-surface p-2 shadow-[var(--shadow-lift)]">
+            <div id={qrPanelId} data-testid="qr-panel" className="anim-pop origin-bottom-left absolute bottom-full left-0 z-20 mb-2 max-h-72 w-[20rem] max-w-[90vw] overflow-y-auto rounded-xl border border-line bg-surface p-2 shadow-[var(--shadow-lift)]">
               <input
                 autoFocus
                 value={qrSearch}
@@ -469,28 +706,54 @@ export default function ConversationView({
             </div>
           ) : null}
           {showAttach ? (
-            <div data-attach-panel className="absolute bottom-full left-0 z-20 mb-2 w-[22rem] max-w-[90vw] rounded-xl border border-line bg-surface p-3 shadow-[var(--shadow-lift)]">
+            <div id={attachPanelId} data-attach-panel className="anim-pop origin-bottom-left absolute bottom-full left-0 z-20 mb-2 w-[22rem] max-w-[90vw] rounded-xl border border-line bg-surface p-3 shadow-[var(--shadow-lift)]">
               <p className="mb-2 text-xs font-semibold text-ink">Anexar arquivo</p>
               <form action={handleAttach} className="space-y-2">
                 <input type="hidden" name="conversationId" value={conversationId} />
-                <input name="fileName" required placeholder="Ex.: receita.pdf, exame.jpg, audio.ogg" className="w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs outline-none focus:border-brand" />
-                <input name="caption" placeholder="Legenda (opcional)" className="w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs outline-none focus:border-brand" />
-                <input name="sizeKb" type="number" min={0} defaultValue={256} className="w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs outline-none focus:border-brand" />
+                <input name="fileName" required value={attachFile} onChange={(e) => { setAttachFile(e.target.value); persistAttach({ fileName: e.target.value, caption: attachCaption, sizeKb: attachSize }); }} placeholder="Ex.: receita.pdf, exame.jpg, audio.ogg" className="w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs outline-none focus:border-brand" />
+                <input name="caption" value={attachCaption} onChange={(e) => { setAttachCaption(e.target.value); persistAttach({ fileName: attachFile, caption: e.target.value, sizeKb: attachSize }); }} placeholder="Legenda (opcional)" className="w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs outline-none focus:border-brand" />
+                <input name="sizeKb" type="number" min={0} value={attachSize} onChange={(e) => { setAttachSize(e.target.value); persistAttach({ fileName: attachFile, caption: attachCaption, sizeKb: e.target.value }); }} className="w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs outline-none focus:border-brand" />
                 <div className="flex justify-end gap-2">
                   <button type="button" onClick={() => setShowAttach(false)} className="btn btn-xs btn-ghost">Cancelar</button>
-                  <button type="submit" className="btn btn-xs btn-wa">Enviar arquivo</button>
+                  <SubmitButton className="btn btn-xs btn-wa" pendingLabel="Enviando...">Enviar arquivo</SubmitButton>
                 </div>
                 <p className="text-[10px] text-faint">Imagem, áudio ou documento (até 20 MB). O arquivo fica guardado na conta da clínica.</p>
               </form>
             </div>
           ) : null}
+          {showSchedule ? (
+            <div id={schedPanelId} data-schedule-panel className="anim-pop origin-bottom-left absolute bottom-full left-0 z-20 mb-2 w-[24rem] max-w-[90vw] rounded-xl border border-line bg-surface p-3 shadow-[var(--shadow-lift)]">
+              <p className="mb-2 text-xs font-semibold text-ink">Agendar envio</p>
+              <form action={scheduleMessage} className="space-y-2">
+                <input type="hidden" name="conversationId" value={conversationId} />
+                <textarea
+                  name="body"
+                  required
+                  rows={3}
+                  value={schedText}
+                  onChange={(e) => setSchedText(e.target.value)}
+                  data-schedule-body
+                  placeholder="Mensagem a enviar depois"
+                  className="w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs outline-none focus:border-brand"
+                />
+                <input type="datetime-local" name="runAt" required min={localMin()} data-schedule-at className="w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs outline-none focus:border-brand" />
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setShowSchedule(false)} className="btn btn-xs btn-ghost">Cancelar</button>
+                  <SubmitButton className="btn btn-xs btn-wa" pendingLabel="Agendando...">Agendar envio</SubmitButton>
+                </div>
+                <p className="text-[10px] text-faint">Dispara no horário escolhido, respeitando a janela de 24h no WhatsApp. Pode cancelar antes.</p>
+              </form>
+            </div>
+          ) : null}
         </div>
-        <form ref={formRef} action={handleSend} className="flex items-center gap-2 p-3">
+        <form ref={formRef} action={handleSend} className="flex flex-wrap items-center gap-2 p-3">
           <input type="hidden" name="conversationId" value={conversationId} />
           <button
             type="button"
             onClick={askAi}
             disabled={aiPending}
+            aria-busy={aiPending || undefined}
+            data-pending={aiPending ? "" : undefined}
             title="Sugerir resposta com IA"
             className="flex shrink-0 items-center gap-1 rounded-full border border-accent/40 px-3 py-2 text-xs font-semibold text-accent hover:bg-accent-50 disabled:opacity-60"
           >
@@ -502,6 +765,9 @@ export default function ConversationView({
               data-testid="qr-toggle"
               onClick={() => setShowQR((v) => !v)}
               title="Respostas rápidas"
+              aria-haspopup="true"
+              aria-expanded={showQR}
+              aria-controls={showQR ? qrPanelId : undefined}
               className="flex shrink-0 items-center gap-1 rounded-full border border-line-strong px-3 py-2 text-xs font-semibold text-muted hover:bg-surface-2"
             >
               Respostas
@@ -512,20 +778,43 @@ export default function ConversationView({
             data-attach-toggle
             onClick={() => setShowAttach((v) => !v)}
             title="Anexar arquivo"
+            aria-haspopup="true"
+            aria-expanded={showAttach}
+            aria-controls={showAttach ? attachPanelId : undefined}
             className="flex shrink-0 items-center gap-1 rounded-full border border-line-strong px-3 py-2 text-xs font-semibold text-muted hover:bg-surface-2"
           >
             Anexar
+          </button>
+          <button
+            type="button"
+            data-schedule-toggle
+            onClick={() => { setSchedText(inputRef.current?.value ?? ""); setShowSchedule((v) => !v); }}
+            title="Agendar envio"
+            aria-haspopup="true"
+            aria-expanded={showSchedule}
+            aria-controls={showSchedule ? schedPanelId : undefined}
+            className="flex shrink-0 items-center gap-1 rounded-full border border-line-strong px-3 py-2 text-xs font-semibold text-muted hover:bg-surface-2"
+          >
+            Agendar
           </button>
           <input
             ref={inputRef}
             name="body"
             required
             autoComplete="off"
+            onChange={saveDraft}
             placeholder="Escreva uma mensagem"
-            className="min-w-0 flex-1 rounded-full border border-line-strong bg-surface px-4 py-2.5 text-sm outline-none transition-all focus:border-brand focus:ring-4 focus:ring-brand-50"
+            className="min-w-[10rem] flex-1 rounded-full border border-line-strong bg-surface px-4 py-2.5 text-sm outline-none transition-all focus:border-brand focus:ring-4 focus:ring-brand-50"
           />
-          <button type="submit" className="btn btn-sm btn-wa shrink-0 rounded-full px-4 sm:px-5">
-            Enviar
+          <button
+            type="submit"
+            disabled={sending}
+            aria-busy={sending || undefined}
+            data-pending={sending ? "" : undefined}
+            className="btn btn-sm btn-wa shrink-0 rounded-full px-4 disabled:opacity-70 sm:px-5"
+          >
+            {sending ? <Spinner className="mr-1" /> : null}
+            {sending ? "Enviando..." : "Enviar"}
           </button>
         </form>
           </>

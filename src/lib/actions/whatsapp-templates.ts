@@ -108,6 +108,6 @@ export async function deleteTemplate(formData: FormData): Promise<void> {
   if (!rows[0]) return;
   await db.delete(whatsappTemplates).where(eq(whatsappTemplates.id, rows[0].id));
   await logAudit(user, { action: "whatsapp.template.delete", targetType: "whatsapp_template", targetLabel: rows[0].name, detail: `Removeu o modelo "${rows[0].name}".` });
+  // Sem redirect: o botão cliente confirma, dá o aviso e atualiza a página no lugar.
   revalidatePath(base);
-  ret();
 }

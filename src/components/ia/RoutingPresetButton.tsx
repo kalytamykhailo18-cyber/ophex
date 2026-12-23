@@ -1,0 +1,40 @@
+"use client";
+
+import { useFormStatus } from "react-dom";
+import { Spinner } from "@/components/ui/SubmitButton";
+
+// Cartão de preferência de roteamento. Fica dentro do seu próprio <form action={applyRoutingPreset}>,
+// então o useFormStatus reflete apenas o envio DESTE cartão. Enquanto aplica, troca o selo "atual"
+// por um indicador girando, esmaece e trava o clique (evita reenvio e dá retorno imediato).
+export default function RoutingPresetButton({
+  label,
+  hint,
+  active,
+}: {
+  label: string;
+  hint: string;
+  active: boolean;
+}) {
+  const { pending } = useFormStatus();
+  return (
+    <button
+      type="submit"
+      disabled={pending}
+      aria-busy={pending || undefined}
+      data-pending={pending ? "" : undefined}
+      className={`w-full rounded-xl border p-4 text-left transition disabled:cursor-wait ${
+        active ? "border-brand-200 bg-brand-50" : "border-black/10 hover:border-brand-100"
+      } ${pending ? "opacity-70" : ""}`}
+    >
+      <span className="flex items-center gap-2 text-sm font-semibold">
+        {label}
+        {pending ? (
+          <Spinner />
+        ) : active ? (
+          <span className="rounded bg-brand-100 px-1.5 py-0.5 text-xs text-brand">atual</span>
+        ) : null}
+      </span>
+      <span className="mt-1 block text-xs opacity-70">{hint}</span>
+    </button>
+  );
+}

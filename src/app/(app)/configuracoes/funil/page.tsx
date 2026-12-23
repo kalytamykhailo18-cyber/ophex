@@ -7,6 +7,7 @@ import {
   createPipeline, renamePipeline, archivePipeline,
   createStage, updateStage, moveStage, archiveStage, unarchiveStage,
 } from "@/lib/actions/pipelines";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Funis e etapas" };
 
@@ -36,9 +37,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
 
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHeader title="Funis e etapas" subtitle="Modele o funil do CRM: crie etapas, defina cor e tipo (ganho/perda), reordene e escreva as regras de cada passo.">
-        <Link href="/configuracoes" className="btn btn-sm btn-ghost">Administração</Link>
-      </PageHeader>
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Funis e etapas" subtitle="Modele o funil do CRM: crie etapas, defina cor e tipo (ganho/perda), reordene e escreva as regras de cada passo." />
 
       {sp.err && <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{ERRORS[sp.err] ?? "Não foi possível salvar."}</div>}
 
@@ -51,7 +50,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
         ))}
         <form action={createPipeline} className="flex items-center gap-1">
           <input name="name" placeholder="Novo funil" className="input input-sm w-36" aria-label="Nome do novo funil" />
-          <button type="submit" className="btn btn-xs btn-outline">Criar</button>
+          <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Criando...">Criar</SubmitButton>
         </form>
       </div>
 
@@ -66,12 +65,12 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
               <label className="text-xs">Nome do funil
                 <input name="name" defaultValue={selected.name} className="input input-sm ml-1 w-56" />
               </label>
-              <button type="submit" className="btn btn-xs btn-outline">Salvar</button>
+              <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Salvando...">Salvar</SubmitButton>
             </form>
             {!selected.isDefault && (
               <form action={archivePipeline}>
                 <input type="hidden" name="id" value={selected.id} />
-                <button type="submit" className="btn btn-xs btn-danger-ghost">Arquivar funil</button>
+                <SubmitButton className="btn btn-xs btn-danger-ghost" pendingLabel="Arquivando...">Arquivar funil</SubmitButton>
               </form>
             )}
           </div>
@@ -84,7 +83,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
               return (
                 <div key={s.id} data-stage-key={s.key} className="card p-4">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <span className={`h-3 w-3 rounded-full ${colorDot(s.color)}`} />
                       <span className="text-sm font-semibold">{s.label}</span>
                       <span className={`badge ${colorBadge(s.color)}`}>{stageKindLabel(s.kind)}</span>
@@ -92,8 +91,8 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
                       <span className="text-xs opacity-50">{n} contato(s)</span>
                     </div>
                     <div className="flex items-center gap-1">
-                      <form action={moveStage}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="dir" value="up" /><button type="submit" disabled={i === 0} className="btn btn-xs btn-ghost disabled:opacity-30" aria-label="Subir">↑</button></form>
-                      <form action={moveStage}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="dir" value="down" /><button type="submit" disabled={i === active.length - 1} className="btn btn-xs btn-ghost disabled:opacity-30" aria-label="Descer">↓</button></form>
+                      <form action={moveStage}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="dir" value="up" /><SubmitButton disabled={i === 0} className="btn btn-xs btn-ghost disabled:opacity-30" aria-label="Subir">↑</SubmitButton></form>
+                      <form action={moveStage}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="dir" value="down" /><SubmitButton disabled={i === active.length - 1} className="btn btn-xs btn-ghost disabled:opacity-30" aria-label="Descer">↓</SubmitButton></form>
                     </div>
                   </div>
 
@@ -116,7 +115,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
                     <label className="sm:col-span-2">Automação ao entrar (observação)<input name="automationNote" defaultValue={s.automationNote ?? ""} placeholder="Ex.: dispara mensagem de boas-vindas" className="input input-xs w-full" /></label>
                     <label>Regra de entrada<input name="entryRule" defaultValue={s.entryRule ?? ""} placeholder="Quando um contato entra aqui" className="input input-xs w-full" /></label>
                     <label>Regra de saída<input name="exitRule" defaultValue={s.exitRule ?? ""} placeholder="Para sair desta etapa" className="input input-xs w-full" /></label>
-                    <div className="sm:col-span-2"><button type="submit" className="btn btn-xs btn-primary">Salvar etapa</button></div>
+                    <div className="sm:col-span-2"><SubmitButton className="btn btn-xs btn-primary" pendingLabel="Salvando...">Salvar etapa</SubmitButton></div>
                   </form>
 
                   {/* Arquivar etapa com remanejamento */}
@@ -127,7 +126,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
                       <select name="reassignTo" className="input input-xs w-40" defaultValue={active.find((x) => x.id !== s.id)?.key}>
                         {active.filter((x) => x.id !== s.id).map((x) => <option key={x.id} value={x.key}>{x.label}</option>)}
                       </select>
-                      <button type="submit" className="btn btn-xs btn-danger-ghost">Arquivar etapa</button>
+                      <SubmitButton className="btn btn-xs btn-danger-ghost" pendingLabel="Arquivando...">Arquivar etapa</SubmitButton>
                     </form>
                   )}
                 </div>
@@ -145,7 +144,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
             <label className="text-xs">Tipo
               <select name="kind" className="input input-sm ml-1 w-36" defaultValue="open">{STAGE_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</select>
             </label>
-            <button type="submit" className="btn btn-sm btn-primary">Adicionar etapa</button>
+            <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Adicionando...">Adicionar etapa</SubmitButton>
           </form>
 
           {/* Etapas arquivadas (recuperáveis) */}
@@ -156,7 +155,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
                 {archived.map((s) => (
                   <div key={s.id} className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-sm opacity-70">
                     <span className="flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${colorDot(s.color)}`} />{s.label}</span>
-                    <form action={unarchiveStage}><input type="hidden" name="id" value={s.id} /><button type="submit" className="btn btn-xs btn-outline">Reativar</button></form>
+                    <form action={unarchiveStage}><input type="hidden" name="id" value={s.id} /><SubmitButton className="btn btn-xs btn-outline" pendingLabel="Reativando...">Reativar</SubmitButton></form>
                   </div>
                 ))}
               </div>

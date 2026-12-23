@@ -1,4 +1,6 @@
 import Link from "next/link";
+import FilterLink from "@/components/relatorios/FilterLink";
+import LinkPending from "@/components/ui/LinkPending";
 import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, clinics } from "@/db/schema";
@@ -8,6 +10,7 @@ import { colorDot } from "@/lib/pipelines";
 import { listTags, tagsForPatients, patientIdsWithTag } from "@/lib/tags";
 import PageHeader from "@/components/PageHeader";
 import FunilBoard from "@/components/funil/FunilBoard";
+import { IconFunnel } from "@/components/icons";
 
 export default async function FunilPage({ searchParams }: { searchParams: Promise<{ p?: string; tag?: string }> }) {
   const user = await requireUser();
@@ -66,6 +69,8 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
   return (
     <div>
       <PageHeader
+        Icon={IconFunnel}
+        iconColor="#c026d3"
         title="Funil de pacientes"
         subtitle="Arraste os cartões entre as etapas ou reordene dentro da coluna por prioridade."
       />
@@ -74,9 +79,9 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
           <span className="opacity-50">Funil:</span>
           {pipes.map((p) => (
-            <Link key={p.id} href={`/funil?p=${p.id}`} className={`rounded px-2.5 py-1 font-medium ${selected?.id === p.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>
+            <FilterLink key={p.id} href={`/funil?p=${p.id}`} active={selected?.id === p.id} className={`rounded px-2.5 py-1 font-medium ${selected?.id === p.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>
               {p.name}
-            </Link>
+            </FilterLink>
           ))}
         </div>
       )}
@@ -84,10 +89,10 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
       {tagCatalog.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs" data-tag-filter>
           <span className="opacity-50">Etiqueta:</span>
-          <Link href={qp({})} className={`rounded px-2.5 py-1 font-medium ${!activeTag ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+          <FilterLink href={qp({})} active={!activeTag} className={`rounded px-2.5 py-1 font-medium ${!activeTag ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</FilterLink>
           {tagCatalog.map((t) => (
             <Link key={t.id} href={qp({ tag: t.id })} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium ${activeTag === t.id ? "ring-2 ring-offset-1" : "opacity-70 hover:opacity-100"}`} style={{ backgroundColor: `${t.color}22`, color: t.color }}>
-              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: t.color }} /> {t.name}
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: t.color }} /> {t.name}<LinkPending className="ml-1 inline-block h-3 w-3 align-[-1px]" />
             </Link>
           ))}
         </div>

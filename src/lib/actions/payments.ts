@@ -9,23 +9,24 @@ import { requireUser, assertCap, tenantFilter, assertClinicInScope } from "@/lib
 import { enqueueCapiEvent } from "@/lib/marketing/capi";
 import { logAudit } from "@/lib/audit";
 import { brl } from "@/lib/format";
+import { decryptSecret } from "@/lib/secrets";
 import { providerCreateCharge, providerRefundCharge, providerCancelCharge, type AsaasMode } from "@/lib/asaas/provider";
 import { providerSend } from "@/lib/whatsapp/provider";
 import { getChannel, defaultConnectedChannel } from "@/lib/whatsapp/channels";
 import { windowOpen } from "@/lib/whatsapp/window";
 import type { CurrentUser } from "@/lib/auth";
 
-// Configuração Asaas da empresa (modo + se há credencial). A credencial é hash
-// (write-only); em live o provedor usaria a chave real — aqui só sinalizamos que
-// existe para o ramo live saber que está configurado.
-async function loadAsaasConfig(companyId: string): Promise<{ connected: boolean; mode: AsaasMode; hasKey: boolean }> {
+// Configuração Asaas da empresa (modo + chave real decifrada do cofre, §5). No
+// sandbox a chave é ignorada; em live é a chave de produção que o provedor usa
+// para falar com o Asaas de verdade. Nunca mais passamos o marcador "stored".
+async function loadAsaasConfig(companyId: string): Promise<{ connected: boolean; mode: AsaasMode; apiKey: string | null }> {
   const [row] = await db
-    .select({ status: integrations.status, mode: integrations.mode, hash: integrations.credentialHash })
+    .select({ status: integrations.status, mode: integrations.mode, enc: integrations.credentialEnc })
     .from(integrations)
     .where(and(eq(integrations.companyId, companyId), eq(integrations.key, "asaas")))
     .limit(1);
   const connected = !!row && row.status === "connected";
-  return { connected, mode: (row?.mode === "live" ? "live" : "sandbox"), hasKey: !!row?.hash };
+  return { connected, mode: (row?.mode === "live" ? "live" : "sandbox"), apiKey: decryptSecret(row?.enc) };
 }
 
 // Cria a cobrança no provedor (Asaas) para uma payments.id já existente e grava o
@@ -44,7 +45,7 @@ export async function createProviderCharge(args: {
   if (!cfg.connected) return { ok: false, error: "Conta Asaas não conectada." };
   const r = await providerCreateCharge({
     mode: cfg.mode,
-    apiKey: cfg.hasKey ? "stored" : null,
+    apiKey: cfg.apiKey,
     method: args.method,
     amountCents: args.amountCents,
     dueDate: args.dueDate,
@@ -451,7 +452,7 @@ export async function cancelCharge(formData: FormData): Promise<void> {
   // novo. Sandbox aceita de forma determinística.
   if (charge.asaasChargeId) {
     const cfg = await loadAsaasConfig(user.companyId);
-    const r = await providerCancelCharge({ mode: cfg.mode, apiKey: cfg.hasKey ? "stored" : null, chargeId: charge.asaasChargeId });
+    const r = await providerCancelCharge({ mode: cfg.mode, apiKey: cfg.apiKey, chargeId: charge.asaasChargeId });
     if (!r.ok) {
       await logEvent(user, id, { type: "note", label: "Falha ao cancelar no provedor", detail: `Asaas não cancelou a cobrança (${r.error ?? "erro"}). Nada foi alterado; tente novamente.`, system: true });
       revalidateCharge(id);
@@ -493,7 +494,7 @@ export async function refundCharge(formData: FormData): Promise<void> {
   // NADA é marcado como estornado (spec 4b: erro + nova tentativa). Sandbox aceita.
   if (charge.asaasChargeId) {
     const cfg = await loadAsaasConfig(user.companyId);
-    const r = await providerRefundCharge({ mode: cfg.mode, apiKey: cfg.hasKey ? "stored" : null, chargeId: charge.asaasChargeId, amountCents: full ? undefined : refundCents });
+    const r = await providerRefundCharge({ mode: cfg.mode, apiKey: cfg.apiKey, chargeId: charge.asaasChargeId, amountCents: full ? undefined : refundCents });
     if (!r.ok) {
       await logEvent(user, id, { type: "note", label: "Falha ao estornar no provedor", detail: `Asaas não processou o estorno (${r.error ?? "erro"}). Nada foi estornado; tente novamente.`, system: true });
       await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.refund_failed", targetType: "payment", targetId: id, detail: `Estorno recusado pelo provedor: ${r.error ?? "erro"}` });

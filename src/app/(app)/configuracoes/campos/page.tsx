@@ -5,15 +5,13 @@ import { createField, updateField, archiveField, moveField } from "@/lib/actions
 import { FIELD_TYPES, fieldTypeLabel, CUSTOM_FIELD_ENTITIES, DEFAULT_ENTITY, isCustomFieldEntity, entityLabel } from "@/lib/custom-fields";
 import type { CustomField } from "@/db/schema";
 import PageHeader from "@/components/PageHeader";
+import ToastForm from "@/components/ui/ToastForm";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { FieldHint } from "@/components/ui/FieldHint";
 
 export const metadata = { title: "Campos personalizados" };
 
-const ERRORS: Record<string, string> = {
-  field: "Informe um nome e um tipo válido para o campo.",
-  options: "Um campo do tipo Lista precisa de ao menos uma opção.",
-};
-
-type SP = { err?: string; entity?: string };
+type SP = { entity?: string };
 
 export default async function CustomFieldsPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requireUser();
@@ -30,9 +28,7 @@ export default async function CustomFieldsPage({ searchParams }: { searchParams:
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Campos personalizados" subtitle={subtitle}>
-        <Link href="/configuracoes" className="btn btn-sm btn-ghost">Administração</Link>
-      </PageHeader>
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Campos personalizados" subtitle={subtitle} />
 
       {/* Abas por entidade */}
       <div className="mb-5 flex gap-1 border-b border-black/10">
@@ -53,17 +49,15 @@ export default async function CustomFieldsPage({ searchParams }: { searchParams:
         })}
       </div>
 
-      {sp.err && <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{ERRORS[sp.err] ?? "Não foi possível salvar."}</div>}
-
       <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
         {/* Criar */}
-        <form action={createField} className="card h-fit space-y-3 p-4">
+        <ToastForm action={createField} className="card h-fit space-y-3 p-4">
           <input type="hidden" name="entity" value={entity} />
           <p className="text-xs font-medium opacity-60">Novo campo · {entityLabel(entity)}</p>
           <FieldInputs />
-          <button type="submit" className="btn btn-sm btn-primary w-full">Adicionar campo</button>
+          <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Adicionando...">Adicionar campo</SubmitButton>
           <p className="text-[11px] opacity-50">O tipo Lista usa as opções que você escrever (uma por linha). Tornar obrigatório vale para novos preenchimentos; registros antigos ficam marcados como pendentes, nunca quebram.</p>
-        </form>
+        </ToastForm>
 
         {/* Lista */}
         <div className="space-y-3" data-fields-list>
@@ -80,7 +74,7 @@ export default async function CustomFieldsPage({ searchParams }: { searchParams:
               {archived.map((f) => (
                 <div key={f.id} className="card flex items-center justify-between p-3 text-sm opacity-70">
                   <span>{f.label} <span className="opacity-50">({fieldTypeLabel(f.type)})</span></span>
-                  <form action={archiveField}><input type="hidden" name="id" value={f.id} /><button type="submit" className="btn btn-xs btn-ghost">Reativar</button></form>
+                  <form action={archiveField}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-xs btn-ghost" pendingLabel="Reativando...">Reativar</SubmitButton></form>
                 </div>
               ))}
               <p className="text-[11px] opacity-50">Campos arquivados somem do cadastro, mas os valores já preenchidos continuam guardados.</p>
@@ -104,22 +98,22 @@ function FieldRow({ f, isFirst, isLast }: { f: CustomField; isFirst: boolean; is
         <div className="flex shrink-0 items-center gap-1">
           <form action={moveField}>
             <input type="hidden" name="id" value={f.id} /><input type="hidden" name="dir" value="up" />
-            <button type="submit" disabled={isFirst} aria-label="Mover para cima" data-move-up className="btn btn-xs btn-ghost disabled:opacity-30">↑</button>
+            <SubmitButton disabled={isFirst} aria-label="Mover para cima" data-move-up className="btn btn-xs btn-ghost disabled:opacity-30">↑</SubmitButton>
           </form>
           <form action={moveField}>
             <input type="hidden" name="id" value={f.id} /><input type="hidden" name="dir" value="down" />
-            <button type="submit" disabled={isLast} aria-label="Mover para baixo" data-move-down className="btn btn-xs btn-ghost disabled:opacity-30">↓</button>
+            <SubmitButton disabled={isLast} aria-label="Mover para baixo" data-move-down className="btn btn-xs btn-ghost disabled:opacity-30">↓</SubmitButton>
           </form>
-          <form action={archiveField}><input type="hidden" name="id" value={f.id} /><button type="submit" className="btn btn-xs btn-ghost text-red-700">Arquivar</button></form>
+          <form action={archiveField}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-xs btn-ghost text-red-700" pendingLabel="Arquivando...">Arquivar</SubmitButton></form>
         </div>
       </div>
       <details className="mt-2">
         <summary className="cursor-pointer text-xs text-brand">Editar</summary>
-        <form action={updateField} className="mt-3 space-y-3 border-t border-black/5 pt-3">
+        <ToastForm action={updateField} className="mt-3 space-y-3 border-t border-black/5 pt-3">
           <input type="hidden" name="id" value={f.id} />
           <FieldInputs f={f} />
-          <button type="submit" className="btn btn-xs btn-primary">Salvar alterações</button>
-        </form>
+          <SubmitButton className="btn btn-xs btn-primary" pendingLabel="Salvando...">Salvar alterações</SubmitButton>
+        </ToastForm>
       </details>
     </div>
   );
@@ -140,8 +134,8 @@ function FieldInputs({ f }: { f?: CustomField }) {
         <input name="helpText" defaultValue={f?.helpText ?? ""} placeholder="Texto curto que explica o campo" className="input input-sm w-full" /></label>
       <div className="flex flex-wrap gap-4 text-xs">
         <label className="flex items-center gap-1.5"><input type="checkbox" name="required" defaultChecked={f?.required ?? false} /> Obrigatório</label>
-        <label className="flex items-center gap-1.5"><input type="checkbox" name="showOn360" defaultChecked={f?.showOn360 ?? true} /> Mostrar no 360</label>
-        <label className="flex items-center gap-1.5"><input type="checkbox" name="showOnCard" defaultChecked={f?.showOnCard ?? false} /> Mostrar no cartão do funil</label>
+        <label className="flex items-center gap-1.5"><input type="checkbox" name="showOn360" defaultChecked={f?.showOn360 ?? true} /> Mostrar no 360 <FieldHint label="Mostrar no 360">Exibe este campo na ficha completa do paciente (a visão 360 do contato). Desmarque para guardar o dado sem poluir a ficha.</FieldHint></label>
+        <label className="flex items-center gap-1.5"><input type="checkbox" name="showOnCard" defaultChecked={f?.showOnCard ?? false} /> Mostrar no cartão do funil <FieldHint label="Mostrar no cartão do funil">Exibe o valor no cartão do contato dentro do funil (Kanban), para ver sem abrir a ficha. Ex.: origem do lead.</FieldHint></label>
       </div>
     </>
   );

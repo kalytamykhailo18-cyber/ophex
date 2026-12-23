@@ -3,6 +3,7 @@ import PageHeader from "@/components/PageHeader";
 import { requireUser, requireCap } from "@/lib/guard";
 import { listInsurers, listPlans } from "@/lib/insurers-server";
 import { createInsurer, setInsurerActive, createPlan, setPlanActive } from "@/lib/actions/insurers";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Convênios" };
 const MANAGEMENT = new Set(["owner", "admin", "manager"]);
@@ -24,7 +25,7 @@ export default async function ConveniosPage({ searchParams }: { searchParams: Pr
 
   return (
     <div>
-      <PageHeader title="Convênios" subtitle="Operadoras de saúde e planos aceitos pela clínica." />
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Convênios" subtitle="Operadoras de saúde e planos aceitos pela clínica." />
 
       {sp.err ? <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{ERR[sp.err] ?? "Não foi possível salvar."}</div> : null}
       {sp.ok ? <div className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Salvo.</div> : null}
@@ -39,11 +40,11 @@ export default async function ConveniosPage({ searchParams }: { searchParams: Pr
           <label className="block text-xs">Registro ANS (opcional)
             <input name="ansCode" maxLength={20} placeholder="Ex.: 123456" className="input input-sm w-full" />
           </label>
-          <button type="submit" className="btn btn-sm btn-primary w-full">Adicionar operadora</button>
+          <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Adicionando...">Adicionar operadora</SubmitButton>
         </form>
 
         {/* Lista de operadoras + planos */}
-        <div className="space-y-3" data-insurers-list>
+        <div className="stagger-cards space-y-3" data-insurers-list>
           {allInsurers.length === 0 ? (
             <div className="empty"><p className="text-sm font-medium text-ink">Nenhuma operadora ainda</p><p className="text-xs text-muted">Cadastre as operadoras que a clínica atende.</p></div>
           ) : (
@@ -58,7 +59,7 @@ export default async function ConveniosPage({ searchParams }: { searchParams: Pr
                   <form action={setInsurerActive}>
                     <input type="hidden" name="id" value={ins.id} />
                     <input type="hidden" name="active" value={ins.active ? "false" : "true"} />
-                    <button type="submit" className="btn btn-xs btn-outline">{ins.active ? "Arquivar" : "Reativar"}</button>
+                    <SubmitButton className="btn btn-xs btn-outline" pendingLabel={ins.active ? "Arquivando..." : "Reativando..."}>{ins.active ? "Arquivar" : "Reativar"}</SubmitButton>
                   </form>
                 </div>
 
@@ -69,7 +70,7 @@ export default async function ConveniosPage({ searchParams }: { searchParams: Pr
                       <form action={setPlanActive}>
                         <input type="hidden" name="id" value={pl.id} />
                         <input type="hidden" name="active" value={pl.active ? "false" : "true"} />
-                        <button type="submit" className="text-[11px] text-faint hover:text-danger">{pl.active ? "arquivar" : "reativar"}</button>
+                        <SubmitButton className="text-[11px] text-faint hover:text-danger" pendingLabel={pl.active ? "arquivando..." : "reativando..."}>{pl.active ? "arquivar" : "reativar"}</SubmitButton>
                       </form>
                     </li>
                   ))}
@@ -80,7 +81,7 @@ export default async function ConveniosPage({ searchParams }: { searchParams: Pr
                   <input type="hidden" name="insurerId" value={ins.id} />
                   <input name="name" required maxLength={120} placeholder="Nome do plano" className="input input-xs w-40" />
                   <input name="code" maxLength={40} placeholder="Código (opcional)" className="input input-xs w-32" />
-                  <button type="submit" className="btn btn-xs btn-outline">Adicionar plano</button>
+                  <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Adicionando...">Adicionar plano</SubmitButton>
                 </form>
               </div>
             ))

@@ -2,10 +2,26 @@
 
 import { useActionState, useEffect, useState } from "react";
 import { publicBook } from "@/lib/actions/public-booking";
+import { FieldError } from "@/components/ui/FieldError";
+import { useInlineValidation, type FieldValidators } from "@/components/ui/useInlineValidation";
 
 type Service = { id: string; name: string; durationMin: number; priceCents: number };
 type Professional = { id: string; name: string };
 type Slot = { iso: string; label: string };
+
+// Validação inline (§136) casando com o servidor (publicBook): nome com ao
+// menos 2 caracteres, telefone com ao menos 8, e-mail opcional mas válido se
+// preenchido. Mensagens localizadas no próprio campo, em vez do balão nativo
+// do navegador, para o paciente não desistir do agendamento num erro confuso.
+const validators: FieldValidators = {
+  name: (v) => (v.trim().length >= 2 ? null : "Informe seu nome completo."),
+  phone: (v) => (v.trim().length >= 8 ? null : "Informe um telefone válido."),
+  email: (v) => {
+    const t = v.trim();
+    if (!t) return null;
+    return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t) ? null : "E-mail inválido.";
+  },
+};
 
 function todayISO() {
   const d = new Date();
@@ -28,6 +44,7 @@ export default function PublicBookingForm({
   const [slots, setSlots] = useState<Slot[]>([]);
   const [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(false);
+  const { validateAll, fieldProps, errorFor, formRef } = useInlineValidation(validators);
 
   useEffect(() => {
     if (!doctorId || !date) {
@@ -54,7 +71,15 @@ export default function PublicBookingForm({
   }, [slug, doctorId, date]);
 
   return (
-    <form action={action} className="space-y-4">
+    <form
+      ref={formRef}
+      action={action}
+      noValidate
+      onSubmit={(e) => {
+        if (!validateAll()) e.preventDefault();
+      }}
+      className="space-y-4"
+    >
       <input type="hidden" name="slug" value={slug} />
       <input type="hidden" name="startsAt" value={selected} />
 
@@ -110,19 +135,22 @@ export default function PublicBookingForm({
       <div className="space-y-3 border-t border-line pt-4">
         <div>
           <label htmlFor="pb-name" className="mb-1 block text-sm font-medium text-ink">Seu nome</label>
-          <input id="pb-name" name="name" required minLength={2} maxLength={160} className="input w-full" placeholder="Nome completo" />
+          <input id="pb-name" name="name" required minLength={2} maxLength={160} className="input w-full" placeholder="Nome completo" {...fieldProps("name")} />
+          <FieldError id="name-error" message={errorFor("name")} />
         </div>
         <div>
           <label htmlFor="pb-phone" className="mb-1 block text-sm font-medium text-ink">Telefone (WhatsApp)</label>
-          <input id="pb-phone" name="phone" required inputMode="tel" className="input w-full" placeholder="(62) 9 9999-9999" />
+          <input id="pb-phone" name="phone" required inputMode="tel" className="input w-full" placeholder="(62) 9 9999-9999" {...fieldProps("phone")} />
+          <FieldError id="phone-error" message={errorFor("phone")} />
         </div>
         <div>
           <label htmlFor="pb-email" className="mb-1 block text-sm font-medium text-ink">E-mail (opcional)</label>
-          <input id="pb-email" name="email" type="email" className="input w-full" placeholder="voce@email.com" />
+          <input id="pb-email" name="email" type="email" className="input w-full" placeholder="voce@email.com" {...fieldProps("email")} />
+          <FieldError id="email-error" message={errorFor("email")} />
         </div>
       </div>
 
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
 
       <button type="submit" disabled={pending || !selected} className="btn btn-primary w-full py-3 text-base">
         {pending ? "Agendando..." : selected ? "Confirmar agendamento" : "Escolha um horário"}

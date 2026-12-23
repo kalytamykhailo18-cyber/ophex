@@ -13,7 +13,7 @@ export default async function IaPage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHeader title="Inteligência Artificial" subtitle="Recursos de IA do MedFlow e estado da conexão." />
+      <PageHeader Icon={IconSparkles} iconColor="#7c3aed" title="Inteligência Artificial" subtitle="Recursos de IA do MedFlow e estado da conexão." />
 
       <div className="card card-pad">
         <div className="flex items-center gap-2.5">
@@ -38,7 +38,7 @@ export default async function IaPage() {
 
       <Link href="/ia/agentes" className="card card-pad mt-5 flex items-center justify-between gap-3 transition hover:border-brand-100">
         <div>
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconSparkles className="h-4 w-4 text-accent" /> Agentes de IA</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconSparkles className="h-4 w-4 text-[#7c3aed]" /> Agentes de IA</h2>
           <p className="mt-1 text-sm text-muted">Crie, teste e publique agentes que atendem no WhatsApp e demais canais, em linguagem simples e com ações confirmadas pelo sistema (nunca inventadas).</p>
         </div>
         <span className="btn btn-sm btn-primary shrink-0">Gerenciar agentes <IconArrowRight className="h-4 w-4" /></span>
@@ -46,7 +46,7 @@ export default async function IaPage() {
 
       <Link href="/ia/conhecimento" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
         <div>
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconActivity className="h-4 w-4 text-brand" /> Base de conhecimento</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconActivity className="h-4 w-4 text-[#0891b2]" /> Base de conhecimento</h2>
           <p className="mt-1 text-sm text-muted">Cadastre serviços, preços, horários e FAQs em coleções. A IA responde com base nelas, sem inventar, e você atualiza sem programador.</p>
         </div>
         <span className="btn btn-sm btn-outline shrink-0">Gerenciar conhecimento <IconArrowRight className="h-4 w-4" /></span>
@@ -54,7 +54,7 @@ export default async function IaPage() {
 
       <Link href="/ia/chatbot" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
         <div>
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconMessage className="h-4 w-4 text-brand" /> Chatbot de menu</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconMessage className="h-4 w-4 text-[#2563eb]" /> Chatbot de menu</h2>
           <p className="mt-1 text-sm text-muted">A alternativa estruturada sem IA: menus e respostas fixas com ações confirmadas pelo sistema. Útil sozinho ou junto de um agente de IA.</p>
         </div>
         <span className="btn btn-sm btn-outline shrink-0">Abrir chatbot <IconArrowRight className="h-4 w-4" /></span>
@@ -62,7 +62,7 @@ export default async function IaPage() {
 
       <Link href="/ia/canais" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
         <div>
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconMessage className="h-4 w-4 text-brand" /> Canais e cobertura</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconMessage className="h-4 w-4 text-[#0d9488]" /> Canais e cobertura</h2>
           <p className="mt-1 text-sm text-muted">Defina quem atende cada canal (WhatsApp, Instagram, e-mail) em horário comercial e fora dele — agente de IA, chatbot de menu ou humano. Conflitos e lacunas ficam à vista.</p>
         </div>
         <span className="btn btn-sm btn-outline shrink-0">Definir canais <IconArrowRight className="h-4 w-4" /></span>
@@ -70,7 +70,7 @@ export default async function IaPage() {
 
       <Link href="/ia/conversas" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
         <div>
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconActivity className="h-4 w-4 text-brand" /> Conversas de IA</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconActivity className="h-4 w-4 text-[#e11d48]" /> Conversas de IA</h2>
           <p className="mt-1 text-sm text-muted">Acompanhe o que a IA atendeu em produção: o desfecho de cada conversa, o transcrito anotado com o que causou cada resposta, e as perguntas sem resposta para melhorar a base de conhecimento.</p>
         </div>
         <span className="btn btn-sm btn-outline shrink-0">Ver conversas <IconArrowRight className="h-4 w-4" /></span>
@@ -78,7 +78,7 @@ export default async function IaPage() {
 
       <Link href="/ia/uso" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
         <div>
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconChart className="h-4 w-4 text-brand" /> Uso e custo de IA</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconChart className="h-4 w-4 text-[#15935f]" /> Uso e custo de IA</h2>
           <p className="mt-1 text-sm text-muted">Acompanhe quanto a IA está atendendo e custando no mês, o roteamento por nível de modelo e quanto resta do limite do plano, com alerta antes de chegar ao teto.</p>
         </div>
         <span className="btn btn-sm btn-outline shrink-0">Ver uso e custo <IconArrowRight className="h-4 w-4" /></span>
@@ -87,7 +87,7 @@ export default async function IaPage() {
       {canConfigCost && (
         <Link href="/ia/roteamento" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
           <div>
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconSparkles className="h-4 w-4 text-accent" /> Roteamento e custo</h2>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconSparkles className="h-4 w-4 text-[#d97706]" /> Roteamento e custo</h2>
             <p className="mt-1 text-sm text-muted">Os botões por trás da escolha de modelo: favorecer custo ou qualidade, nível por tarefa, cache e recuperação de conhecimento — sempre dentro do que o plano permite.</p>
           </div>
           <span className="btn btn-sm btn-outline shrink-0">Ajustar roteamento <IconArrowRight className="h-4 w-4" /></span>
@@ -97,11 +97,13 @@ export default async function IaPage() {
       <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Feature
           Icon={IconMessage}
+          color="#2563eb"
           title="Atendimento e qualificação"
           body="No inbox de WhatsApp, a IA lê a conversa, qualifica o paciente (o que precisa, urgência, particular ou convênio) e sugere a resposta, avançando para o agendamento."
         />
         <Feature
           Icon={IconActivity}
+          color="#dc2626"
           title="Resumo de consulta"
           body="Na ficha do paciente, grave ou cole a transcrição da consulta e a IA gera um rascunho estruturado (queixa, evolução, diagnóstico) para o médico revisar e salvar no prontuário."
         />
@@ -109,7 +111,7 @@ export default async function IaPage() {
 
       <div className="card card-pad mt-5">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-          <IconSparkles className="h-4 w-4 text-accent" /> Custo controlado
+          <IconSparkles className="h-4 w-4 text-[#15935f]" /> Custo controlado
         </h2>
         <ul className="mt-3 space-y-2 text-sm text-muted">
           {[
@@ -131,10 +133,10 @@ export default async function IaPage() {
   );
 }
 
-function Feature({ Icon, title, body }: { Icon: (p: { className?: string }) => React.ReactNode; title: string; body: string }) {
+function Feature({ Icon, title, body, color }: { Icon: (p: { className?: string }) => React.ReactNode; title: string; body: string; color?: string }) {
   return (
     <div className="card card-pad">
-      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 text-brand"><Icon className="h-5 w-5" /></span>
+      <span className="flex h-9 w-9 items-center justify-center rounded-xl" style={color ? { backgroundColor: `${color}1a`, color } : undefined}><Icon className="h-5 w-5" /></span>
       <h3 className="mt-3 text-sm font-semibold text-ink">{title}</h3>
       <p className="mt-1 text-sm text-muted">{body}</p>
     </div>

@@ -16,6 +16,7 @@ import {
 } from "@/lib/ai-cost";
 import { setAiAlertThreshold } from "@/lib/actions/ai-usage";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { IconChart, IconSparkles } from "@/components/icons";
 
 export const metadata = { title: "Uso e custo de IA" };
@@ -70,6 +71,8 @@ export default async function UsoPage() {
   return (
     <div>
       <PageHeader
+        backHref="/ia"
+        backLabel="Inteligência"
         title="Uso e custo de IA"
         subtitle={`Quanto a IA está atendendo e custando — este mês, desde ${periodLabel}. Os valores de custo são uma estimativa de operação.`}
       >
@@ -162,7 +165,7 @@ export default async function UsoPage() {
                   <span className="opacity-70">% do limite</span>
                 </div>
               </label>
-              <button type="submit" className="btn btn-sm btn-primary">Salvar alerta</button>
+              <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar alerta</SubmitButton>
             </form>
           </div>
 

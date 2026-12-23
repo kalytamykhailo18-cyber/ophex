@@ -261,7 +261,7 @@ export async function cancelTissGuide(formData: FormData): Promise<void> {
   if (!guide) return;
   await db.update(tissGuides).set({ status: "cancelled", batchId: null }).where(and(eq(tissGuides.id, id), eq(tissGuides.companyId, user.companyId)));
   await logAudit(user, { action: "tiss_guide.cancel", targetType: "tiss_guide", targetId: id, detail: `Cancelou a guia TISS ${guide.number}.` });
+  // Sem redirect: o botão cliente confirma, dá o aviso e atualiza a página no lugar.
   revalidatePath(`${LIST}/${id}`);
   revalidatePath(LIST);
-  redirect(`${LIST}/${id}`);
 }

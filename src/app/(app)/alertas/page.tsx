@@ -65,13 +65,13 @@ export default async function AlertasPage() {
   return (
     <div>
       <div className="page-title flex items-center gap-2">
-        <IconActivity className="h-6 w-6 text-brand" /> Alertas clínicos
+        <IconActivity className="h-6 w-6 text-[#dc2626]" /> Alertas clínicos
       </div>
       <p className="mt-1 text-sm text-muted">
         Sinais clínicos vivos do seu escopo: atendimentos a assinar, assinaturas de receita, resultados alterados/críticos, arquivos recebidos do paciente e acessos fora do time clínico. Nada é entregue ao paciente automaticamente.
       </p>
 
-      <div className="mt-4 grid grid-cols-3 gap-3">
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div className="card card-pad text-center">
           <div className="text-2xl font-bold text-ink">{counts.total}</div>
           <div className="text-xs text-faint">Alertas</div>
@@ -94,8 +94,8 @@ export default async function AlertasPage() {
         </div>
       ) : (
         <div className="mt-5 space-y-5">
-          <section className="card card-pad">
-            <h2 className="section-title">Precisa de ação ({actionNeeded.length})</h2>
+          <section className="card card-pad" aria-labelledby="alertas-acao-h">
+            <h2 id="alertas-acao-h" className="section-title">Precisa de ação ({actionNeeded.length})</h2>
             {actionNeeded.length === 0 ? (
               <p className="mt-2 text-sm text-muted">Nada pendente de ação.</p>
             ) : (
@@ -104,8 +104,8 @@ export default async function AlertasPage() {
           </section>
 
           {infos.length > 0 ? (
-            <section className="card card-pad">
-              <h2 className="section-title">Informações ({infos.length})</h2>
+            <section className="card card-pad" aria-labelledby="alertas-info-h">
+              <h2 id="alertas-info-h" className="section-title">Informações ({infos.length})</h2>
               <ul className="mt-2 divide-y divide-line">{infos.map((a) => <AlertRow key={a.id} a={a} />)}</ul>
             </section>
           ) : null}

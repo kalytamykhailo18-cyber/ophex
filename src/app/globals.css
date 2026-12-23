@@ -94,6 +94,33 @@ body {
    Components
 ---------------------------------------------------------------- */
 @layer components {
+  /* Accessibility helpers */
+  /* Visually hidden but available to screen readers. */
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  /* Skip link: off-screen until focused (keyboard), then pinned top-left so a
+     keyboard user can jump straight to the main content past the nav. */
+  .skip-link {
+    @apply sr-only;
+  }
+  .skip-link:focus {
+    @apply not-sr-only fixed left-4 top-4 z-[100] rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-white shadow-[var(--shadow-card)];
+    @apply outline-none ring-4 ring-brand-50;
+    clip: auto;
+    width: auto;
+    height: auto;
+    margin: 0;
+  }
+
   /* Surfaces */
   .card {
     @apply rounded-2xl border border-line bg-surface shadow-[var(--shadow-card)];
@@ -122,7 +149,8 @@ body {
   /* Buttons */
   .btn {
     @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold
-           transition-all duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-55;
+           transition-all duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-55
+           focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-50;
   }
   .btn-sm {
     @apply px-3 py-2 text-[13px];
@@ -148,6 +176,9 @@ body {
   .btn-danger-ghost {
     @apply text-danger hover:bg-danger-50;
   }
+  .btn-danger {
+    @apply bg-danger text-white hover:brightness-95;
+  }
 
   /* Forms */
   .label {
@@ -163,6 +194,14 @@ body {
   }
   .textarea {
     @apply leading-relaxed;
+  }
+  .input[aria-invalid="true"],
+  .select[aria-invalid="true"],
+  .textarea[aria-invalid="true"] {
+    @apply border-danger focus:border-danger focus:ring-danger-50;
+  }
+  .field-error {
+    @apply mt-1.5 flex items-start gap-1 text-[12px] font-medium text-danger;
   }
   /* Compact field sizes (defined after .input so they win when combined). */
   .input-sm {
@@ -200,7 +239,24 @@ body {
 
   /* Tables */
   .table-wrap {
-    @apply overflow-hidden rounded-2xl border border-line bg-surface shadow-[var(--shadow-card)];
+    /* overflow-x-auto (não hidden): tabelas largas rolam dentro do próprio card
+       no celular, em vez de empurrar a página e criar barra horizontal global. */
+    @apply overflow-x-auto rounded-2xl border border-line bg-surface shadow-[var(--shadow-card)];
+  }
+  /* Em telas estreitas (celular/iPhone), QUALQUER tabela rola na horizontal
+     dentro de si quando as colunas não cabem, em vez de empurrar a página e
+     criar uma barra de rolagem horizontal global. Só a tabela rola; o resto do
+     cartão (título, notas) fica parado. O nowrap mantém as colunas na largura
+     natural para o scroll de fato acontecer; células que precisam quebrar linha
+     podem sobrescrever com a utilitária whitespace-normal. */
+  @media (max-width: 767px) {
+    main table {
+      display: block;
+      width: 100%;
+      overflow-x: auto;
+      white-space: nowrap;
+      -webkit-overflow-scrolling: touch;
+    }
   }
   .t-head {
     @apply bg-surface-2 text-left text-[11px] font-semibold uppercase tracking-wide text-faint;
@@ -249,10 +305,60 @@ main .stagger > * {
 main .stagger > *:nth-child(2) { animation-delay: 0.04s; }
 main .stagger > *:nth-child(3) { animation-delay: 0.08s; }
 main .stagger > *:nth-child(4) { animation-delay: 0.12s; }
+
+/* Reusable entrance animations for overlays and inline bits. All honor the
+   prefers-reduced-motion block below (which disables every animation). Keep
+   them fast (120-220ms) and ease-out. */
+@keyframes mf-scale-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to   { opacity: 1; transform: scale(1); }
+}
+@keyframes mf-slide-in-right {
+  from { opacity: 0; transform: translateX(16px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+@keyframes mf-slide-up-sheet {
+  from { opacity: 0; transform: translateY(24px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes mf-fade-up-sm {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+/* Backdrop fade (overlays). */
+.anim-backdrop { animation: mf-fade 0.2s ease both; }
+/* Centered modal / popover: fade + gentle scale. */
+.anim-pop { animation: mf-scale-in 0.16s cubic-bezier(0.22, 1, 0.36, 1) both; }
+/* Right-side drawer slide-in. */
+.anim-drawer { animation: mf-slide-in-right 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+/* Bottom sheet (mobile dialogs). */
+.anim-sheet { animation: mf-slide-up-sheet 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+/* Dialog: slides up as a sheet on small screens, scales in centered on >= sm. */
+.anim-dialog { animation: mf-slide-up-sheet 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (min-width: 640px) {
+  .anim-dialog { animation: mf-scale-in 0.16s cubic-bezier(0.22, 1, 0.36, 1) both; }
+}
+/* Inline message / tooltip appear. */
+.anim-field { animation: mf-fade-up-sm 0.15s ease-out both; }
 main .stagger > *:nth-child(5) { animation-delay: 0.16s; }
 main .stagger > *:nth-child(6) { animation-delay: 0.20s; }
 main .stagger > *:nth-child(7) { animation-delay: 0.24s; }
 main .stagger > *:nth-child(8) { animation-delay: 0.28s; }
+
+/* Stagger variant for interactive lists (draggable cards, rows that toggle
+   their own opacity/transform via state). Uses `backwards` fill so the
+   entrance plays once and then releases the animated properties back to the
+   element's own styles, instead of pinning them like `both` would. */
+main .stagger-cards > * {
+  animation: mf-fade-up 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+main .stagger-cards > *:nth-child(2) { animation-delay: 0.04s; }
+main .stagger-cards > *:nth-child(3) { animation-delay: 0.08s; }
+main .stagger-cards > *:nth-child(4) { animation-delay: 0.12s; }
+main .stagger-cards > *:nth-child(5) { animation-delay: 0.16s; }
+main .stagger-cards > *:nth-child(6) { animation-delay: 0.20s; }
+main .stagger-cards > *:nth-child(7) { animation-delay: 0.24s; }
+main .stagger-cards > *:nth-child(8) { animation-delay: 0.28s; }
 
 a, button, select, input, textarea, [role="button"] {
   transition:
@@ -373,6 +479,26 @@ a, button, select, input, textarea, [role="button"] {
 @keyframes mf-spin { to { transform: rotate(360deg); } }
 .mf-spin-slow { animation: mf-spin 26s linear infinite; }
 
+/* Skeleton de carregamento de rota (§133): placeholder com brilho enquanto a
+   página do servidor carrega. Mostrado pelo loading.tsx, dentro do <main>, com a
+   barra lateral e o topo ainda visíveis. O bloco de reduced-motion abaixo zera a
+   animação (resta um bloco neutro, que ainda comunica o layout). */
+@keyframes mf-shimmer { 100% { transform: translateX(100%); } }
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: rgb(100 116 139 / 0.14);
+  border-radius: 0.5rem;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background-image: linear-gradient(90deg, transparent, rgb(148 163 184 / 0.22), transparent);
+  animation: mf-shimmer 1.5s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
@@ -380,4 +506,20 @@ a, button, select, input, textarea, [role="button"] {
     transition: none !important;
   }
   .reveal { opacity: 1 !important; transform: none !important; filter: none !important; }
+}
+
+/* Impressão/exportação (spec §467, §8.3): tira o cromo do app (barra lateral,
+   topo mobile, barra de progresso, controles marcados `no-print`) e deixa só o
+   conteúdo clínico na folha. Elementos `print-only` aparecem apenas no papel. */
+.print-only { display: none; }
+@media print {
+  [data-app-chrome],
+  .no-print,
+  [data-no-print] { display: none !important; }
+  .print-only { display: revert !important; }
+  main { padding: 0 !important; }
+  main > div { max-width: none !important; }
+  body { background: #fff !important; }
+  .card { box-shadow: none !important; border-color: #d4d4d4 !important; break-inside: avoid; }
+  a[href]::after { content: ""; }
 }

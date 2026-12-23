@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { clinics } from "@/db/schema";
@@ -35,18 +34,17 @@ export default async function EquipesPage() {
   return (
     <div>
       <PageHeader
+        backHref="/configuracoes"
+        backLabel="Administração"
         title="Equipes e setores"
         subtitle="Agrupe pessoas por setor para organizar o atendimento e a distribuição."
       >
-        <Link href="/configuracoes" className="btn btn-outline">
-          Voltar
-        </Link>
         <TeamForm clinics={clinicList} pool={pool} />
       </PageHeader>
 
       {teams.length === 0 ? (
         <div className="card card-pad flex flex-col items-center gap-3 py-12 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand">
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl" style={{ backgroundColor: "#0891b21a", color: "#0891b2" }}>
             <IconUsers className="h-6 w-6" />
           </span>
           <div>

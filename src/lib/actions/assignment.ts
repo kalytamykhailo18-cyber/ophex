@@ -9,6 +9,7 @@ import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { getAssignmentSettings, eligibleAssignees } from "@/lib/assignment-server";
 import { pickAssignee, isAssignmentMode } from "@/lib/assignment";
+import { okResult, type FormResult } from "@/lib/form-result";
 
 // Assume/atribui/tira o responsável de uma conversa (spec §17). "" = sem
 // responsável. Só quem tem inbox.view; o alvo precisa ser elegível na empresa.
@@ -21,21 +22,34 @@ export async function assignConversation(formData: FormData): Promise<void> {
 
   const conv = (
     await db
-      .select({ id: waConversations.id, contactName: waConversations.contactName })
+      .select({ id: waConversations.id, contactName: waConversations.contactName, assigneeId: waConversations.assigneeId })
       .from(waConversations)
       .where(and(eq(waConversations.id, conversationId), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
       .limit(1)
   )[0];
   if (!conv) redirect("/mensagens");
 
+  const eligible = await eligibleAssignees(user.companyId);
+
   let assigneeId: string | null = null;
   let assigneeName = "Sem responsável";
   if (assigneeIdRaw) {
-    const eligible = await eligibleAssignees(user.companyId);
     const match = eligible.find((e) => e.id === assigneeIdRaw);
     if (!match) redirect(`/mensagens?c=${conversationId}&err=responsavel`);
     assigneeId = match.id;
     assigneeName = match.name;
+  }
+
+  // Conflito de concorrência (§4c): outro agente mudou o responsável desde que
+  // esta tela carregou. Em vez de sobrescrever em silêncio, mostra quem está no
+  // comando e pede confirmação — a menos que o envio já venha confirmado (force).
+  const sentKnown = formData.has("knownAssigneeId");
+  const knownAssigneeId = String(formData.get("knownAssigneeId") ?? "").trim();
+  const force = String(formData.get("force") ?? "") === "1";
+  const current = conv.assigneeId ?? "";
+  if (sentKnown && !force && current !== knownAssigneeId) {
+    const currentName = current ? eligible.find((e) => e.id === current)?.name ?? "outro responsável" : "ninguém (sem responsável)";
+    redirect(`/mensagens?c=${conversationId}&conflict=${encodeURIComponent(currentName)}&want=${encodeURIComponent(assigneeIdRaw)}`);
   }
 
   await db.update(waConversations).set({ assigneeId }).where(eq(waConversations.id, conversationId));
@@ -89,7 +103,7 @@ export async function createLead(formData: FormData): Promise<void> {
 }
 
 // Salva a regra de distribuição (spec §17). Administração (settings.view).
-export async function saveAssignmentSettings(formData: FormData): Promise<void> {
+export async function saveAssignmentSettings(_prev: FormResult, formData: FormData): Promise<FormResult> {
   const user = await requireUser();
   await assertCap(user, "settings.view");
   const modeRaw = String(formData.get("mode") ?? "");
@@ -109,5 +123,5 @@ export async function saveAssignmentSettings(formData: FormData): Promise<void> 
 
   await logAudit(user, { action: "assignment.settings", targetType: "assignment", detail: `Regra de distribuição de leads: ${mode}.` });
   revalidatePath("/configuracoes/distribuicao");
-  redirect("/configuracoes/distribuicao?saved=1");
+  return okResult("Regra de distribuição salva.");
 }

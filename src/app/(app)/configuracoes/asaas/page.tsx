@@ -6,6 +6,8 @@ import { requireUser, requireCap } from "@/lib/guard";
 import { canManageIntegrations } from "@/lib/integrations";
 import { redirect } from "next/navigation";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmFormButton from "@/components/ui/ConfirmFormButton";
 import { connectAsaas, setAsaasMode, testAsaasConnection, disconnectAsaas } from "@/lib/actions/asaas";
 
 export const metadata = { title: "Asaas" };
@@ -48,6 +50,8 @@ export default async function AsaasPage({ searchParams }: { searchParams: Promis
   return (
     <div>
       <PageHeader
+        backHref="/configuracoes"
+        backLabel="Administração"
         title="Pagamentos (Asaas)"
         subtitle="Conecte a conta Asaas da clínica para cobrar pacientes por Pix, boleto e cartão. Teste tudo em sandbox antes de ir para produção."
       />
@@ -58,8 +62,8 @@ export default async function AsaasPage({ searchParams }: { searchParams: Promis
       {sp.err === "test" ? <p className="mb-3 text-sm text-danger">O teste de conexão falhou. Veja o detalhe no status.</p> : null}
 
       <div className="card p-4" data-asaas>
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
             <h2 className="text-sm font-semibold text-ink">Conta Asaas</h2>
             <div className="mt-1 flex items-center gap-2">
               <span data-asaas-status className={`badge ${STATUS_BADGE[row?.status ?? "not_connected"]}`}>{STATUS_LABEL[row?.status ?? "not_connected"]}</span>
@@ -70,20 +74,37 @@ export default async function AsaasPage({ searchParams }: { searchParams: Promis
           </div>
           {connected ? (
             <div className="flex gap-2">
-              <form action={testAsaasConnection}><button type="submit" className="btn btn-sm btn-outline" data-asaas-test>Testar</button></form>
-              <form action={disconnectAsaas}><button type="submit" className="btn btn-sm btn-danger-ghost" data-asaas-disconnect>Desconectar</button></form>
+              <form action={testAsaasConnection}><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Testando..." data-asaas-test>Testar</SubmitButton></form>
+              <ConfirmFormButton
+                action={disconnectAsaas}
+                fields={{}}
+                triggerLabel="Desconectar"
+                triggerClassName="btn btn-sm btn-danger-ghost"
+                triggerProps={{ "data-asaas-disconnect": "" }}
+                title="Desconectar a conta Asaas?"
+                description={
+                  <>
+                    O sistema deixa de gerar cobranças, links de pagamento e
+                    assinaturas, e para de receber confirmações de pagamento até
+                    a conta ser reconectada. As cobranças já criadas continuam
+                    válidas no Asaas. A chave de API salva será removida e
+                    precisará ser informada de novo para reconectar.
+                  </>
+                }
+                confirmLabel="Desconectar"
+              />
             </div>
           ) : null}
         </div>
 
         {connected ? (
-          <form action={setAsaasMode} className="mt-3 flex items-center gap-2 border-t border-black/5 pt-3" data-asaas-mode-form>
+          <form action={setAsaasMode} className="mt-3 flex flex-wrap items-center gap-2 border-t border-black/5 pt-3" data-asaas-mode-form>
             <label className="text-xs text-muted">Ambiente</label>
             <select name="mode" defaultValue={mode} className="input input-sm w-auto">
               <option value="sandbox">Sandbox (teste no sistema)</option>
               <option value="live">Produção (API real do Asaas)</option>
             </select>
-            <button type="submit" className="btn btn-sm btn-outline">Aplicar</button>
+            <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Aplicando...">Aplicar</SubmitButton>
           </form>
         ) : null}
 
@@ -113,7 +134,7 @@ export default async function AsaasPage({ searchParams }: { searchParams: Promis
           </label>
         </div>
         <p className="text-[11px] text-faint">No sandbox você testa cobranças, links e confirmação de pagamento sem uma conta real. A chave fica guardada de forma segura (somente os 4 últimos caracteres aparecem).</p>
-        <button type="submit" className="btn btn-sm btn-primary" data-asaas-connect>{connected ? "Salvar" : "Conectar"}</button>
+        <SubmitButton className="btn btn-sm btn-primary" pendingLabel={connected ? "Salvando..." : "Conectando..."} data-asaas-connect>{connected ? "Salvar" : "Conectar"}</SubmitButton>
       </form>
     </div>
   );

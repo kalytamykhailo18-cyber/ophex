@@ -4,6 +4,8 @@ import { reportOptionsFor, listSchedules, recentExports, companyUsers } from "@/
 import { createSchedule, toggleSchedule, deleteSchedule } from "@/lib/actions/report-schedules";
 import { FREQUENCIES, FORMATS, freqLabel, formatLabel, STATUS_LABEL, STATUS_BADGE, canScheduleForOthers } from "@/lib/report-schedules";
 import PageHeader from "@/components/PageHeader";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Agendamentos e exportações" };
 
@@ -19,7 +21,7 @@ export default async function SchedulesPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Agendamentos e exportações" subtitle="Receba relatórios numa cadência e acompanhe as exportações recentes.">
+      <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Agendamentos e exportações" subtitle="Receba relatórios numa cadência e acompanhe as exportações recentes.">
         <Link href="/relatorios" className="btn btn-sm btn-ghost">Relatórios</Link>
       </PageHeader>
 
@@ -79,7 +81,7 @@ export default async function SchedulesPage() {
               <p className="rounded bg-black/5 p-2 text-xs opacity-70">O relatório será entregue a você. Enviar para outras pessoas ou e-mails externos é uma função do dono ou administrador.</p>
             )}
 
-            <button type="submit" className="btn btn-sm btn-primary w-full">Agendar</button>
+            <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Agendando...">Agendar</SubmitButton>
             <p className="text-[11px] opacity-50">No app, cada pessoa vê a própria fatia ao abrir. O envio por e-mail roda quando o canal de e-mail estiver conectado.</p>
           </form>
 
@@ -99,8 +101,17 @@ export default async function SchedulesPage() {
                       {s.requiresApproval && s.approvedByName && <p className="mt-1 text-[11px] text-amber-700">Dado sensível por e-mail externo aprovado por {s.approvedByName}.</p>}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      <form action={toggleSchedule}><input type="hidden" name="id" value={s.id} /><button type="submit" className="btn btn-xs btn-ghost">{s.enabled ? "Pausar" : "Reativar"}</button></form>
-                      <form action={deleteSchedule}><input type="hidden" name="id" value={s.id} /><button type="submit" className="btn btn-xs btn-ghost text-red-700">Remover</button></form>
+                      <form action={toggleSchedule}><input type="hidden" name="id" value={s.id} /><SubmitButton className="btn btn-xs btn-ghost" pendingLabel={s.enabled ? "Pausando..." : "Reativando..."}>{s.enabled ? "Pausar" : "Reativar"}</SubmitButton></form>
+                      <ConfirmSubmitButton
+                        action={deleteSchedule}
+                        fields={{ id: s.id }}
+                        triggerLabel="Remover"
+                        triggerClassName="btn btn-xs btn-ghost text-red-700"
+                        title="Remover este envio agendado?"
+                        description={<>O agendamento <strong>{s.label}</strong> deixa de ser enviado. Esta ação não pode ser desfeita.</>}
+                        confirmLabel="Remover agendamento"
+                        successMessage="Agendamento removido."
+                      />
                     </div>
                   </div>
                 </div>
@@ -116,10 +127,10 @@ export default async function SchedulesPage() {
         {exportsList.length === 0 ? (
           <p className="text-sm opacity-60">Nenhuma exportação registrada ainda. Ao exportar um relatório, ele aparece aqui.</p>
         ) : (
-          <div className="card overflow-hidden">
+          <div className="card overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="text-left text-xs opacity-60"><th className="p-3 font-medium">Exportação</th><th className="p-3 font-medium">Por</th><th className="p-3 font-medium">Quando</th><th className="p-3 text-right font-medium">Status</th></tr></thead>
-              <tbody>
+              <tbody className="stagger">
                 {exportsList.map((e) => (
                   <tr key={e.id} className="border-t border-black/5">
                     <td className="p-3">{e.targetLabel ?? e.detail}{e.action === "clinical.report.export" && <span className="badge badge-warn ml-2">clínico</span>}</td>

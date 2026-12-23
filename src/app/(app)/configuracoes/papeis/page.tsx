@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { asc, count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { roles, users } from "@/db/schema";
@@ -37,15 +36,12 @@ export default async function PapeisPage() {
 
   return (
     <div>
-      <PageHeader title="Papéis e permissões" subtitle="Defina exatamente o que cada pessoa pode acessar.">
-        <Link href="/configuracoes" className="btn btn-outline">
-          Voltar
-        </Link>
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Papéis e permissões" subtitle="Defina exatamente o que cada pessoa pode acessar.">
       </PageHeader>
 
-      <section className="space-y-3">
+      <section className="space-y-3" aria-labelledby="papeis-custom-h">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-ink">Papéis personalizados</h2>
+          <h2 id="papeis-custom-h" className="text-sm font-semibold text-ink">Papéis personalizados</h2>
           <RoleCard />
         </div>
         {custom.length === 0 ? (
@@ -70,8 +66,8 @@ export default async function PapeisPage() {
         )}
       </section>
 
-      <section className="mt-8 space-y-3">
-        <h2 className="text-sm font-semibold text-ink">Cargos padrão</h2>
+      <section className="mt-8 space-y-3" aria-labelledby="papeis-padrao-h">
+        <h2 id="papeis-padrao-h" className="text-sm font-semibold text-ink">Cargos padrão</h2>
         <p className="text-xs text-faint">
           Cargos internos do sistema, usados quando a pessoa não tem um papel personalizado. Servem de
           referência e não podem ser editados.

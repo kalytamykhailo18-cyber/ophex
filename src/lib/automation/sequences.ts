@@ -21,6 +21,7 @@ import {
 import type { AutomationStep, AutomationCondition, RunStep } from "@/db/schema";
 import { providerSend } from "@/lib/whatsapp/provider";
 import { connectedChannel, ensureConversation, renderTemplate } from "@/lib/automation/engine";
+import { clinicBookingUrl } from "@/lib/app-url";
 import { stageLabel, type Stage } from "@/lib/stages";
 import { emitNotification } from "@/lib/notify";
 
@@ -280,8 +281,8 @@ async function runStep(run: typeof automationRuns.$inferSelect, a: typeof automa
       const channel = await connectedChannel(a.companyId);
       if (!channel) return { kind: "message", label, result: "held", failCode: "window_closed", reason: "sem canal conectado", at };
       if (!patient.clinicId) return { kind: "message", label, result: "skipped", reason: "sem clínica", at };
-      const [clinic] = await db.select({ name: clinics.name }).from(clinics).where(eq(clinics.id, patient.clinicId)).limit(1);
-      const body = renderTemplate(step.detail || a.message || "Olá {paciente}!", { paciente: patient.name, clinica: clinic?.name ?? "", profissional: "", servico: "", data: "", hora: "" });
+      const [clinic] = await db.select({ name: clinics.name, publicSlug: clinics.publicSlug, publicBooking: clinics.publicBooking }).from(clinics).where(eq(clinics.id, patient.clinicId)).limit(1);
+      const body = renderTemplate(step.detail || a.message || "Olá {paciente}!", { paciente: patient.name, clinica: clinic?.name ?? "", profissional: "", servico: "", data: "", hora: "", agendamento: clinicBookingUrl(clinic?.publicSlug, !!clinic?.publicBooking) });
       const convId = await ensureConversation(a.companyId, patient.clinicId, channel.id, { id: patient.id, name: patient.name, phone: patient.phone });
       if (!convId) return { kind: "message", label, result: "held", reason: "sem conversa", at };
       const res = await providerSend({ mode: channel.mode, phoneNumberId: channel.phoneNumberId, toPhone: patient.phone, kind: "text", body });

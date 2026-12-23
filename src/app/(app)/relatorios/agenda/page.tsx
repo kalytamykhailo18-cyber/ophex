@@ -1,4 +1,5 @@
 import Link from "next/link";
+import FilterLink from "@/components/relatorios/FilterLink";
 import { and, eq, gte, lte } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, users as usersTable, clinics as clinicsTable } from "@/db/schema";
@@ -76,7 +77,7 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
 
   return (
     <div>
-      <PageHeader title="Agenda e ocupação" subtitle={isDoctor ? "Como a sua agenda roda: status, faltas e tempo até a consulta." : "Como a agenda roda: status, faltas, cancelamentos e carga por profissional."}>
+      <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Agenda e ocupação" subtitle={isDoctor ? "Como a sua agenda roda: status, faltas e tempo até a consulta." : "Como a agenda roda: status, faltas, cancelamentos e carga por profissional."}>
         <div className="flex items-center gap-2">
           <a href={`/relatorios/agenda/export${buildQs({ range, clinic: clinicFilter })}`} className="btn btn-sm btn-outline">Exportar CSV</a>
           <Link href="/relatorios" className="btn btn-sm btn-ghost">Relatórios</Link>
@@ -87,14 +88,14 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="opacity-50">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
-          <Link key={k} href={reportHref("/relatorios/agenda", k, clinicFilter)} className={`rounded px-2 py-0.5 ${range === k ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{rangeLabel(k)}</Link>
+          <FilterLink key={k} href={reportHref("/relatorios/agenda", k, clinicFilter)} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
         {!user.clinicId && clinicList.length > 0 && (
           <>
             <span className="ml-2 opacity-50">Clínica:</span>
-            <Link href={reportHref("/relatorios/agenda", range, null)} className={`rounded px-2 py-0.5 ${!clinicFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+            <FilterLink href={reportHref("/relatorios/agenda", range, null)} active={!clinicFilter}>Todas</FilterLink>
             {clinicList.map((c) => (
-              <Link key={c.id} href={reportHref("/relatorios/agenda", range, c.id)} className={`rounded px-2 py-0.5 ${clinicFilter === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+              <FilterLink key={c.id} href={reportHref("/relatorios/agenda", range, c.id)} active={clinicFilter === c.id}>{c.name}</FilterLink>
             ))}
           </>
         )}
@@ -158,7 +159,7 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
                 <th className="pb-1 text-right font-medium">Horas em agenda</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="stagger">
               {docRows.map((d) => (
                 <tr key={d.id} className="border-t border-black/5">
                   <td className="py-1.5">{d.name}</td>
@@ -168,6 +169,9 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
                   <td className="py-1.5 text-right tabular-nums opacity-70">{d.hours.toFixed(1)}h</td>
                 </tr>
               ))}
+              {docRows.length === 0 && (
+                <tr><td colSpan={5} className="py-4 text-center text-xs opacity-50">Sem consultas no período.</td></tr>
+              )}
             </tbody>
           </table>
           <p className="mt-2 text-xs opacity-50">Horas em agenda = soma da duração das consultas marcadas. A ocupação contra as horas disponíveis das regras de agenda entra numa próxima evolução deste relatório.</p>

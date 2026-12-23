@@ -2,7 +2,9 @@
 
 import { useActionState, useState } from "react";
 import { createReferral, sendExternalReferral, declineReferral, type ReferralState } from "@/lib/actions/referrals";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { IconPlus } from "@/components/icons";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
 
 type Target = { id: string; name: string; role: string; specialty: string | null };
 
@@ -19,16 +21,17 @@ export function NewReferralButton({
 }) {
   const [open, setOpen] = useState(false);
   const [type, setType] = useState<"internal" | "external">("internal");
+  const { triggerRef, panelRef } = useRevealFocus(open);
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-outline w-full">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-outline w-full">
         <IconPlus className="h-4 w-4" /> Novo encaminhamento
       </button>
     );
   }
   return (
-    <form action={createReferral} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3 text-left">
+    <form ref={panelRef} action={createReferral} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3 text-left">
       <input type="hidden" name="patientId" value={patientId} />
       {encounterId ? <input type="hidden" name="encounterId" value={encounterId} /> : null}
       <input type="hidden" name="type" value={type} />
@@ -36,10 +39,10 @@ export function NewReferralButton({
       <div>
         <label className="label">Tipo</label>
         <div className="flex gap-2">
-          <button type="button" onClick={() => setType("internal")} className={`btn btn-sm ${type === "internal" ? "btn-primary" : "btn-outline"}`}>
+          <button type="button" onClick={() => setType("internal")} aria-pressed={type === "internal"} className={`btn btn-sm ${type === "internal" ? "btn-primary" : "btn-outline"}`}>
             Interno
           </button>
-          <button type="button" onClick={() => setType("external")} className={`btn btn-sm ${type === "external" ? "btn-primary" : "btn-outline"}`}>
+          <button type="button" onClick={() => setType("external")} aria-pressed={type === "external"} className={`btn btn-sm ${type === "external" ? "btn-primary" : "btn-outline"}`}>
             Externo
           </button>
         </div>
@@ -93,7 +96,7 @@ export function NewReferralButton({
       ) : null}
 
       <div className="flex gap-2">
-        <button type="submit" className="btn btn-sm btn-primary">Criar encaminhamento</button>
+        <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Criando...">Criar encaminhamento</SubmitButton>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>
       </div>
     </form>
@@ -106,8 +109,8 @@ export function SendExternalForm({ referralId }: { referralId: string }) {
   return (
     <form action={action} className="space-y-2">
       <input type="hidden" name="referralId" value={referralId} />
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
-      {state?.ok ? <p className="rounded-lg bg-success-50 px-3 py-2 text-sm text-success">{state.info}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.ok ? <p className="anim-field rounded-lg bg-success-50 px-3 py-2 text-sm text-success">{state.info}</p> : null}
       <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
         {pending ? "Liberando..." : "Confirmar consentimento e liberar documento"}
       </button>
@@ -133,8 +136,8 @@ export function DeclineReferralForm({ referralId }: { referralId: string }) {
         <textarea name="declineReason" rows={2} className="textarea" placeholder="Ex.: Caso fora da minha área; sugiro reumatologia." />
       </div>
       <div className="flex gap-2">
-        <button type="submit" name="mode" value="decline" className="btn btn-sm btn-danger-ghost">Recusar</button>
-        <button type="submit" name="mode" value="return" className="btn btn-sm btn-outline">Devolver ao autor</button>
+        <SubmitButton name="mode" value="decline" className="btn btn-sm btn-danger-ghost">Recusar</SubmitButton>
+        <SubmitButton name="mode" value="return" className="btn btn-sm btn-outline">Devolver ao autor</SubmitButton>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-ghost">Cancelar</button>
       </div>
     </form>

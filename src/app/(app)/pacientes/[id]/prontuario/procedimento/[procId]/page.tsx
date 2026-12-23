@@ -1,4 +1,5 @@
 import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -13,7 +14,8 @@ import {
 import SafetyHeader from "@/components/pacientes/SafetyHeader";
 import { MaterialForm, ConsentForm, InstructionsForm } from "@/components/pacientes/ProcedureForms";
 import { PrintButton } from "@/components/pacientes/RxForms";
-import { IconChevron, IconX } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { IconX } from "@/components/icons";
 
 export const metadata = { title: "Procedimento" };
 
@@ -84,9 +86,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
   const hasShortfall = materials.some((m) => m.shortfall);
 
   const backLink = (
-    <Link href={`/pacientes/${id}/prontuario`} className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-      <IconChevron className="h-4 w-4 rotate-180" /> Voltar ao prontuário
-    </Link>
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
   );
 
   return (
@@ -146,7 +146,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
                       {m.stockItemId ? null : <span className="ml-1 text-[11px] text-faint">(fora do estoque)</span>}
                     </span>
                     {isAuthor ? (
-                      <form action={removeProcedureMaterial}><input type="hidden" name="materialId" value={m.id} /><button className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></button></form>
+                      <form action={removeProcedureMaterial}><input type="hidden" name="materialId" value={m.id} /><button className="btn btn-sm btn-ghost" title="Remover" aria-label="Remover material"><IconX className="h-4 w-4" /></button></form>
                     ) : null}
                   </li>
                 ))}
@@ -182,7 +182,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
             {isAuthor ? (
               <form action={sendProcedureInstructions} className="border-t border-line pt-3">
                 <input type="hidden" name="id" value={proc.id} />
-                <button className="btn btn-sm btn-outline">Enviar instruções ao paciente</button>
+                <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando...">Enviar instruções ao paciente</SubmitButton>
               </form>
             ) : null}
             {proc.instructionsSentAt ? <p className="text-xs text-success">Instruções enviadas · {dtime(proc.instructionsSentAt)}</p> : null}
@@ -193,7 +193,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
         {/* Trilho: situação e cobrança */}
         <div className="space-y-4">
           <div className="card card-pad">
-            <h3 className="text-sm font-semibold text-ink">Situação</h3>
+            <h2 className="text-sm font-semibold text-ink">Situação</h2>
             <dl className="mt-2 space-y-1.5 text-sm">
               <div className="flex justify-between gap-2"><dt className="text-faint">Consentimento</dt><dd className="text-ink">{proc.consentAttached ? "Anexado" : proc.requiresConsent ? "Pendente" : "Não exigido"}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-faint">Materiais</dt><dd className="text-ink">{materials.length}</dd></div>
@@ -201,7 +201,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
           </div>
 
           <div className="card card-pad space-y-2">
-            <h3 className="text-sm font-semibold text-ink">Cobrança</h3>
+            <h2 className="text-sm font-semibold text-ink">Cobrança</h2>
             {charge ? (
               <div className="text-sm">
                 <p className="text-ink">R$ {(charge.amountCents / 100).toFixed(2)} · <span className="text-muted">{chargeLabel[charge.status] ?? charge.status}</span></p>
@@ -213,7 +213,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
                 {isAuthor ? (
                   <form action={generateProcedureCharge}>
                     <input type="hidden" name="id" value={proc.id} />
-                    <button className="btn btn-sm btn-outline">Gerar cobrança</button>
+                    <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Gerando...">Gerar cobrança</SubmitButton>
                   </form>
                 ) : null}
               </>

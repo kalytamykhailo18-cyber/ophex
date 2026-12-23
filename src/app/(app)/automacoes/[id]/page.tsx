@@ -43,6 +43,8 @@ import {
   rollbackAutomation,
 } from "@/lib/actions/automations";
 import AutomationTester from "@/components/ia/AutomationTester";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import PageHeader from "@/components/PageHeader";
 import { IconClock } from "@/components/icons";
 
@@ -68,8 +70,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title={a.name} subtitle={`${triggerLabel[a.trigger]} · ${a.enrolledCount} contato(s) em andamento`}>
-        <Link href="/automacoes" className="btn btn-outline">Voltar</Link>
+      <PageHeader backHref="/automacoes" backLabel="Voltar" title={a.name} subtitle={`${triggerLabel[a.trigger]} · ${a.enrolledCount} contato(s) em andamento`}>
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -91,15 +92,15 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <form action={activateAutomation}>
                 <input type="hidden" name="id" value={a.id} />
-                <button type="submit" disabled={!canActivate} className="btn btn-sm btn-primary disabled:opacity-40">
+                <SubmitButton disabled={!canActivate} className="btn btn-sm btn-primary disabled:opacity-40" pendingLabel="Ativando...">
                   {a.publishedVersion > 0 ? "Ativar alterações" : "Ativar"}
-                </button>
+                </SubmitButton>
               </form>
               {a.status === "active" && (
                 <form action={setAutomationStatus}>
                   <input type="hidden" name="id" value={a.id} />
                   <input type="hidden" name="status" value="paused" />
-                  <button type="submit" className="btn btn-sm btn-outline">Pausar</button>
+                  <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Pausando...">Pausar</SubmitButton>
                 </form>
               )}
             </div>
@@ -113,7 +114,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
               <select name="trigger" defaultValue={a.trigger} className="input input-sm w-72">
                 {TRIGGER_CATALOG.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
               </select>
-              <button type="submit" className="btn btn-sm btn-ghost">Salvar gatilho</button>
+              <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Salvando...">Salvar gatilho</SubmitButton>
             </form>
             <p className="mt-2 text-xs opacity-60">Dispara {TRIGGER_SENTENCE[a.trigger]}.</p>
           </div>
@@ -131,7 +132,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
                     <form action={removeCondition}>
                       <input type="hidden" name="id" value={a.id} />
                       <input type="hidden" name="index" value={i} />
-                      <button type="submit" className="btn btn-xs btn-ghost">remover</button>
+                      <SubmitButton className="btn btn-xs btn-ghost">remover</SubmitButton>
                     </form>
                   </li>
                 ))}
@@ -146,7 +147,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
                 {CONDITION_OPS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
               </select>
               <input name="value" placeholder="valor" className="input input-sm w-40" aria-label="Valor" />
-              <button type="submit" className="btn btn-sm btn-ghost">Adicionar condição</button>
+              <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Adicionando...">Adicionar condição</SubmitButton>
             </form>
           </div>
 
@@ -169,9 +170,9 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
                           {blocked && <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs text-red-800">acima do plano</span>}
                         </span>
                         <span className="flex items-center gap-1">
-                          <form action={moveStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="up" /><button className="btn btn-xs btn-ghost" disabled={i === 0}>↑</button></form>
-                          <form action={moveStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="down" /><button className="btn btn-xs btn-ghost" disabled={i === a.actions.length - 1}>↓</button></form>
-                          <form action={removeStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><button className="btn btn-xs btn-ghost">remover</button></form>
+                          <form action={moveStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="up" /><SubmitButton className="btn btn-xs btn-ghost" disabled={i === 0}>↑</SubmitButton></form>
+                          <form action={moveStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="down" /><SubmitButton className="btn btn-xs btn-ghost" disabled={i === a.actions.length - 1}>↓</SubmitButton></form>
+                          <form action={removeStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><SubmitButton className="btn btn-xs btn-ghost">remover</SubmitButton></form>
                         </span>
                       </div>
                       <form action={updateStep} className="mt-2 flex flex-wrap items-end gap-2">
@@ -182,9 +183,14 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
                             <input name="delayHours" type="number" min={1} defaultValue={s.delayHours ?? 24} className="input input-sm ml-2 w-24" />
                           </label>
                         ) : (
-                          <input name="detail" defaultValue={s.detail ?? ""} placeholder="detalhe do passo" className="input input-sm w-full sm:w-80" />
+                          <span className="w-full sm:w-80">
+                            <input name="detail" defaultValue={s.detail ?? ""} placeholder="detalhe do passo" className="input input-sm w-full" />
+                            {s.kind === "message" ? (
+                              <span className="mt-1 block text-xs text-faint">Use {"{paciente}"}, {"{clinica}"} e {"{agendamento}"} (link de agendamento online, quando ativo).</span>
+                            ) : null}
+                          </span>
                         )}
-                        <button type="submit" className="btn btn-xs btn-ghost">salvar</button>
+                        <SubmitButton className="btn btn-xs btn-ghost">salvar</SubmitButton>
                       </form>
                     </li>
                   );
@@ -196,7 +202,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
                 <form key={st.kind} action={addStep}>
                   <input type="hidden" name="id" value={a.id} />
                   <input type="hidden" name="kind" value={st.kind} />
-                  <button type="submit" className="btn btn-xs btn-outline">+ {st.label}</button>
+                  <SubmitButton className="btn btn-xs btn-outline">+ {st.label}</SubmitButton>
                 </form>
               ))}
             </div>
@@ -220,7 +226,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
                   <option value="queue">enfileirar</option>
                 </select>
               </label>
-              <button type="submit" className="btn btn-sm btn-ghost">Salvar cadência</button>
+              <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Salvando...">Salvar cadência</SubmitButton>
             </form>
 
             <form action={updateExits} className="mt-4 border-t border-black/10 pt-3">
@@ -233,7 +239,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
                   </label>
                 ))}
               </div>
-              <button type="submit" className="btn btn-sm btn-ghost mt-2">Salvar saídas</button>
+              <SubmitButton className="btn btn-sm btn-ghost mt-2" pendingLabel="Salvando...">Salvar saídas</SubmitButton>
               <p className="mt-1 text-xs opacity-60">Atual: {exitSummary(a.exitOn)}.</p>
             </form>
           </div>
@@ -244,12 +250,12 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
             <form action={renameAutomation} className="mt-2 flex flex-wrap items-end gap-2">
               <input type="hidden" name="id" value={a.id} />
               <input name="name" defaultValue={a.name} className="input input-sm w-64" aria-label="Nome" />
-              <button type="submit" className="btn btn-sm btn-ghost">Renomear</button>
+              <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Renomeando...">Renomear</SubmitButton>
             </form>
             {a.status !== "archived" && (
               <form action={archiveAutomation} className="mt-3">
                 <input type="hidden" name="id" value={a.id} />
-                <button type="submit" className="btn btn-sm btn-ghost">Arquivar</button>
+                <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Arquivando...">Arquivar</SubmitButton>
                 {a.enrolledCount > 0 && <span className="ml-2 text-xs text-amber-700">{a.enrolledCount} em andamento sairão do fluxo.</span>}
               </form>
             )}
@@ -266,11 +272,17 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
                   <li key={v.id} className="flex items-center justify-between gap-2 py-2 text-sm">
                     <span>v{v.version} · {v.note} <span className="opacity-60">· {v.publishedByName ?? "—"} · {fmtWhen(v.createdAt)}</span></span>
                     {v.version !== a.publishedVersion && (
-                      <form action={rollbackAutomation}>
-                        <input type="hidden" name="id" value={a.id} />
-                        <input type="hidden" name="version" value={v.version} />
-                        <button type="submit" className="btn btn-xs btn-outline">Reverter para esta</button>
-                      </form>
+                      <ConfirmSubmitButton
+                        action={rollbackAutomation}
+                        fields={{ id: a.id, version: String(v.version) }}
+                        triggerLabel="Reverter para esta"
+                        triggerClassName="btn btn-xs btn-outline"
+                        title={`Reverter para a v${v.version}?`}
+                        description={<>Isto publica uma nova versão a partir da v{v.version}. A automação passa a rodar com esta configuração nos próximos eventos; a versão atual fica guardada no histórico.</>}
+                        confirmLabel="Reverter"
+                        successMessage={`Automação revertida para a v${v.version}.`}
+                        danger={false}
+                      />
                     )}
                   </li>
                 ))}

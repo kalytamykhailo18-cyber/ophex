@@ -95,6 +95,9 @@ export type CurrentUser = {
   // Whether the company finished the onboarding wizard. The app gate sends an
   // owner/admin of an unfinished company to /onboarding (Fase 0, §4).
   onboardingComplete: boolean;
+  // Whether this user has seen (completed or skipped) the first-run welcome
+  // tour (§144). New users start false and are shown the tour once.
+  welcomeTourSeen: boolean;
 };
 
 // Resolve the effective capabilities for a user:
@@ -130,6 +133,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       customRoleId: users.customRoleId,
       customRoleName: roles.name,
       customRoleCaps: roles.capabilities,
+      welcomeTourSeen: users.welcomeTourSeen,
     })
     .from(users)
     .innerJoin(companies, eq(users.companyId, companies.id))
@@ -158,5 +162,6 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     customRoleName: u.customRoleId ? u.customRoleName ?? null : null,
     capabilities: resolveCapabilities(u.role, customCaps),
     onboardingComplete: u.onboardingCompletedAt !== null,
+    welcomeTourSeen: u.welcomeTourSeen,
   };
 }

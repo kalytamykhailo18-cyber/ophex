@@ -6,6 +6,7 @@
 // cliente), para refletir exatamente quem o disparo alcançaria hoje.
 import { useActionState } from "react";
 import { previewSegmentAction, saveSegment, type PreviewState } from "@/lib/actions/segments";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import type { SegmentDef } from "@/lib/segments";
 
 type Opt = { key: string; label: string };
@@ -150,9 +151,9 @@ export default function SegmentForm({
         <button type="submit" formNoValidate className="btn btn-outline" disabled={pending}>
           {pending ? "Calculando..." : "Pré-visualizar contagem"}
         </button>
-        <button type="submit" formAction={saveSegment} className="btn btn-primary">
+        <SubmitButton formAction={saveSegment} className="btn btn-primary">
           {initial?.id ? "Salvar alterações" : "Salvar público"}
-        </button>
+        </SubmitButton>
         {state.error ? <span className="text-sm text-danger">{state.error}</span> : null}
         {!state.error && !state.empty ? (
           <span className="badge badge-info" data-testid="preview-count">{state.count} contato(s) neste público</span>

@@ -8,6 +8,8 @@ import { canManageIntegrations } from "@/lib/integrations";
 import { listChannels } from "@/lib/whatsapp/channels";
 import { connectChannel, testChannel, disconnectChannel, setChannelRouting } from "@/lib/actions/whatsapp";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 
 export const metadata = { title: "WhatsApp" };
 
@@ -35,7 +37,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHeader title="WhatsApp oficial" subtitle="Conecte um ou mais números da WhatsApp Cloud API (Meta). Cada número pode atender uma unidade ou setor.">
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="WhatsApp oficial" subtitle="Conecte um ou mais números da WhatsApp Cloud API (Meta). Cada número pode atender uma unidade ou setor.">
         <Link href="/configuracoes/whatsapp/modelos" className="btn btn-sm btn-outline">Modelos</Link>
         <Link href="/configuracoes/integracoes" className="btn btn-sm btn-ghost">Integrações</Link>
       </PageHeader>
@@ -65,8 +67,25 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
                   {c.connectedAt ? <p className="text-[11px] text-faint">Conectado em {fmt(c.connectedAt)}</p> : null}
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  <form action={testChannel}><input type="hidden" name="id" value={c.id} /><button type="submit" className="btn btn-sm btn-outline">Testar</button></form>
-                  <form action={disconnectChannel}><input type="hidden" name="id" value={c.id} /><button type="submit" className="btn btn-sm btn-danger-ghost">Desconectar</button></form>
+                  <form action={testChannel}><input type="hidden" name="id" value={c.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Testando...">Testar</SubmitButton></form>
+                  <ConfirmSubmitButton
+                    action={disconnectChannel}
+                    fields={{ id: c.id }}
+                    triggerLabel="Desconectar"
+                    triggerClassName="btn btn-sm btn-danger-ghost"
+                    triggerProps={{ "data-disconnect": c.id }}
+                    title="Desconectar este número?"
+                    description={
+                      <>
+                        O número <strong>{c.label}</strong>
+                        {c.displayPhone ? <> ({c.displayPhone})</> : null} deixa de
+                        enviar e receber mensagens dos pacientes até ser reconectado.
+                        As conversas já recebidas continuam no histórico.
+                      </>
+                    }
+                    confirmLabel="Desconectar"
+                    successMessage="Número desconectado."
+                  />
                 </div>
               </div>
 
@@ -88,7 +107,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
                     </select>
                   </label>
                   <div className="sm:col-span-2">
-                    <button type="submit" className="btn btn-xs btn-primary">Salvar atendimento</button>
+                    <SubmitButton className="btn btn-xs btn-primary" pendingLabel="Salvando...">Salvar atendimento</SubmitButton>
                     <span className="ml-2 text-[11px] text-faint">Atendimento humano agora; agente de IA/chatbot entra na Fase 3.</span>
                   </div>
                 </form>
@@ -132,7 +151,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
           </div>
           <p className="mt-2 text-faint">A Meta precisa aprovar o número e a conta comercial. No modo sandbox você testa todo o fluxo sem isso.</p>
         </details>
-        <button type="submit" className="btn btn-sm btn-primary">Conectar número</button>
+        <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Conectando...">Conectar número</SubmitButton>
       </form>
     </div>
   );

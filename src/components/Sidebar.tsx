@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import NavPending from "@/components/NavPending";
+import HelpDrawer from "@/components/HelpDrawer";
+import { useFocusTrap } from "@/components/ui/useFocusTrap";
 import {
   IconGrid,
   IconCalendar,
@@ -21,7 +24,14 @@ import {
   IconMenu,
   IconX,
   IconBell,
+  IconHelp,
+  IconSearch,
 } from "@/components/icons";
+import { PALETTE_OPEN_EVENT } from "@/components/CommandPalette";
+
+function openPalette() {
+  window.dispatchEvent(new Event(PALETTE_OPEN_EVENT));
+}
 
 type NavItem = {
   href: string;
@@ -31,34 +41,37 @@ type NavItem = {
   // clínicos só para o time clínico).
   roles?: string[];
   Icon: (p: { className?: string }) => React.ReactNode;
+  // Cor própria do ícone (estado inativo). No item ativo o ícone fica branco
+  // sobre o fundo da marca, por legibilidade. Hex literal para o JIT do Tailwind.
+  color: string;
 };
 
 const MAIN: NavItem[] = [
-  { href: "/dashboard", label: "Painel", cap: "dashboard.view", Icon: IconGrid },
-  { href: "/agenda", label: "Agenda", cap: "agenda.view", Icon: IconCalendar },
-  { href: "/pacientes", label: "Pacientes", cap: "patients.view", Icon: IconUsers },
-  { href: "/alertas", label: "Alertas clínicos", cap: "patients.view", roles: ["doctor", "admin", "owner"], Icon: IconActivity },
-  { href: "/funil", label: "Funil", cap: "crm.view", Icon: IconFunnel },
-  { href: "/tarefas", label: "Tarefas", cap: "tasks.view", Icon: IconCheck },
-  { href: "/copiloto", label: "Copiloto", cap: "patients.view", Icon: IconSparkles },
+  { href: "/dashboard", label: "Painel", cap: "dashboard.view", Icon: IconGrid, color: "text-[#4f46e5]" },
+  { href: "/agenda", label: "Agenda", cap: "agenda.view", Icon: IconCalendar, color: "text-[#2563eb]" },
+  { href: "/pacientes", label: "Pacientes", cap: "patients.view", Icon: IconUsers, color: "text-[#0891b2]" },
+  { href: "/alertas", label: "Alertas clínicos", cap: "patients.view", roles: ["doctor", "admin", "owner"], Icon: IconActivity, color: "text-[#dc2626]" },
+  { href: "/funil", label: "Funil", cap: "crm.view", Icon: IconFunnel, color: "text-[#c026d3]" },
+  { href: "/tarefas", label: "Tarefas", cap: "tasks.view", Icon: IconCheck, color: "text-[#059669]" },
+  { href: "/copiloto", label: "Copiloto", cap: "patients.view", Icon: IconSparkles, color: "text-[#9333ea]" },
 ];
 const GROWTH: NavItem[] = [
-  { href: "/mensagens", label: "Mensagens", cap: "inbox.view", Icon: IconMessage },
-  { href: "/financeiro", label: "Financeiro", cap: "finance.view", Icon: IconWallet },
-  { href: "/financeiro/contas", label: "Contas e conciliação", cap: "finance.books", Icon: IconWallet },
-  { href: "/financeiro/guias", label: "Guias de convênio", cap: "finance.view", Icon: IconWallet },
-  { href: "/financeiro/lotes", label: "Lotes de convênio", cap: "finance.view", Icon: IconWallet },
-  { href: "/automacoes", label: "Automações", cap: "automations.view", Icon: IconBolt },
-  { href: "/campanhas", label: "Campanhas", cap: "automations.view", Icon: IconMessage },
-  { href: "/ia", label: "Inteligência", cap: "ai.view", Icon: IconSparkles },
-  { href: "/relatorios", label: "Relatórios", cap: "dashboard.view", Icon: IconChart },
+  { href: "/mensagens", label: "Mensagens", cap: "inbox.view", Icon: IconMessage, color: "text-[#0284c7]" },
+  { href: "/financeiro", label: "Financeiro", cap: "finance.view", Icon: IconWallet, color: "text-[#15935f]" },
+  { href: "/financeiro/contas", label: "Contas e conciliação", cap: "finance.books", Icon: IconWallet, color: "text-[#0d9488]" },
+  { href: "/financeiro/guias", label: "Guias de convênio", cap: "finance.view", Icon: IconWallet, color: "text-[#0e7490]" },
+  { href: "/financeiro/lotes", label: "Lotes de convênio", cap: "finance.view", Icon: IconWallet, color: "text-[#0369a1]" },
+  { href: "/automacoes", label: "Automações", cap: "automations.view", Icon: IconBolt, color: "text-[#d97706]" },
+  { href: "/campanhas", label: "Campanhas", cap: "automations.view", Icon: IconMessage, color: "text-[#db2777]" },
+  { href: "/ia", label: "Inteligência", cap: "ai.view", Icon: IconSparkles, color: "text-[#7c3aed]" },
+  { href: "/relatorios", label: "Relatórios", cap: "dashboard.view", Icon: IconChart, color: "text-[#4338ca]" },
   // Estoque é gerido por dono/admin/gerente. O gerente não tem settings.view,
   // por isso o item vive aqui (não em Administração) com um gate por papel.
-  { href: "/configuracoes/estoque", label: "Estoque", cap: "tasks.view", roles: ["owner", "admin", "manager"], Icon: IconGrid },
+  { href: "/configuracoes/estoque", label: "Estoque", cap: "tasks.view", roles: ["owner", "admin", "manager"], Icon: IconGrid, color: "text-[#ea580c]" },
 ];
 const ADMIN: NavItem[] = [
-  { href: "/configuracoes", label: "Administração", cap: "settings.view", Icon: IconShield },
-  { href: "/configuracoes/assinatura", label: "Assinatura Ophex", cap: "billing.manage", Icon: IconWallet },
+  { href: "/configuracoes", label: "Administração", cap: "settings.view", Icon: IconShield, color: "text-[#475569]" },
+  { href: "/configuracoes/assinatura", label: "Assinatura Ophex", cap: "billing.manage", Icon: IconWallet, color: "text-[#b7791f]" },
 ];
 
 const roleLabel: Record<string, string> = {
@@ -86,8 +99,27 @@ export default function Sidebar({
   logoutAction: () => void;
 }) {
   const pathname = usePathname();
-  const isActive = (href: string) => pathname === href || pathname.startsWith(href + "/");
+  // Marca como ativo apenas o item MAIS específico que casa com a rota atual.
+  // Sem isto, um item pai (ex.: /financeiro) e um filho que também é item de menu
+  // (ex.: /financeiro/guias) acendem juntos quando a rota é a do filho.
+  const navHrefs = [...MAIN, ...GROWTH, ...ADMIN].map((i) => i.href).concat(["/notificacoes", "/conta"]);
+  let activeHref = "";
+  let bestLen = -1;
+  for (const h of navHrefs) {
+    if ((pathname === h || pathname.startsWith(h + "/")) && h.length > bestLen) {
+      activeHref = h;
+      bestLen = h.length;
+    }
+  }
+  const isActive = (href: string) => bestLen >= 0 && href === activeHref;
   const [open, setOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  // Trap focus inside the drawer while it is the mobile overlay (open is only
+  // ever true below lg). On desktop the sidebar is a static column, no trap.
+  useFocusTrap(open, drawerRef);
 
   // Only show modules this role may reach (RBAC). A group with no visible item
   // is dropped entirely, including its heading.
@@ -112,10 +144,24 @@ export default function Sidebar({
     };
   }, [open]);
 
+  // Teclado/foco do menu mobile (§143), mesma convenção dos outros overlays:
+  // Esc fecha; ao abrir, foca o botão de fechar; ao fechar, devolve o foco ao
+  // botão que abriu. Só roda no mobile (no desktop `open` nunca fica true).
+  useEffect(() => {
+    if (!open) return;
+    closeBtnRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      menuBtnRef.current?.focus();
+    };
+  }, [open]);
+
   return (
     <>
       {/* Mobile top bar */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-surface/95 px-4 py-2.5 backdrop-blur lg:hidden">
+      <header data-app-chrome className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-surface/95 px-4 py-2.5 backdrop-blur lg:hidden">
         <div className="flex items-center gap-2.5">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white shadow-[var(--shadow-card)]">
             <IconActivity className="h-[18px] w-[18px]" />
@@ -123,6 +169,25 @@ export default function Sidebar({
           <span className="font-display text-[16px] font-extrabold tracking-tight text-ink">MedFlow</span>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={openPalette}
+            aria-label="Busca rápida"
+            aria-haspopup="dialog"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted hover:bg-surface-2"
+            data-command-trigger
+          >
+            <IconSearch className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            aria-label="Ajuda / Como fazer"
+            aria-haspopup="dialog"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted hover:bg-surface-2"
+          >
+            <IconHelp className="h-5 w-5" />
+          </button>
           <Link
             href="/notificacoes"
             aria-label={unreadNotifications > 0 ? `Avisos (${unreadNotifications} não lidos)` : "Avisos"}
@@ -136,10 +201,12 @@ export default function Sidebar({
             ) : null}
           </Link>
           <button
+            ref={menuBtnRef}
             type="button"
             onClick={() => setOpen(true)}
             aria-label="Abrir menu"
             aria-expanded={open}
+            aria-controls="app-nav-drawer"
             className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted hover:bg-surface-2"
           >
             <IconMenu className="h-5 w-5" />
@@ -153,11 +220,14 @@ export default function Sidebar({
           type="button"
           aria-label="Fechar menu"
           onClick={() => setOpen(false)}
-          className="fixed inset-0 z-40 bg-ink/40 backdrop-blur-[2px] lg:hidden"
+          className="anim-backdrop fixed inset-0 z-40 bg-ink/40 backdrop-blur-[2px] lg:hidden"
         />
       ) : null}
 
       <aside
+        ref={drawerRef}
+        id="app-nav-drawer"
+        data-app-chrome
         className={`fixed inset-y-0 left-0 z-50 flex h-screen w-[17rem] max-w-[85vw] shrink-0 flex-col border-r border-line bg-surface transition-transform duration-300 lg:sticky lg:top-0 lg:z-auto lg:w-64 lg:max-w-none lg:translate-x-0 ${
           open ? "translate-x-0 shadow-2xl" : "-translate-x-full lg:shadow-none"
         }`}
@@ -174,6 +244,7 @@ export default function Sidebar({
             </div>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={() => setOpen(false)}
             aria-label="Fechar menu"
@@ -183,7 +254,22 @@ export default function Sidebar({
           </button>
         </div>
 
-        <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-2">
+        {/* Busca / comandos (⌘K) */}
+        <div className="px-3 pb-2">
+          <button
+            type="button"
+            onClick={openPalette}
+            aria-haspopup="dialog"
+            className="flex w-full items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2 text-left text-sm text-faint transition-colors hover:border-line-strong hover:text-muted"
+            data-command-trigger
+          >
+            <IconSearch className="h-4 w-4 shrink-0" />
+            <span className="flex-1">Busca rápida</span>
+            <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] font-medium text-faint">⌘K</kbd>
+          </button>
+        </div>
+
+        <nav aria-label="Navegação principal" className="flex-1 space-y-6 overflow-y-auto px-3 py-2">
           {mainItems.length > 0 ? <Group items={mainItems} isActive={isActive} /> : null}
           {growthItems.length > 0 ? (
             <div>
@@ -212,35 +298,51 @@ export default function Sidebar({
               <div className="text-[11px] text-faint">{user.roleName || roleLabel[user.role] || user.role}</div>
             </div>
           </div>
-          <Link
-            href="/notificacoes"
-            className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-all ${
-              isActive("/notificacoes") ? "bg-brand text-white shadow-[var(--shadow-card)]" : "text-muted hover:bg-brand-50 hover:text-brand"
-            }`}
-          >
-            <IconBell className="h-[18px] w-[18px]" /> Avisos
-            {unreadNotifications > 0 ? (
-              <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1.5 text-[11px] font-semibold text-white">
-                {unreadNotifications > 9 ? "9+" : unreadNotifications}
-              </span>
-            ) : null}
-          </Link>
-          <Link
-            href="/conta"
-            className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-brand-50 hover:text-brand"
-          >
-            <IconLock className="h-[18px] w-[18px]" /> Minha conta
-          </Link>
-          <form action={logoutAction} className="mt-1">
-            <button
-              type="submit"
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-danger-50 hover:text-danger"
+          <nav aria-label="Conta e sessão">
+            <Link
+              href="/notificacoes"
+              aria-current={isActive("/notificacoes") ? "page" : undefined}
+              className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-all ${
+                isActive("/notificacoes") ? "bg-brand text-white shadow-[var(--shadow-card)]" : "text-muted hover:bg-brand-50 hover:text-brand"
+              }`}
             >
-              <IconLogout className="h-[18px] w-[18px]" /> Sair
+              <IconBell className={`h-[18px] w-[18px] ${isActive("/notificacoes") ? "text-white" : "text-[#d97706]"}`} /> Avisos
+              {unreadNotifications > 0 ? (
+                <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1.5 text-[11px] font-semibold text-white">
+                  {unreadNotifications > 9 ? "9+" : unreadNotifications}
+                </span>
+              ) : null}
+            </Link>
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              aria-haspopup="dialog"
+              className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-brand-50 hover:text-brand"
+            >
+              <IconHelp className="h-[18px] w-[18px] text-[#0284c7]" /> Ajuda / Como fazer
             </button>
-          </form>
+            <Link
+              href="/conta"
+              aria-current={isActive("/conta") ? "page" : undefined}
+              className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-all ${
+                isActive("/conta") ? "bg-brand text-white shadow-[var(--shadow-card)]" : "text-muted hover:bg-brand-50 hover:text-brand"
+              }`}
+            >
+              <IconLock className={`h-[18px] w-[18px] ${isActive("/conta") ? "text-white" : "text-[#475569]"}`} /> Minha conta
+            </Link>
+            <form action={logoutAction} className="mt-1">
+              <button
+                type="submit"
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-danger-50 hover:text-danger"
+              >
+                <IconLogout className="h-[18px] w-[18px] text-[#c23b3b]" /> Sair
+              </button>
+            </form>
+          </nav>
         </div>
       </aside>
+
+      <HelpDrawer open={helpOpen} onClose={() => setHelpOpen(false)} pathname={pathname} />
     </>
   );
 }
@@ -248,20 +350,22 @@ export default function Sidebar({
 function Group({ items, isActive }: { items: NavItem[]; isActive: (h: string) => boolean }) {
   return (
     <div className="space-y-0.5">
-      {items.map(({ href, label, Icon }) => {
+      {items.map(({ href, label, Icon, color }) => {
         const active = isActive(href);
         return (
           <Link
             key={href}
             href={href}
+            aria-current={active ? "page" : undefined}
             className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
               active
                 ? "bg-brand text-white shadow-[var(--shadow-card)]"
                 : "text-muted hover:bg-brand-50 hover:text-brand"
             }`}
           >
-            <Icon className={`h-[18px] w-[18px] ${active ? "text-white" : "text-faint group-hover:text-brand"}`} />
+            <Icon className={`h-[18px] w-[18px] ${active ? "text-white" : color}`} />
             {label}
+            <NavPending />
           </Link>
         );
       })}

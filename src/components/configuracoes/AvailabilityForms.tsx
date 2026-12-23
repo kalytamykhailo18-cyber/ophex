@@ -10,21 +10,31 @@ import {
   addRoom,
   type AvailState,
 } from "@/lib/actions/availability";
-import { IconCheck } from "@/components/icons";
+import { useToast } from "@/components/ui/Toast";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { FieldHint } from "@/components/ui/FieldHint";
 
 const WEEKDAYS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 const SLOTS = [15, 20, 30, 45, 60];
 
-function Feedback({ state }: { state: AvailState }) {
-  if (state?.error) return <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>;
-  if (state?.ok) return <p className="flex items-center gap-1.5 rounded-lg bg-success-50 px-3 py-2 text-sm text-success"><IconCheck className="h-4 w-4" /> Salvo.</p>;
-  return null;
+// Dispara um toast de sucesso/erro a cada retorno novo da action (compara a
+// referência do state para não repetir). Sucesso usa uma mensagem descritiva.
+function useResultToast(state: AvailState, successMessage: string) {
+  const toast = useToast();
+  const last = useRef<AvailState>(undefined);
+  useEffect(() => {
+    if (!state || state === last.current) return;
+    last.current = state;
+    if (state.ok) toast.success(successMessage);
+    else if (state.error) toast.error(state.error);
+  }, [state, toast, successMessage]);
 }
 
 export function RuleForm({ doctorId }: { doctorId: string }) {
-  const [state, action, pending] = useActionState<AvailState, FormData>(addAvailabilityRule, undefined);
+  const [state, action] = useActionState<AvailState, FormData>(addAvailabilityRule, undefined);
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => { if (state?.ok) ref.current?.reset(); }, [state]);
+  useResultToast(state, "Janela de atendimento adicionada.");
 
   return (
     <form ref={ref} action={action} className="space-y-3">
@@ -51,18 +61,16 @@ export function RuleForm({ doctorId }: { doctorId: string }) {
           <input id="r-end" name="end" type="time" required defaultValue="12:00" className="input" />
         </div>
       </div>
-      <Feedback state={state} />
-      <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
-        {pending ? "Salvando..." : "Adicionar janela"}
-      </button>
+      <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Adicionar janela</SubmitButton>
     </form>
   );
 }
 
 export function BlockForm({ doctorId }: { doctorId: string }) {
-  const [state, action, pending] = useActionState<AvailState, FormData>(addTimeBlock, undefined);
+  const [state, action] = useActionState<AvailState, FormData>(addTimeBlock, undefined);
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => { if (state?.ok) ref.current?.reset(); }, [state]);
+  useResultToast(state, "Horário bloqueado.");
 
   return (
     <form ref={ref} action={action} className="space-y-3">
@@ -85,10 +93,7 @@ export function BlockForm({ doctorId }: { doctorId: string }) {
           <input id="b-end" name="end" type="time" required defaultValue="13:00" className="input" />
         </div>
       </div>
-      <Feedback state={state} />
-      <button type="submit" disabled={pending} className="btn btn-sm btn-outline">
-        {pending ? "Salvando..." : "Bloquear horário"}
-      </button>
+      <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Salvando...">Bloquear horário</SubmitButton>
     </form>
   );
 }
@@ -104,36 +109,50 @@ export function ClinicRulesForm({
   minNoticeMinutes: number;
   bufferMinutes: number;
 }) {
-  const [state, action, pending] = useActionState<AvailState, FormData>(setClinicRules, undefined);
+  const [state, action] = useActionState<AvailState, FormData>(setClinicRules, undefined);
+  useResultToast(state, "Regras de agendamento salvas.");
   return (
     <form action={action} className="space-y-3">
       <input type="hidden" name="clinicId" value={clinicId} />
       <div className="grid gap-3 sm:grid-cols-3">
         <div>
-          <label htmlFor="c-horizon" className="label">Agendar até (dias à frente)</label>
+          <label htmlFor="c-horizon" className="label">
+            Agendar até (dias à frente)
+            <FieldHint label="Agendar até">
+              Até quantos dias no futuro um horário pode ser marcado. Ex.: 60 significa que a agenda online só oferece vagas nos próximos 60 dias.
+            </FieldHint>
+          </label>
           <input id="c-horizon" name="horizonDays" type="number" min={1} max={365} required defaultValue={horizonDays} className="input" />
         </div>
         <div>
-          <label htmlFor="c-notice" className="label">Antecedência mínima (min)</label>
+          <label htmlFor="c-notice" className="label">
+            Antecedência mínima (min)
+            <FieldHint label="Antecedência mínima">
+              Tempo mínimo entre agora e o início da consulta para que o horário ainda apareça como livre. Ex.: 120 evita marcações para as próximas 2 horas.
+            </FieldHint>
+          </label>
           <input id="c-notice" name="minNoticeMinutes" type="number" min={0} max={43200} required defaultValue={minNoticeMinutes} className="input" />
         </div>
         <div>
-          <label htmlFor="c-buffer" className="label">Intervalo entre consultas (min)</label>
+          <label htmlFor="c-buffer" className="label">
+            Intervalo entre consultas (min)
+            <FieldHint label="Intervalo entre consultas">
+              Folga automática reservada depois de cada consulta (preparo, limpeza, anotações). Ex.: 10 deixa 10 minutos livres entre um atendimento e o próximo.
+            </FieldHint>
+          </label>
           <input id="c-buffer" name="bufferMinutes" type="number" min={0} max={240} required defaultValue={bufferMinutes} className="input" />
         </div>
       </div>
-      <Feedback state={state} />
-      <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
-        {pending ? "Salvando..." : "Salvar regras"}
-      </button>
+      <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar regras</SubmitButton>
     </form>
   );
 }
 
 export function HolidayForm({ clinicId }: { clinicId: string }) {
-  const [state, action, pending] = useActionState<AvailState, FormData>(addHoliday, undefined);
+  const [state, action] = useActionState<AvailState, FormData>(addHoliday, undefined);
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => { if (state?.ok) ref.current?.reset(); }, [state]);
+  useResultToast(state, "Feriado adicionado.");
   return (
     <form ref={ref} action={action} className="space-y-3">
       <input type="hidden" name="clinicId" value={clinicId} />
@@ -147,18 +166,16 @@ export function HolidayForm({ clinicId }: { clinicId: string }) {
           <input id="h-name" name="name" type="text" required placeholder="Ex.: Feriado municipal" className="input" />
         </div>
       </div>
-      <Feedback state={state} />
-      <button type="submit" disabled={pending} className="btn btn-sm btn-outline">
-        {pending ? "Salvando..." : "Adicionar feriado"}
-      </button>
+      <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Salvando...">Adicionar feriado</SubmitButton>
     </form>
   );
 }
 
 export function RoomForm({ clinicId }: { clinicId: string }) {
-  const [state, action, pending] = useActionState<AvailState, FormData>(addRoom, undefined);
+  const [state, action] = useActionState<AvailState, FormData>(addRoom, undefined);
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => { if (state?.ok) ref.current?.reset(); }, [state]);
+  useResultToast(state, "Sala adicionada.");
   return (
     <form ref={ref} action={action} className="flex flex-wrap items-end gap-2">
       <input type="hidden" name="clinicId" value={clinicId} />
@@ -166,10 +183,7 @@ export function RoomForm({ clinicId }: { clinicId: string }) {
         <label htmlFor="room-name" className="label">Nova sala</label>
         <input id="room-name" name="name" type="text" required placeholder="Ex.: Consultório 1" className="input" />
       </div>
-      <button type="submit" disabled={pending} className="btn btn-sm btn-outline">
-        {pending ? "Salvando..." : "Adicionar"}
-      </button>
-      <div className="w-full"><Feedback state={state} /></div>
+      <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Salvando...">Adicionar</SubmitButton>
     </form>
   );
 }
@@ -184,7 +198,7 @@ export function RuleDeleteButton({ id, conflicts }: { id: string; conflicts: num
     return (
       <form action={deleteAvailabilityRule} className="inline">
         <input type="hidden" name="id" value={id} />
-        <button type="submit" aria-label="Remover janela" className="text-faint hover:text-danger">×</button>
+        <SubmitButton aria-label="Remover janela" className="text-faint hover:text-danger">×</SubmitButton>
       </form>
     );
   }
@@ -209,7 +223,7 @@ export function RuleDeleteButton({ id, conflicts }: { id: string; conflicts: num
       <form action={deleteAvailabilityRule} className="inline">
         <input type="hidden" name="id" value={id} />
         <input type="hidden" name="force" value="1" />
-        <button type="submit" className="text-[11px] font-medium text-danger hover:underline">Remover mesmo assim</button>
+        <SubmitButton className="text-[11px] font-medium text-danger hover:underline" pendingLabel="Removendo...">Remover mesmo assim</SubmitButton>
       </form>
       <button type="button" onClick={() => setConfirming(false)} className="text-[11px] text-faint hover:text-ink">Cancelar</button>
     </span>

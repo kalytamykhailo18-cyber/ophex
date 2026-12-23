@@ -1,4 +1,5 @@
 import Link from "next/link";
+import FilterLink from "@/components/relatorios/FilterLink";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { clinics as clinicsTable } from "@/db/schema";
@@ -46,7 +47,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
   if (!selected) {
     return (
       <div>
-        <PageHeader title="Funil de conversão" subtitle="Como os leads viram pacientes." />
+        <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Funil de conversão" subtitle="Como os leads viram pacientes." />
         <div className="card p-6 text-sm opacity-60">Nenhum funil configurado ainda.</div>
       </div>
     );
@@ -80,7 +81,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
 
   return (
     <div>
-      <PageHeader title="Funil de conversão" subtitle="Como os leads viram pacientes. Cada contato conta uma vez, pela etapa atual do funil.">
+      <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Funil de conversão" subtitle="Como os leads viram pacientes. Cada contato conta uma vez, pela etapa atual do funil.">
         <div className="flex items-center gap-2">
           <a href={qp({}, "/relatorios/comercial/export")} className="btn btn-sm btn-outline">Exportar CSV</a>
           <a href={qp({}, "/relatorios/comercial/pdf")} className="btn btn-sm btn-outline">Exportar PDF</a>
@@ -93,14 +94,14 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
           <span className="opacity-50">Funil:</span>
           {pipes.map((p) => (
-            <Link
+            <FilterLink
               key={p.id}
               href={qp({ pipeline: p.id })}
               data-pipeline-key={p.id}
-              className={`rounded px-2 py-0.5 ${selected.id === p.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}
+              active={selected.id === p.id}
             >
               {p.name}
-            </Link>
+            </FilterLink>
           ))}
         </div>
       )}
@@ -109,14 +110,14 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="opacity-50">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
-          <Link key={k} href={qp({ range: k })} className={`rounded px-2 py-0.5 ${range === k ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{rangeLabel(k)}</Link>
+          <FilterLink key={k} href={qp({ range: k })} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
         {!user.clinicId && clinicList.length > 0 && (
           <>
             <span className="ml-2 opacity-50">Clínica:</span>
-            <Link href={qp({ clinic: null })} className={`rounded px-2 py-0.5 ${!clinicFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+            <FilterLink href={qp({ clinic: null })} active={!clinicFilter}>Todas</FilterLink>
             {clinicList.map((c) => (
-              <Link key={c.id} href={qp({ clinic: c.id })} className={`rounded px-2 py-0.5 ${clinicFilter === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+              <FilterLink key={c.id} href={qp({ clinic: c.id })} active={clinicFilter === c.id}>{c.name}</FilterLink>
             ))}
           </>
         )}
@@ -126,9 +127,9 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       {tagCatalog.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
           <span className="opacity-50">Etiqueta:</span>
-          <Link href={qp({ tag: null })} data-tag-filter="" className={`rounded px-2 py-0.5 ${!tagFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+          <FilterLink href={qp({ tag: null })} data-tag-filter="" active={!tagFilter}>Todas</FilterLink>
           {tagCatalog.map((t) => (
-            <Link key={t.id} href={qp({ tag: t.id })} data-tag-filter={t.id} className={`rounded px-2 py-0.5 ${tagFilter === t.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{t.name}</Link>
+            <FilterLink key={t.id} href={qp({ tag: t.id })} data-tag-filter={t.id} active={tagFilter === t.id}>{t.name}</FilterLink>
           ))}
         </div>
       )}
@@ -137,9 +138,9 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       {cfFields.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
           <span className="opacity-50">Quebrar por campo:</span>
-          <Link href={qp({ cf: null })} data-cf-filter="" className={`rounded px-2 py-0.5 ${!cfKey ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Nenhum</Link>
+          <FilterLink href={qp({ cf: null })} data-cf-filter="" active={!cfKey}>Nenhum</FilterLink>
           {cfFields.map((f) => (
-            <Link key={f.key} href={qp({ cf: f.key })} data-cf-filter={f.key} className={`rounded px-2 py-0.5 ${cfKey === f.key ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{f.label}</Link>
+            <FilterLink key={f.key} href={qp({ cf: f.key })} data-cf-filter={f.key} active={cfKey === f.key}>{f.label}</FilterLink>
           ))}
         </div>
       )}
@@ -212,7 +213,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
                   <th className="pb-1 text-right font-medium">Participação</th>
                 </tr>
               </thead>
-              <tbody data-loss-reasons>
+              <tbody data-loss-reasons className="stagger">
                 {lostByReason.map(([reason, n]) => (
                   <tr key={reason} className="border-t border-black/5">
                     <td className="py-1.5">{reason}</td>
@@ -242,7 +243,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
                   <th className="pb-1 text-right font-medium">Participação</th>
                 </tr>
               </thead>
-              <tbody data-cf-rows>
+              <tbody data-cf-rows className="stagger">
                 {byCustomField.map(([val, n]) => (
                   <tr key={val} className="border-t border-black/5">
                     <td className="py-1.5">{val}</td>
@@ -270,7 +271,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
                 <th className="pb-1 text-right font-medium">Participação</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="stagger">
               {bySource.map(([src, n]) => (
                 <tr key={src} className="border-t border-black/5">
                   <td className="py-1.5">{src}</td>

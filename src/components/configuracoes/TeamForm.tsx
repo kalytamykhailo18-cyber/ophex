@@ -2,6 +2,10 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 import { createTeam, updateTeam, deleteTeam, type TeamState } from "@/lib/actions/teams";
+import { useToast } from "@/components/ui/Toast";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
+import { useUnsavedGuard } from "@/components/ui/UnsavedGuard";
 import { IconPlus, IconUsers } from "@/components/icons";
 
 type Clinic = { id: string; name: string };
@@ -33,24 +37,35 @@ export default function TeamForm({
   team?: Team;
 }) {
   const editing = !!team;
-  const [state, action, pending] = useActionState<TeamState, FormData>(
+  const [state, action] = useActionState<TeamState, FormData>(
     editing ? updateTeam : createTeam,
     undefined,
   );
   const [open, setOpen] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
   const ref = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open, ref);
+  const toast = useToast();
+  const lastShown = useRef<TeamState>(undefined);
+  const [dirty, setDirty] = useState(false);
+  useUnsavedGuard(open && dirty);
 
   useEffect(() => {
-    if (state?.ok) {
+    if (!state || state === lastShown.current) return;
+    lastShown.current = state;
+    if (state.ok) {
+      toast.success(editing ? "Equipe atualizada." : "Equipe criada.");
       setOpen(false);
+      setDirty(false);
       if (!editing) ref.current?.reset();
+    } else if (state.error) {
+      toast.error(state.error);
     }
-  }, [state, editing]);
+  }, [state, editing, toast]);
 
   if (!editing && !open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-primary">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-primary">
         <IconPlus className="h-4 w-4" /> Nova equipe
       </button>
     );
@@ -58,14 +73,14 @@ export default function TeamForm({
 
   if (editing && !open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-outline">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-outline">
         Editar equipe
       </button>
     );
   }
 
   return (
-    <form ref={ref} action={action} className="card card-pad space-y-4">
+    <form ref={panelRef} action={action} onChange={() => { if (!dirty) setDirty(true); }} className="card card-pad space-y-4">
       {editing ? <input type="hidden" name="id" value={team!.id} /> : null}
       <div className="flex items-center gap-2">
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand">
@@ -152,15 +167,11 @@ export default function TeamForm({
         </p>
       </div>
 
-      {state?.error ? (
-        <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>
-      ) : null}
-
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={pending} className="btn btn-primary">
-          {pending ? "Salvando..." : editing ? "Salvar alterações" : "Criar equipe"}
-        </button>
-        <button type="button" onClick={() => setOpen(false)} className="btn btn-outline">
+        <SubmitButton className="btn btn-primary" pendingLabel="Salvando...">
+          {editing ? "Salvar alterações" : "Criar equipe"}
+        </SubmitButton>
+        <button type="button" onClick={() => { setOpen(false); setDirty(false); }} className="btn btn-outline">
           Cancelar
         </button>
         {editing ? (
@@ -168,14 +179,14 @@ export default function TeamForm({
             {confirmDel ? (
               <span className="flex items-center gap-2">
                 <span className="text-[12px] text-muted">Excluir esta equipe?</span>
-                <button
-                  type="submit"
+                <SubmitButton
                   formAction={deleteTeam}
                   formNoValidate
                   className="btn btn-danger"
+                  pendingLabel="Excluindo..."
                 >
                   Confirmar exclusão
-                </button>
+                </SubmitButton>
                 <button type="button" onClick={() => setConfirmDel(false)} className="btn btn-ghost">
                   Não
                 </button>

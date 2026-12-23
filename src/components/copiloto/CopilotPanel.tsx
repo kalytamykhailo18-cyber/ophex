@@ -81,13 +81,13 @@ export default function CopilotPanel() {
             className="input flex-1"
             autoComplete="off"
           />
-          <button type="submit" className="btn-primary" disabled={searching} data-copilot-search>
+          <button type="submit" className="btn btn-primary" disabled={searching} data-copilot-search>
             {searching ? "Buscando..." : "Buscar"}
           </button>
         </form>
-        {searchErr ? <p className="mt-2 text-sm text-red-600">{searchErr}</p> : null}
+        {searchErr ? <p role="alert" className="anim-field mt-2 text-sm text-danger">{searchErr}</p> : null}
 
-        <div className="mt-4 space-y-2" data-copilot-results>
+        <div className="mt-4 space-y-2" data-copilot-results aria-live="polite">
           {matches === null ? (
             <p className="text-sm text-muted">Descreva quem você procura em linguagem natural.</p>
           ) : matches.length === 0 ? (
@@ -99,7 +99,7 @@ export default function CopilotPanel() {
                 type="button"
                 onClick={() => select(m)}
                 data-copilot-match={m.patientId}
-                className={`block w-full rounded-lg border p-3 text-left ${selected?.patientId === m.patientId ? "border-brand" : "border-transparent hover:border-gray-200"}`}
+                className={`block w-full rounded-lg border p-3 text-left ${selected?.patientId === m.patientId ? "border-brand" : "border-transparent hover:border-line"}`}
               >
                 <span className="font-medium">{m.name}</span>
                 <span className="ml-2 text-xs text-muted">({m.reason})</span>
@@ -118,7 +118,7 @@ export default function CopilotPanel() {
         {!selected ? (
           <p className="text-sm text-muted">Selecione um contato para ver a próxima ação e o resumo do prontuário.</p>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-4" aria-live="polite">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold">{selected.name}</h2>
               <Link href={`/pacientes/${selected.patientId}`} className="text-sm text-brand underline" data-copilot-open>
@@ -127,11 +127,11 @@ export default function CopilotPanel() {
             </div>
 
             <div>
-              <button type="button" className="btn-outline" onClick={loadNext} disabled={loadingNext} data-copilot-next-btn>
+              <button type="button" className="btn btn-outline" onClick={loadNext} disabled={loadingNext} data-copilot-next-btn>
                 {loadingNext ? "Analisando..." : "Próxima ação"}
               </button>
               {next ? (
-                <div className="mt-2 rounded-lg bg-gray-50 p-3" data-copilot-next>
+                <div className="anim-field mt-2 rounded-lg bg-surface-2 p-3" data-copilot-next>
                   <p className="font-medium" data-copilot-next-action>{next.action}</p>
                   <p className="text-sm text-muted">{next.rationale}</p>
                   {next.dueHint ? <p className="mt-1 text-xs text-muted">Quando: {next.dueHint}</p> : null}
@@ -140,17 +140,17 @@ export default function CopilotPanel() {
             </div>
 
             <div>
-              <button type="button" className="btn-outline" onClick={loadSummary} disabled={loadingSummary} data-copilot-summary-btn>
+              <button type="button" className="btn btn-outline" onClick={loadSummary} disabled={loadingSummary} data-copilot-summary-btn>
                 {loadingSummary ? "Resumindo..." : "Resumo do prontuário"}
               </button>
               {summary ? (
-                <div className="mt-2 rounded-lg bg-gray-50 p-3 text-sm" data-copilot-summary>
+                <div className="anim-field mt-2 rounded-lg bg-surface-2 p-3 text-sm" data-copilot-summary>
                   <p data-copilot-summary-text>{summary.text}</p>
                 </div>
               ) : null}
             </div>
 
-            {detailErr ? <p className="text-sm text-red-600">{detailErr}</p> : null}
+            {detailErr ? <p role="alert" className="anim-field text-sm text-danger">{detailErr}</p> : null}
           </div>
         )}
       </section>

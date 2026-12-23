@@ -1,4 +1,4 @@
-import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -6,7 +6,9 @@ import { clinicalTemplates } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
 import { removeSection, removeVital, duplicateTemplate, setTemplateActive, setDefaultTemplate } from "@/lib/actions/templates";
 import { TemplateMetaForm, SectionForm, VitalForm } from "@/components/configuracoes/TemplateForms";
-import { IconChevron, IconX } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import { IconX } from "@/components/icons";
 
 export const metadata = { title: "Modelo clínico" };
 
@@ -32,9 +34,7 @@ export default async function TemplateEditorPage({ params }: { params: Promise<{
 
   return (
     <div>
-      <Link href="/configuracoes/modelos-clinicos" className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-        <IconChevron className="h-4 w-4 rotate-180" /> Modelos clínicos
-      </Link>
+      <BackButton fallbackHref="/configuracoes/modelos-clinicos" label="Modelos clínicos" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -47,13 +47,13 @@ export default async function TemplateEditorPage({ params }: { params: Promise<{
         </div>
         <div className="flex flex-wrap gap-2">
           {tpl.active && !tpl.isDefault ? (
-            <form action={setDefaultTemplate}><input type="hidden" name="id" value={tpl.id} /><button className="btn btn-sm btn-outline">Tornar padrão</button></form>
+            <form action={setDefaultTemplate}><input type="hidden" name="id" value={tpl.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Salvando...">Tornar padrão</SubmitButton></form>
           ) : null}
-          <form action={duplicateTemplate}><input type="hidden" name="id" value={tpl.id} /><button className="btn btn-sm btn-outline">Duplicar</button></form>
+          <form action={duplicateTemplate}><input type="hidden" name="id" value={tpl.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Duplicando...">Duplicar</SubmitButton></form>
           <form action={setTemplateActive}>
             <input type="hidden" name="id" value={tpl.id} />
             <input type="hidden" name="active" value={tpl.active ? "0" : "1"} />
-            <button className="btn btn-sm btn-ghost">{tpl.active ? "Aposentar" : "Reativar"}</button>
+            <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Salvando...">{tpl.active ? "Aposentar" : "Reativar"}</SubmitButton>
           </form>
         </div>
       </div>
@@ -83,11 +83,17 @@ export default async function TemplateEditorPage({ params }: { params: Promise<{
                       {s.defaultText ? <p className="mt-0.5 text-xs text-muted">Padrão: {s.defaultText}</p> : null}
                       {s.options && s.options.length ? <p className="mt-0.5 text-xs text-faint">Opções: {s.options.join(", ")}</p> : null}
                     </div>
-                    <form action={removeSection}>
-                      <input type="hidden" name="id" value={tpl.id} />
-                      <input type="hidden" name="index" value={i} />
-                      <button className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></button>
-                    </form>
+                    <ConfirmSubmitButton
+                      action={removeSection}
+                      fields={{ id: tpl.id, index: String(i) }}
+                      triggerLabel={<IconX className="h-4 w-4" />}
+                      triggerClassName="btn btn-sm btn-ghost"
+                      triggerProps={{ title: "Remover", "aria-label": `Remover seção ${s.label}` }}
+                      title="Remover esta seção do modelo?"
+                      description={<>A seção <strong>{s.label}</strong> sai deste modelo e não aparece mais em novos atendimentos que o usarem. Os registros já feitos não mudam. Não dá para desfazer.</>}
+                      confirmLabel="Remover seção"
+                      successMessage="Seção removida do modelo."
+                    />
                   </li>
                 ))}
               </ul>
@@ -110,11 +116,17 @@ export default async function TemplateEditorPage({ params }: { params: Promise<{
                       {v.unit ? <span className="text-faint"> ({v.unit})</span> : null}
                       <span className="text-faint"> · normal {v.min ?? "–"}{v.max != null ? ` a ${v.max}` : "+"}</span>
                     </span>
-                    <form action={removeVital}>
-                      <input type="hidden" name="id" value={tpl.id} />
-                      <input type="hidden" name="index" value={i} />
-                      <button className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></button>
-                    </form>
+                    <ConfirmSubmitButton
+                      action={removeVital}
+                      fields={{ id: tpl.id, index: String(i) }}
+                      triggerLabel={<IconX className="h-4 w-4" />}
+                      triggerClassName="btn btn-sm btn-ghost"
+                      triggerProps={{ title: "Remover", "aria-label": `Remover sinal vital ${v.label}` }}
+                      title="Remover este sinal vital?"
+                      description={<>O sinal vital <strong>{v.label}</strong> sai do modelo, com a faixa de normalidade dele. Deixa de ser pedido e destacado nos atendimentos que usarem o modelo. Não dá para desfazer.</>}
+                      confirmLabel="Remover sinal vital"
+                      successMessage="Sinal vital removido."
+                    />
                   </li>
                 ))}
               </ul>

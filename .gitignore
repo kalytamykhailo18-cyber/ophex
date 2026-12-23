@@ -46,3 +46,6 @@ next-env.d.ts
 
 # Backups de banco (Fase 7 §5.6) — não versionar dumps
 backups/
+
+build.log
+build.done

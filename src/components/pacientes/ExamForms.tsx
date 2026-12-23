@@ -1,28 +1,29 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { addExamItem, updateExamRequest, uploadExamResult } from "@/lib/actions/exams";
 import { COMMON_EXAMS } from "@/lib/exams";
 import { IconPlus } from "@/components/icons";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
 
 // Adiciona um exame ao pedido (spec 8.4).
 export function ExamItemForm({ examId }: { examId: string }) {
   const [state, action, pending] = useActionState(addExamItem, undefined);
   const [open, setOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open);
   useEffect(() => {
-    if (state?.ok) formRef.current?.reset();
-  }, [state]);
+    if (state?.ok) panelRef.current?.reset();
+  }, [state, panelRef]);
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
         <IconPlus className="h-4 w-4" /> Adicionar exame
       </button>
     );
   }
   return (
-    <form ref={formRef} action={action} className="flex items-end gap-2">
+    <form ref={panelRef} action={action} className="flex items-end gap-2">
       <input type="hidden" name="id" value={examId} />
       <datalist id="common-exams">
         {COMMON_EXAMS.map((e) => <option key={e} value={e} />)}
@@ -68,19 +69,19 @@ export function ExamMetaForm({ examId, indication, priority }: { examId: string;
 export function ExamResultUpload({ examId }: { examId: string }) {
   const [state, action, pending] = useActionState(uploadExamResult, undefined);
   const [open, setOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open);
   useEffect(() => {
     if (state?.ok) {
-      formRef.current?.reset();
+      panelRef.current?.reset();
       setOpen(false);
     }
-  }, [state]);
+  }, [state, panelRef]);
 
   if (!open) {
-    return <button onClick={() => setOpen(true)} className="btn btn-sm btn-primary">Anexar resultado</button>;
+    return <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-primary">Anexar resultado</button>;
   }
   return (
-    <form ref={formRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="id" value={examId} />
       <div>
         <label className="label">Arquivo do resultado</label>
@@ -95,7 +96,7 @@ export function ExamResultUpload({ examId }: { examId: string }) {
         <input type="checkbox" name="confirmIdentity" value="1" className="h-4 w-4 rounded border-line-strong" />
         Confirmo que o resultado é deste paciente
       </label>
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Anexando..." : "Anexar"}</button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>

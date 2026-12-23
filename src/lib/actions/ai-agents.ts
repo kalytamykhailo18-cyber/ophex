@@ -109,6 +109,7 @@ export async function duplicateAgent(formData: FormData): Promise<void> {
       afterHours: src.afterHours,
       modelTier: src.modelTier,
       perConversationLimit: src.perConversationLimit,
+      discountCeilingPct: src.discountCeilingPct,
       knowledgeNote: src.knowledgeNote,
       channels: [], // cópia não herda canais (evita dois agentes no mesmo canal)
       tools: src.tools,
@@ -147,6 +148,9 @@ export async function updateAgentConfig(formData: FormData): Promise<void> {
   const modelTier: AiModelTier = planAllowsTier(plan, tierRaw) ? tierRaw : "balanced";
   const perRaw = parseInt(String(formData.get("perConversationLimit") ?? ""), 10);
   const perConversationLimit = Number.isFinite(perRaw) && perRaw > 0 ? Math.min(perRaw, 200) : a.perConversationLimit;
+  // §1 — teto de desconto do agente (0–100%). Fora da faixa mantém o valor atual.
+  const discRaw = parseInt(String(formData.get("discountCeilingPct") ?? ""), 10);
+  const discountCeilingPct = Number.isFinite(discRaw) && discRaw >= 0 ? Math.min(discRaw, 100) : a.discountCeilingPct;
 
   const channels = CHANNEL_OPTIONS.filter((c) => formData.getAll("channels").includes(c));
   const flows: AgentFlow[] = FLOW_KEYS.map((key) => ({
@@ -169,6 +173,7 @@ export async function updateAgentConfig(formData: FormData): Promise<void> {
       afterHours: String(formData.get("afterHours") ?? "").trim(),
       modelTier,
       perConversationLimit,
+      discountCeilingPct,
       knowledgeNote: String(formData.get("knowledgeNote") ?? "").trim(),
       channels,
       flows,
@@ -317,6 +322,7 @@ function snapshotOf(a: typeof aiAgents.$inferSelect): Record<string, unknown> {
     guardrails: a.guardrails, disclaimer: a.disclaimer, handoffWhen: a.handoffWhen, handoffTarget: a.handoffTarget,
     afterHours: a.afterHours, modelTier: a.modelTier, perConversationLimit: a.perConversationLimit,
     knowledgeNote: a.knowledgeNote, channels: a.channels, tools: a.tools, flows: a.flows,
+    discountCeilingPct: a.discountCeilingPct,
   };
 }
 

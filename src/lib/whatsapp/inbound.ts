@@ -140,7 +140,7 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
           convAiPaused = existing[0].aiPaused ?? false;
           await db
             .update(waConversations)
-            .set({ lastMessageAt: now, unread: true, status: "open", windowExpiresAt, channelId: existing[0].channelId ?? channel.id })
+            .set({ lastMessageAt: now, unread: true, status: "open", windowExpiresAt, channelId: existing[0].channelId ?? channel.id, snoozedUntil: null })
             .where(eq(waConversations.id, conversationId));
         } else {
           // Contato (§5.1/§5.4): casa pelo telefone com um paciente existente ou,

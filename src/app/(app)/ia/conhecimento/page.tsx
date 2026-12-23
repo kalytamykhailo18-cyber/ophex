@@ -7,6 +7,7 @@ import { createCollection } from "@/lib/actions/knowledge";
 import { sourceStatusLabel, sourceStatusBadge, sourceTypeLabel, sourceIsActive } from "@/lib/knowledge";
 import { PLANS, type PlanId } from "@/lib/billing";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { IconSparkles, IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Base de conhecimento" };
@@ -40,7 +41,7 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
 
   return (
     <div>
-      <PageHeader title="Base de conhecimento" subtitle="As informações reais da clínica que a IA usa para responder. Atualize sem depender de programador.">
+      <PageHeader backHref="/ia" backLabel="Inteligência" title="Base de conhecimento" subtitle="As informações reais da clínica que a IA usa para responder. Atualize sem depender de programador.">
         <Link href="/ia" className="btn btn-outline">Visão geral</Link>
       </PageHeader>
 
@@ -72,7 +73,7 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
       ) : null}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <div className="space-y-3 lg:col-span-2">
+        <div className="stagger-cards space-y-3 lg:col-span-2">
           {collections.length === 0 ? (
             <div className="empty">
               <IconSparkles className="mx-auto h-8 w-8 text-accent" />
@@ -111,7 +112,7 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
                 <option value="tenant">Toda a empresa (todos os agentes)</option>
               </select>
             </div>
-            <button className="btn btn-sm btn-primary w-full">Criar coleção</button>
+            <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Criando...">Criar coleção</SubmitButton>
           </form>
         </div>
       </div>

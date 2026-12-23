@@ -1,4 +1,5 @@
 import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -17,7 +18,8 @@ import { examStatusLabel, examStatusBadge, examPriorityLabel, nextExamStatus, EX
 import SafetyHeader from "@/components/pacientes/SafetyHeader";
 import { ExamItemForm, ExamMetaForm, ExamResultUpload } from "@/components/pacientes/ExamForms";
 import { PrintButton } from "@/components/pacientes/RxForms";
-import { IconChevron, IconX } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { IconX } from "@/components/icons";
 
 export const metadata = { title: "Exame" };
 
@@ -76,9 +78,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
   const doctorName = doctorRow[0]?.name ?? "Profissional";
 
   const backLink = (
-    <Link href={`/pacientes/${id}/prontuario`} className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-      <IconChevron className="h-4 w-4 rotate-180" /> Voltar ao prontuário
-    </Link>
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
   );
 
   return (
@@ -119,7 +119,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
                   <li key={it.id} className="flex items-center justify-between gap-2 text-sm">
                     <span className="text-ink">{it.name}</span>
                     {canEdit ? (
-                      <form action={removeExamItem}><input type="hidden" name="itemId" value={it.id} /><button className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></button></form>
+                      <form action={removeExamItem}><input type="hidden" name="itemId" value={it.id} /><button className="btn btn-sm btn-ghost" title="Remover" aria-label="Remover item do exame"><IconX className="h-4 w-4" /></button></form>
                     ) : null}
                   </li>
                 ))
@@ -141,7 +141,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
                     {EXAM_PANELS.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
                   </select>
                 </div>
-                <button type="submit" className="btn btn-sm btn-outline">Aplicar</button>
+                <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Aplicando...">Aplicar</SubmitButton>
               </form>
               <div className="border-t border-line pt-3">
                 <ExamMetaForm examId={exam.id} indication={exam.indication ?? ""} priority={exam.priority} />
@@ -154,10 +154,10 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
             <h3 className="text-sm font-semibold text-ink">Andamento</h3>
             <div className="flex flex-wrap gap-2">
               {next && exam.status !== "reviewed" ? (
-                <form action={advanceExamStatus}><input type="hidden" name="id" value={exam.id} /><button className="btn btn-sm btn-outline">Marcar {next === "collected" ? "coletado" : "aguardando resultado"}</button></form>
+                <form action={advanceExamStatus}><input type="hidden" name="id" value={exam.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Marcando...">Marcar {next === "collected" ? "coletado" : "aguardando resultado"}</SubmitButton></form>
               ) : null}
-              <form action={sendExamRequest}><input type="hidden" name="id" value={exam.id} /><input type="hidden" name="target" value="lab" /><button className="btn btn-sm btn-outline">Enviar pedido ao laboratório</button></form>
-              <form action={sendExamRequest}><input type="hidden" name="id" value={exam.id} /><input type="hidden" name="target" value="patient" /><button className="btn btn-sm btn-outline">Enviar pedido ao paciente</button></form>
+              <form action={sendExamRequest}><input type="hidden" name="id" value={exam.id} /><input type="hidden" name="target" value="lab" /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando...">Enviar pedido ao laboratório</SubmitButton></form>
+              <form action={sendExamRequest}><input type="hidden" name="id" value={exam.id} /><input type="hidden" name="target" value="patient" /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando...">Enviar pedido ao paciente</SubmitButton></form>
             </div>
             {exam.sentToLabAt ? <p className="text-xs text-muted">Pedido enviado ao laboratório · {dtime(exam.sentToLabAt)}</p> : null}
             {exam.sendResult ? <p className={`text-xs ${exam.sendResult.includes("bloqueado") || exam.sendResult.includes("retido") || exam.sendResult.includes("sem consentimento") ? "text-warn" : "text-success"}`}>{exam.sendResult}</p> : null}
@@ -190,7 +190,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
                 <div className="text-sm font-medium text-ink">Revisão clínica</div>
                 <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" name="abnormal" value="1" className="h-4 w-4 rounded border-line-strong" /> Resultado alterado</label>
                 <label className="flex items-center gap-2 text-sm text-danger"><input type="checkbox" name="critical" value="1" className="h-4 w-4 rounded border-line-strong" /> Crítico (exige conduta imediata)</label>
-                <button type="submit" className="btn btn-sm btn-primary">Marcar como revisado</button>
+                <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Marcar como revisado</SubmitButton>
               </form>
             ) : null}
 
@@ -201,7 +201,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
                 {isDoctor ? (
                   <form action={sendExamResultToPatient} className="mt-2">
                     <input type="hidden" name="id" value={exam.id} />
-                    <button className="btn btn-sm btn-outline">Entregar resultado ao paciente</button>
+                    <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Entregando...">Entregar resultado ao paciente</SubmitButton>
                   </form>
                 ) : null}
               </div>
@@ -212,7 +212,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
         {/* Trilho: andamento e origem */}
         <div className="space-y-4">
           <div className="card card-pad">
-            <h3 className="text-sm font-semibold text-ink">Situação</h3>
+            <h2 className="text-sm font-semibold text-ink">Situação</h2>
             <dl className="mt-2 space-y-1.5 text-sm">
               <div className="flex justify-between gap-2"><dt className="text-faint">Estado</dt><dd className="text-ink">{examStatusLabel[exam.status]}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-faint">Prioridade</dt><dd className="text-ink">{examPriorityLabel[exam.priority]}</dd></div>

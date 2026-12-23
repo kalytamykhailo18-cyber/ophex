@@ -6,9 +6,12 @@ import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { listWaitlist } from "@/lib/waitlist";
 import { removeFromWaitlist } from "@/lib/actions/waitlist";
 import { formatPhone } from "@/lib/format";
+import { waLink, waitlistOfferMessage } from "@/lib/whatsapp";
 import PageHeader from "@/components/PageHeader";
 import WaitlistForm from "@/components/agenda/WaitlistForm";
-import { IconCalendar } from "@/components/icons";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import LinkPending from "@/components/ui/LinkPending";
+import { IconCalendar, IconPhone } from "@/components/icons";
 
 const dateFmt = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
 
@@ -37,7 +40,7 @@ export default async function WaitlistPage() {
 
   return (
     <div>
-      <PageHeader title="Lista de espera" subtitle="Contatos aguardando uma vaga mais cedo">
+      <PageHeader Icon={IconCalendar} iconColor="#2563eb" title="Lista de espera" subtitle="Contatos aguardando uma vaga mais cedo">
         <Link href="/agenda" className="btn btn-sm btn-outline">Voltar à agenda</Link>
       </PageHeader>
 
@@ -51,7 +54,9 @@ export default async function WaitlistPage() {
             </div>
           ) : (
             <ul className="stagger space-y-3">
-              {entries.map((e) => (
+              {entries.map((e) => {
+                const offerLink = waLink(e.patientPhone, waitlistOfferMessage({ patientName: e.patientName, clinicName: e.clinicName, serviceName: e.serviceName }));
+                return (
                 <li key={e.id} className="card card-pad">
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0 flex-1">
@@ -68,15 +73,28 @@ export default async function WaitlistPage() {
                       <div className="mt-0.5 text-[11px] text-faint">Na fila desde {dateFmt(e.createdAt)}</div>
                     </div>
                     <div className="flex shrink-0 flex-col gap-2">
-                      <Link href={`/agenda?espera=${e.id}`} className="btn btn-sm btn-primary">Agendar</Link>
-                      <form action={removeFromWaitlist}>
-                        <input type="hidden" name="id" value={e.id} />
-                        <button type="submit" className="btn btn-sm btn-danger-ghost w-full">Remover</button>
-                      </form>
+                      <Link href={`/agenda?espera=${e.id}`} className="btn btn-sm btn-primary">Agendar<LinkPending /></Link>
+                      {offerLink ? (
+                        <a href={offerLink} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-wa w-full" data-waitlist-offer={e.id}>
+                          <IconPhone className="h-4 w-4" /> Avisar vaga
+                        </a>
+                      ) : null}
+                      <ConfirmSubmitButton
+                        action={removeFromWaitlist}
+                        fields={{ id: e.id }}
+                        triggerLabel="Remover"
+                        triggerClassName="btn btn-sm btn-danger-ghost w-full"
+                        triggerProps={{ "data-waitlist-remove": e.id }}
+                        title="Remover da lista de espera?"
+                        description={`${e.patientName} perderá o lugar na fila. Esta ação não pode ser desfeita.`}
+                        confirmLabel="Remover"
+                        successMessage={`${e.patientName} removido da lista de espera.`}
+                      />
                     </div>
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>
@@ -84,7 +102,7 @@ export default async function WaitlistPage() {
         <div>
           <div className="card card-pad">
             <div className="mb-3 flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand"><IconCalendar className="h-4 w-4" /></span>
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg" style={{ backgroundColor: "#2563eb1a", color: "#2563eb" }}><IconCalendar className="h-4 w-4" /></span>
               <h2 className="text-sm font-semibold text-ink">Adicionar à lista</h2>
             </div>
             <WaitlistForm patients={patientOpts} doctors={doctors} services={serviceOpts} />

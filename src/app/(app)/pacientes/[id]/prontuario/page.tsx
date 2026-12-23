@@ -1,4 +1,5 @@
 import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
 import { and, desc, eq, or, isNull, ne, inArray } from "drizzle-orm";
 import { db } from "@/db";
@@ -29,13 +30,13 @@ import NewProcedureButton from "@/components/pacientes/NewProcedureButton";
 import { NewReferralButton } from "@/components/pacientes/ReferralForms";
 import { referralStatusLabel, referralStatusBadge, referralTypeLabel } from "@/lib/referrals";
 import { examStatusLabel, examStatusBadge } from "@/lib/exams";
-import { toggleProblem, toggleMedication } from "@/lib/actions/clinical";
+import { ClinicalToggle } from "@/components/pacientes/ClinicalListActions";
+import PrintRecordButton from "@/components/pacientes/PrintRecordButton";
+import RecordSummaryButton from "@/components/pacientes/RecordSummaryButton";
 import {
-  IconChevron,
   IconActivity,
   IconHeart,
   IconClock,
-  IconCheck,
 } from "@/components/icons";
 
 export const metadata = { title: "Prontuário" };
@@ -142,9 +143,7 @@ export default async function ProntuarioPage({
   );
 
   const backLink = (
-    <Link href={`/pacientes/${patient.id}`} className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-      <IconChevron className="h-4 w-4 rotate-180" /> Voltar ao contato
-    </Link>
+    <BackButton fallbackHref={`/pacientes/${patient.id}`} label="Voltar ao contato" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
   );
 
   // ---- Subconjunto administrativo (papéis não-clínicos) --------------------
@@ -369,6 +368,11 @@ export default async function ProntuarioPage({
   return (
     <div>
       {backLink}
+      {/* Cabeçalho só da impressão (§467): dá contexto na folha, onde não há app. */}
+      <div className="print-only mb-4">
+        <h1 className="text-lg font-bold text-ink">Prontuário — {patient.name}</h1>
+        <p className="text-xs text-muted">{patient.clinicName} · Impresso em {dtime(now)} por {user.name}</p>
+      </div>
       <div className="mt-3">{safetyHeader}</div>
 
       <div className="grid gap-5 lg:grid-cols-3">
@@ -376,7 +380,10 @@ export default async function ProntuarioPage({
         <div className="lg:col-span-2 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="section-title">Linha do tempo clínica</h2>
-            {canAuthor ? <StartEncounterButton patientId={patient.id} /> : null}
+            <div className="flex items-center gap-2">
+              <PrintRecordButton label="Imprimir prontuário" />
+              {canAuthor ? <StartEncounterButton patientId={patient.id} /> : null}
+            </div>
           </div>
 
           <form method="get" className="flex flex-wrap items-center gap-2">
@@ -385,6 +392,7 @@ export default async function ProntuarioPage({
                 <Link
                   key={f.value}
                   href={filterHref(f.value)}
+                  aria-current={activeType === f.value || undefined}
                   className={`btn btn-sm ${activeType === f.value ? "btn-primary" : "btn-outline"}`}
                 >
                   {f.label}
@@ -401,6 +409,9 @@ export default async function ProntuarioPage({
             <button type="submit" className="btn btn-sm btn-outline">Buscar</button>
           </form>
 
+          {/* §8c — resumo do prontuário por IA, para apoio da equipe (acesso logado). */}
+          <RecordSummaryButton patientId={patient.id} />
+
           {entries.length === 0 ? (
             <div className="empty">
               <IconActivity className="mb-2 h-6 w-6 text-faint" />
@@ -415,7 +426,7 @@ export default async function ProntuarioPage({
               <p className="mt-1 text-xs text-muted">Ajuste o tipo ou a busca.</p>
             </div>
           ) : (
-            <ul className="space-y-3">
+            <ul className="stagger-cards space-y-3">
               {visibleEntries.map((e) => (
                 <li key={e.id} className="card card-pad">
                   <div className="flex items-center justify-between gap-2">
@@ -444,7 +455,7 @@ export default async function ProntuarioPage({
 
           {isManagement ? (
             <div className="card card-pad">
-              <h3 className="text-sm font-semibold text-ink">Quem acessou este prontuário</h3>
+              <h2 className="text-sm font-semibold text-ink">Quem acessou este prontuário</h2>
               <p className="mt-0.5 text-xs text-muted">Cada abertura do prontuário é registrada (postura de auditoria, spec 8.1).</p>
               {accessRows.length === 0 ? (
                 <p className="mt-2 text-xs text-faint">Nenhum acesso registrado ainda.</p>
@@ -469,7 +480,7 @@ export default async function ProntuarioPage({
         <div className="space-y-4">
           <div className="card card-pad">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-ink">Lista de problemas</h3>
+              <h2 className="text-sm font-semibold text-ink">Lista de problemas</h2>
               <span className="text-xs text-faint">{activeProblems.length} ativo(s)</span>
             </div>
             {problemRows.length === 0 ? (
@@ -489,12 +500,7 @@ export default async function ProntuarioPage({
                       </div>
                     </div>
                     {canAuthor ? (
-                      <form action={toggleProblem}>
-                        <input type="hidden" name="id" value={p.id} />
-                        <button type="submit" className="btn btn-sm btn-ghost" title={p.status === "active" ? "Resolver" : "Reabrir"}>
-                          {p.status === "active" ? <IconCheck className="h-4 w-4" /> : "Reabrir"}
-                        </button>
-                      </form>
+                      <ClinicalToggle id={p.id} kind="problem" active={p.status === "active"} />
                     ) : null}
                   </li>
                 ))}
@@ -505,7 +511,7 @@ export default async function ProntuarioPage({
 
           <div className="card card-pad">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-ink">Medicações</h3>
+              <h2 className="text-sm font-semibold text-ink">Medicações</h2>
               <span className="text-xs text-faint">{currentMeds.length} em uso</span>
             </div>
             {medRows.length === 0 ? (
@@ -524,12 +530,7 @@ export default async function ProntuarioPage({
                       </div>
                     </div>
                     {canAuthor ? (
-                      <form action={toggleMedication}>
-                        <input type="hidden" name="id" value={m.id} />
-                        <button type="submit" className="btn btn-sm btn-ghost">
-                          {m.status === "current" ? "Suspender" : "Retomar"}
-                        </button>
-                      </form>
+                      <ClinicalToggle id={m.id} kind="medication" active={m.status === "current"} />
                     ) : null}
                   </li>
                 ))}
@@ -540,7 +541,7 @@ export default async function ProntuarioPage({
 
           <div className="card card-pad">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-ink">Receitas</h3>
+              <h2 className="text-sm font-semibold text-ink">Receitas</h2>
               <span className="text-xs text-faint">{rxRows.length}</span>
             </div>
             {rxRows.length === 0 ? (
@@ -565,7 +566,7 @@ export default async function ProntuarioPage({
 
           <div className="card card-pad">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-ink">Exames</h3>
+              <h2 className="text-sm font-semibold text-ink">Exames</h2>
               <span className="text-xs text-faint">{examRows.length}</span>
             </div>
             {examRows.length === 0 ? (
@@ -590,7 +591,7 @@ export default async function ProntuarioPage({
 
           <div className="card card-pad">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-ink">Procedimentos</h3>
+              <h2 className="text-sm font-semibold text-ink">Procedimentos</h2>
               <span className="text-xs text-faint">{procRows.length}</span>
             </div>
             {procRows.length === 0 ? (
@@ -615,7 +616,7 @@ export default async function ProntuarioPage({
 
           <div className="card card-pad">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-ink">Documentos</h3>
+              <h2 className="text-sm font-semibold text-ink">Documentos</h2>
               <span className="text-xs text-faint">{docRows.length}</span>
             </div>
             {docRows.length === 0 ? (
@@ -634,20 +635,20 @@ export default async function ProntuarioPage({
           </div>
 
           <div className="card card-pad" data-odontograma-card>
-            <h3 className="text-sm font-semibold text-ink">Odontograma</h3>
+            <h2 className="text-sm font-semibold text-ink">Odontograma</h2>
             <p className="mt-2 text-xs text-muted">Mapa dentário com a condição e a evolução de cada dente.</p>
             <Link href={`/pacientes/${id}/prontuario/odontograma`} className="mt-3 inline-block text-xs text-brand hover:underline" data-odontograma-link>Abrir odontograma</Link>
           </div>
 
           <div className="card card-pad" data-clinical-docs-card>
-            <h3 className="text-sm font-semibold text-ink">Documentos clínicos</h3>
+            <h2 className="text-sm font-semibold text-ink">Documentos clínicos</h2>
             <p className="mt-2 text-xs text-muted">Atestados, declarações e relatórios a partir de modelos, impressos ou assinados.</p>
             <Link href={`/pacientes/${id}/prontuario/documentos-clinicos`} className="mt-3 inline-block text-xs text-brand hover:underline" data-clinical-docs-link>Abrir documentos clínicos</Link>
           </div>
 
           <div className="card card-pad">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-ink">Encaminhamentos</h3>
+              <h2 className="text-sm font-semibold text-ink">Encaminhamentos</h2>
               <span className="text-xs text-faint">{referralRows.length}</span>
             </div>
             {referralRows.length === 0 ? (
@@ -671,7 +672,7 @@ export default async function ProntuarioPage({
           </div>
 
           <div className="card card-pad">
-            <h3 className="text-sm font-semibold text-ink">Resumo</h3>
+            <h2 className="text-sm font-semibold text-ink">Resumo</h2>
             <dl className="mt-2 space-y-1.5 text-sm">
               <div className="flex justify-between gap-2">
                 <dt className="text-faint">Último atendimento</dt>
@@ -688,7 +689,7 @@ export default async function ProntuarioPage({
 
           {canAuthor ? (
             <div className="card card-pad">
-              <h3 className="text-sm font-semibold text-ink">Cabeçalho de segurança</h3>
+              <h2 className="text-sm font-semibold text-ink">Cabeçalho de segurança</h2>
               <p className="mt-0.5 text-xs text-muted">Alergias e risco aparecem no topo do prontuário e para o balcão.</p>
               <SafetyForm
                 patientId={patient.id}

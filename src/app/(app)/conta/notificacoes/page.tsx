@@ -1,5 +1,6 @@
 import Link from "next/link";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { requireUser } from "@/lib/guard";
 import { resolveUserNotifications, getRolePrefRow } from "@/lib/notifications-server";
 import { resolvePrefs, allSilenced, DEFAULT_QUIET, type NotifPrefMap } from "@/lib/notifications";
@@ -17,7 +18,7 @@ type Resolved = { event: { key: string; label: string; desc: string }; pref: { i
 
 function EventRows({ resolved }: { resolved: Resolved }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-line">
+    <div className="overflow-x-auto rounded-lg border border-line">
       <table className="w-full text-sm">
         <thead><tr className="bg-surface-2 text-left text-xs text-muted"><th className="p-2.5 font-medium">Evento</th><th className="p-2.5 text-center font-medium">No app</th><th className="p-2.5 text-center font-medium">E-mail</th></tr></thead>
         <tbody>
@@ -67,7 +68,7 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
 
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader title="Notificações" subtitle="Escolha o que chega até você e por qual canal.">
+      <PageHeader backHref="/conta" backLabel="Minha conta" title="Notificações" subtitle="Escolha o que chega até você e por qual canal.">
         <Link href="/conta" className="btn btn-sm btn-ghost">Minha conta</Link>
       </PageHeader>
 
@@ -81,22 +82,22 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
         </div>
       )}
 
-      <section className="card card-pad">
-        <h2 className="mb-1 text-sm font-semibold">Minhas notificações</h2>
+      <section className="card card-pad" aria-labelledby="notif-minhas-h">
+        <h2 id="notif-minhas-h" className="mb-1 text-sm font-semibold">Minhas notificações</h2>
         <p className="mb-3 text-xs text-muted">Alguns avisos críticos (segurança) não podem ser totalmente desligados.</p>
         <form action={saveNotificationPrefs} data-prefs="user">
           <EventRows resolved={resolved} />
           <QuietHours quiet={quiet} />
-          <div className="mt-3"><button type="submit" className="btn btn-sm btn-primary">Salvar preferências</button></div>
+          <div className="mt-3"><SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar preferências</SubmitButton></div>
         </form>
         <form action={resetNotificationPrefs} className="mt-2 border-t border-line pt-2">
-          <button type="submit" className="btn btn-xs btn-outline">Restaurar padrão</button>
+          <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Restaurando...">Restaurar padrão</SubmitButton>
         </form>
       </section>
 
       {isAdmin && (
-        <section className="card card-pad mt-5">
-          <h2 className="mb-1 text-sm font-semibold">Padrão por papel</h2>
+        <section className="card card-pad mt-5" aria-labelledby="notif-papel-h">
+          <h2 id="notif-papel-h" className="mb-1 text-sm font-semibold">Padrão por papel</h2>
           <p className="mb-3 text-xs text-muted">Define o que cada papel recebe por padrão. Cada pessoa ainda pode ajustar o seu.</p>
           <div className="mb-4 flex flex-wrap gap-2 text-xs">
             {EDITABLE_ROLES.map((r) => (
@@ -107,7 +108,7 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
             <input type="hidden" name="role" value={role} />
             <EventRows resolved={roleResolved} />
             <QuietHours quiet={roleQuiet} />
-            <div className="mt-3"><button type="submit" className="btn btn-sm btn-primary">Salvar padrão do papel</button></div>
+            <div className="mt-3"><SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar padrão do papel</SubmitButton></div>
           </form>
         </section>
       )}

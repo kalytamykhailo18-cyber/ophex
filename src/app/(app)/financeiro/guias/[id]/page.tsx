@@ -7,6 +7,8 @@ import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { brl } from "@/lib/format";
 import { addGuideItem, removeGuideItem, issueTissGuide, cancelTissGuide } from "@/lib/actions/tiss";
 import PageHeader from "@/components/PageHeader";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Guia de convênio" };
 
@@ -59,8 +61,7 @@ export default async function GuiaDetailPage({ params }: { params: Promise<{ id:
 
   return (
     <div data-guide-detail data-guide-status={g.status}>
-      <PageHeader title={`Guia TISS nº ${g.number}`} subtitle={`${typeLabel[g.guideType] ?? g.guideType} · ${g.patientName ?? ""}`}>
-        <Link href="/financeiro/guias" className="btn btn-outline">Voltar às guias</Link>
+      <PageHeader backHref="/financeiro/guias" backLabel="Voltar às guias" title={`Guia TISS nº ${g.number}`} subtitle={`${typeLabel[g.guideType] ?? g.guideType} · ${g.patientName ?? ""}`}>
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -113,7 +114,7 @@ export default async function GuiaDetailPage({ params }: { params: Promise<{ id:
                         <form action={removeGuideItem}>
                           <input type="hidden" name="guideId" value={g.id} />
                           <input type="hidden" name="itemId" value={it.id} />
-                          <button type="submit" className="btn btn-sm btn-outline" data-guide-item-remove>Remover</button>
+                          <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Removendo..." data-guide-item-remove>Remover</SubmitButton>
                         </form>
                       </td>
                     ) : null}
@@ -140,7 +141,7 @@ export default async function GuiaDetailPage({ params }: { params: Promise<{ id:
                 <input name="quantity" type="number" min={1} defaultValue={1} className="input input-sm" data-guide-qty />
                 <input name="unitValue" type="number" min={0} step="0.01" placeholder="Valor" className="input input-sm" data-guide-value />
                 <div className="sm:col-span-5">
-                  <button type="submit" className="btn btn-sm btn-primary" data-guide-additem-submit>Adicionar procedimento</button>
+                  <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Adicionando..." data-guide-additem-submit>Adicionar procedimento</SubmitButton>
                 </div>
               </form>
             ) : null}
@@ -156,21 +157,39 @@ export default async function GuiaDetailPage({ params }: { params: Promise<{ id:
               <div className="space-y-2">
                 <form action={issueTissGuide}>
                   <input type="hidden" name="id" value={g.id} />
-                  <button type="submit" className="btn btn-sm btn-primary w-full" data-guide-issue>Emitir guia</button>
+                  <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Emitindo..." data-guide-issue>Emitir guia</SubmitButton>
                 </form>
-                <form action={cancelTissGuide}>
-                  <input type="hidden" name="id" value={g.id} />
-                  <button type="submit" className="btn btn-sm btn-outline w-full" data-guide-cancel>Cancelar guia</button>
-                </form>
+                <ConfirmSubmitButton
+                  action={cancelTissGuide}
+                  fields={{ id: g.id }}
+                  triggerLabel="Cancelar guia"
+                  triggerClassName="btn btn-sm btn-outline w-full"
+                  triggerProps={{ "data-guide-cancel": "" }}
+                  danger={false}
+                  title="Cancelar esta guia?"
+                  description={<>A guia <strong>{g.number}</strong> passa a Cancelada e sai de qualquer lote em aberto. O registro é mantido.</>}
+                  confirmLabel="Cancelar guia"
+                  cancelLabel="Voltar"
+                  successMessage="Guia cancelada."
+                />
                 <p className="text-xs text-faint">A transmissão eletrônica ao convênio entra com as credenciais da operadora.</p>
               </div>
             ) : g.status === "issued" ? (
               <div className="space-y-2">
                 <p className="text-xs text-muted">Guia emitida. Entra no próximo lote de faturamento ao convênio.</p>
-                <form action={cancelTissGuide}>
-                  <input type="hidden" name="id" value={g.id} />
-                  <button type="submit" className="btn btn-sm btn-outline w-full" data-guide-cancel>Cancelar guia</button>
-                </form>
+                <ConfirmSubmitButton
+                  action={cancelTissGuide}
+                  fields={{ id: g.id }}
+                  triggerLabel="Cancelar guia"
+                  triggerClassName="btn btn-sm btn-outline w-full"
+                  triggerProps={{ "data-guide-cancel": "" }}
+                  danger={false}
+                  title="Cancelar esta guia?"
+                  description={<>A guia <strong>{g.number}</strong> passa a Cancelada e sai de qualquer lote em aberto. O registro é mantido.</>}
+                  confirmLabel="Cancelar guia"
+                  cancelLabel="Voltar"
+                  successMessage="Guia cancelada."
+                />
               </div>
             ) : (
               <p className="text-xs text-muted">Guia cancelada.</p>

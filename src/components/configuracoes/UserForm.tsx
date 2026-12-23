@@ -1,7 +1,14 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createUser, updateUser, type RoleState } from "@/lib/actions/roles";
+import { useToast } from "@/components/ui/Toast";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
+import { FieldError } from "@/components/ui/FieldError";
+import { useInlineValidation, type FieldValidators } from "@/components/ui/useInlineValidation";
+import { useUnsavedGuard } from "@/components/ui/UnsavedGuard";
+import { looksLikeEmail } from "@/lib/client-validators";
 import { IconPlus, IconUsers } from "@/components/icons";
 
 type Clinic = { id: string; name: string };
@@ -37,19 +44,51 @@ export default function UserForm({
   isSelf?: boolean;
 }) {
   const editing = !!member;
-  const [state, action, pending] = useActionState<RoleState, FormData>(
+  const [state, action] = useActionState<RoleState, FormData>(
     editing ? updateUser : createUser,
     undefined,
   );
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLFormElement>(null);
+  const toast = useToast();
+  const lastShown = useRef<RoleState>(undefined);
+
+  const validators = useMemo<FieldValidators>(() => {
+    const v: FieldValidators = {};
+    if (editing) {
+      // On edit, password is optional (blank keeps the current one).
+      v.password = (value) => (!value || value.length >= 8 ? null : "A nova senha deve ter ao menos 8 caracteres.");
+    } else {
+      v.name = (value) => (value.trim().length >= 2 ? null : "Informe o nome.");
+      v.email = (value) => (!value.trim() ? "Informe o e-mail." : looksLikeEmail(value) ? null : "E-mail inválido.");
+      v.password = (value) => (value.length >= 8 ? null : "A senha deve ter ao menos 8 caracteres.");
+    }
+    return v;
+  }, [editing]);
+  const uid = useId();
+  const { validateAll, reset: resetValidation, fieldProps, errorFor, errorId, formRef } = useInlineValidation(validators, `${uid}-`);
+  // Focus the form container, not the first field: the first field is a
+  // required input whose onBlur validation would fire (and insert an error that
+  // shifts layout) the instant focus left it to click Cancel. Landing on the
+  // container lets the screen reader announce the heading and the user tab in.
+  const { triggerRef } = useRevealFocus(open, formRef, { focusPanel: true });
+  const [dirty, setDirty] = useState(false);
+  useUnsavedGuard(open && dirty);
 
   useEffect(() => {
-    if (state?.ok) {
+    if (!state || state === lastShown.current) return;
+    lastShown.current = state;
+    if (state.ok) {
+      toast.success(editing ? "Acesso atualizado." : "Membro adicionado.");
       setOpen(false);
-      if (!editing) ref.current?.reset();
+      setDirty(false);
+      if (!editing) {
+        formRef.current?.reset();
+        resetValidation();
+      }
+    } else if (state.error) {
+      toast.error(state.error);
     }
-  }, [state, editing]);
+  }, [state, editing, toast, resetValidation, formRef]);
 
   const roleOptions = canAssignOwner || member?.role === "owner"
     ? [{ value: "owner", label: "Dono", hint: "Dono da conta: sempre com acesso total." }, ...BASE_ROLES]
@@ -57,7 +96,7 @@ export default function UserForm({
 
   if (!editing && !open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-primary">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-primary">
         <IconPlus className="h-4 w-4" /> Adicionar membro
       </button>
     );
@@ -69,7 +108,7 @@ export default function UserForm({
         {isSelf ? (
           <span className="text-[11px] text-faint">Sua conta</span>
         ) : (
-          <button onClick={() => setOpen(true)} className="btn btn-outline">
+          <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-outline">
             Editar acesso
           </button>
         )}
@@ -78,13 +117,24 @@ export default function UserForm({
   }
 
   return (
-    <form ref={ref} action={action} className="card card-pad space-y-4">
+    <form
+      ref={formRef}
+      action={action}
+      noValidate
+      tabIndex={-1}
+      aria-labelledby={`${uid}-heading`}
+      onChange={() => { if (!dirty) setDirty(true); }}
+      onSubmit={(e) => {
+        if (!validateAll()) e.preventDefault();
+      }}
+      className="card card-pad space-y-4 outline-none"
+    >
       {editing ? <input type="hidden" name="id" value={member!.id} /> : null}
       <div className="flex items-center gap-2">
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand">
           <IconUsers className="h-4 w-4" />
         </span>
-        <h3 className="text-sm font-semibold text-ink">
+        <h3 id={`${uid}-heading`} className="text-sm font-semibold text-ink">
           {editing ? `Editar ${member!.name}` : "Novo membro da equipe"}
         </h3>
       </div>
@@ -94,11 +144,13 @@ export default function UserForm({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="label">Nome</label>
-              <input name="name" required placeholder="Nome completo" className="input" />
+              <input name="name" required placeholder="Nome completo" className="input" {...fieldProps("name")} />
+              <FieldError id={errorId("name")} message={errorFor("name")} />
             </div>
             <div>
               <label className="label">E-mail</label>
-              <input name="email" type="email" required placeholder="email@clinica.com" className="input" />
+              <input name="email" type="email" required placeholder="email@clinica.com" className="input" {...fieldProps("email")} />
+              <FieldError id={errorId("email")} message={errorFor("email")} />
             </div>
           </div>
           <div>
@@ -110,8 +162,10 @@ export default function UserForm({
               minLength={8}
               placeholder="Ao menos 8 caracteres"
               className="input"
+              {...fieldProps("password", "user-pwd-hint-new")}
             />
-            <p className="mt-1 text-[11px] text-faint">
+            <FieldError id={errorId("password")} message={errorFor("password")} />
+            <p id="user-pwd-hint-new" className="mt-1 text-[11px] text-faint">
               O membro usa esta senha no primeiro acesso e pode trocá-la depois.
             </p>
           </div>
@@ -131,7 +185,7 @@ export default function UserForm({
         </div>
         <div>
           <label className="label">Papel personalizado (opcional)</label>
-          <select name="customRoleId" defaultValue={member?.customRoleId ?? ""} className="select">
+          <select name="customRoleId" defaultValue={member?.customRoleId ?? ""} className="select" aria-describedby="user-customrole-hint">
             <option value="">Usar permissões padrão do cargo</option>
             {customRoles.map((r) => (
               <option key={r.id} value={r.id}>
@@ -139,7 +193,7 @@ export default function UserForm({
               </option>
             ))}
           </select>
-          <p className="mt-1 text-[11px] text-faint">
+          <p id="user-customrole-hint" className="mt-1 text-[11px] text-faint">
             Quando definido, as permissões do papel personalizado valem no lugar das padrão.
           </p>
         </div>
@@ -182,22 +236,20 @@ export default function UserForm({
             autoComplete="new-password"
             placeholder="Deixe em branco para manter a senha atual"
             className="input"
+            {...fieldProps("password", "user-pwd-hint-reset")}
           />
-          <p className="mt-1 text-[11px] text-faint">
+          <FieldError id={errorId("password")} message={errorFor("password")} />
+          <p id="user-pwd-hint-reset" className="mt-1 text-[11px] text-faint">
             Preencha apenas para definir uma nova senha provisória para este membro.
           </p>
         </div>
       ) : null}
 
-      {state?.error ? (
-        <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>
-      ) : null}
-
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-primary">
-          {pending ? "Salvando..." : editing ? "Salvar alterações" : "Adicionar membro"}
-        </button>
-        <button type="button" onClick={() => setOpen(false)} className="btn btn-outline">
+        <SubmitButton className="btn btn-primary" pendingLabel="Salvando...">
+          {editing ? "Salvar alterações" : "Adicionar membro"}
+        </SubmitButton>
+        <button type="button" onClick={() => { setOpen(false); setDirty(false); }} className="btn btn-outline">
           Cancelar
         </button>
       </div>

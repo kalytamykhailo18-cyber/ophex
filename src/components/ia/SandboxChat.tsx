@@ -44,7 +44,7 @@ export default function SandboxChat({ agentId }: { agentId: string }) {
         ))}
       </div>
 
-      <div className="min-h-40 flex-1 space-y-3 overflow-y-auto rounded-lg border border-line bg-surface-2 p-3">
+      <div aria-live="polite" className="min-h-40 flex-1 space-y-3 overflow-y-auto rounded-lg border border-line bg-surface-2 p-3">
         {msgs.length === 0 ? (
           <p className="py-6 text-center text-xs text-faint">Escreva uma mensagem de paciente ou toque num cenário. Nada aqui cria consulta, cobrança ou mensagem real.</p>
         ) : msgs.map((m, i) => (

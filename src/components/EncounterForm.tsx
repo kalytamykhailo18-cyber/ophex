@@ -1,31 +1,32 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { createEncounter } from "@/lib/actions/encounters";
 import { IconPlus } from "@/components/icons";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
 
 export default function EncounterForm({ patientId }: { patientId: string }) {
   const [state, action, pending] = useActionState(createEncounter, undefined);
   const [open, setOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open);
 
   useEffect(() => {
     if (state?.ok) {
-      formRef.current?.reset();
+      panelRef.current?.reset();
       setOpen(false);
     }
-  }, [state]);
+  }, [state, panelRef]);
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
         <IconPlus className="h-4 w-4" /> Novo atendimento
       </button>
     );
   }
 
   return (
-    <form ref={formRef} action={action} className="card card-pad w-full space-y-3">
+    <form ref={panelRef} action={action} className="card card-pad w-full space-y-3">
       <input type="hidden" name="patientId" value={patientId} />
       <h3 className="text-sm font-semibold text-ink">Registrar atendimento</h3>
 
@@ -42,7 +43,7 @@ export default function EncounterForm({ patientId }: { patientId: string }) {
         <input name="diagnosis" placeholder="Opcional" className="input" />
       </div>
 
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
 
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-primary">

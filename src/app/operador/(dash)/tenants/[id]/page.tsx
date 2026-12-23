@@ -1,4 +1,4 @@
-import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
 import { requireOperator } from "@/lib/platform/auth";
 import { canOp } from "@/lib/platform/rbac";
@@ -6,6 +6,7 @@ import { getTenant } from "@/lib/platform/tenants";
 import { suspendTenant, reactivateTenant, extendTrial, changePlan, openSupportAccess } from "@/lib/platform/actions";
 import { PLANS, PLAN_ORDER, subStatusLabel, subStatusBadge } from "@/lib/billing";
 import { brl } from "@/lib/format";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Inquilino — Ophex" };
 
@@ -47,7 +48,7 @@ export default async function TenantDetailPage({ params, searchParams }: { param
 
   return (
     <div className="mx-auto max-w-3xl">
-      <Link href="/operador" className="text-sm font-medium text-muted hover:text-brand">← Inquilinos</Link>
+      <BackButton fallbackHref="/operador" label="Inquilinos" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
 
       <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -89,7 +90,7 @@ export default async function TenantDetailPage({ params, searchParams }: { param
                   <p className="mb-3 text-xs text-muted">O inquilino está suspenso. A clínica vê a mensagem de espaço suspenso e o dono vê a cobrança. Os dados são preservados.</p>
                   <form action={reactivateTenant}>
                     <input type="hidden" name="id" value={t.id} />
-                    <button type="submit" className="btn btn-sm btn-primary">Reativar inquilino</button>
+                    <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Reativando...">Reativar inquilino</SubmitButton>
                   </form>
                 </>
               ) : (
@@ -98,7 +99,7 @@ export default async function TenantDetailPage({ params, searchParams }: { param
                   <form action={suspendTenant} className="space-y-2" data-suspend-form>
                     <input type="hidden" name="id" value={t.id} />
                     <textarea name="reason" rows={2} placeholder="Motivo da suspensão" className="textarea w-full" aria-label="Motivo da suspensão" />
-                    <button type="submit" className="btn btn-sm btn-danger-ghost">Suspender inquilino</button>
+                    <SubmitButton className="btn btn-sm btn-danger-ghost" pendingLabel="Suspendendo...">Suspender inquilino</SubmitButton>
                   </form>
                 </>
               )}
@@ -117,7 +118,7 @@ export default async function TenantDetailPage({ params, searchParams }: { param
                     <option key={p} value={p}>{PLANS[p].name} · {brl(PLANS[p].priceCents)}</option>
                   ))}
                 </select>
-                <button type="submit" className="btn btn-sm btn-outline">Alterar plano</button>
+                <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Alterando...">Alterar plano</SubmitButton>
               </form>
               <form action={extendTrial} className="flex flex-wrap items-center gap-2" data-trial-form>
                 <input type="hidden" name="id" value={t.id} />
@@ -126,7 +127,7 @@ export default async function TenantDetailPage({ params, searchParams }: { param
                   <input type="number" name="days" defaultValue={14} min={1} max={180} className="input input-xs w-20" aria-label="Dias" />
                   dias
                 </label>
-                <button type="submit" className="btn btn-sm btn-outline">Estender teste</button>
+                <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Estendendo...">Estender teste</SubmitButton>
               </form>
             </section>
           )}
@@ -139,7 +140,7 @@ export default async function TenantDetailPage({ params, searchParams }: { param
               <form action={openSupportAccess} className="space-y-2" data-support-form>
                 <input type="hidden" name="id" value={t.id} />
                 <textarea name="reason" rows={2} placeholder="Motivo do acesso de suporte" className="textarea w-full" aria-label="Motivo do acesso" />
-                <button type="submit" className="btn btn-sm btn-outline">Registrar acesso de suporte</button>
+                <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Registrando...">Registrar acesso de suporte</SubmitButton>
               </form>
             </section>
           )}

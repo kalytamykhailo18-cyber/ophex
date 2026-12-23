@@ -7,9 +7,10 @@
 import "server-only";
 import { and, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { campaigns, campaignRecipients, patients, whatsappTemplates, waMessages, waConversations } from "@/db/schema";
+import { campaigns, campaignRecipients, patients, whatsappTemplates, waMessages, waConversations, clinics } from "@/db/schema";
 import { providerSend } from "@/lib/whatsapp/provider";
 import { connectedChannel, ensureConversation, renderTemplate } from "@/lib/automation/engine";
+import { clinicBookingUrl } from "@/lib/app-url";
 import { evaluateSegment } from "@/lib/segments-server";
 
 const PER_TICK = 50; // teto de envios por tick — ritmo controlado, nunca em rajada
@@ -101,6 +102,18 @@ async function sendBatch(c: CampaignRow): Promise<{ sent: number; skipped: numbe
 
   const channel = c.channel === "whatsapp" ? await connectedChannel(c.companyId) : null;
 
+  // Mapa clínica -> link de agendamento online, para resolver {agendamento} por
+  // destinatário (cada paciente pode pertencer a uma unidade diferente). Fica ""
+  // quando a unidade não tem agendamento online ativo; o placeholder some do texto.
+  const bookingByClinic = new Map<string, string>();
+  if (bodyTpl.includes("{agendamento}")) {
+    const rows = await db
+      .select({ id: clinics.id, publicSlug: clinics.publicSlug, publicBooking: clinics.publicBooking })
+      .from(clinics)
+      .where(eq(clinics.companyId, c.companyId));
+    for (const cl of rows) bookingByClinic.set(cl.id, clinicBookingUrl(cl.publicSlug, !!cl.publicBooking));
+  }
+
   for (const r of queued) {
     // Guarda de opt-out no momento do envio (pode ter mudado após materializar).
     if (r.consent === "withdrawn") {
@@ -129,7 +142,10 @@ async function sendBatch(c: CampaignRow): Promise<{ sent: number; skipped: numbe
       skipped++;
       continue;
     }
-    const body = renderTemplate(bodyTpl, { nome: (r.name || "").split(/\s+/)[0] || r.name || "" });
+    const body = renderTemplate(bodyTpl, {
+      nome: (r.name || "").split(/\s+/)[0] || r.name || "",
+      agendamento: r.clinicId ? bookingByClinic.get(r.clinicId) ?? "" : "",
+    });
     const result = await providerSend({
       mode: channel.mode,
       phoneNumberId: channel.phoneNumberId,

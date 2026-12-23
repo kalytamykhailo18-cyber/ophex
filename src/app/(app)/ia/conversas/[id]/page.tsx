@@ -7,6 +7,7 @@ import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { outcomeLabel, outcomeBadge, usageChannelLabel } from "@/lib/ai-conversations";
 import { flagConversation, unflagConversation, createFaqFromConversation } from "@/lib/actions/ai-conversations";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Conversa de IA" };
@@ -39,11 +40,11 @@ export default async function ConversaDetailPage({ params }: { params: Promise<{
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader
+        backHref="/ia/conversas"
+        backLabel="Voltar"
         title={conv.contactName}
         subtitle={`${conv.agentName} · ${usageChannelLabel[conv.channel]} · ${fmtWhen(conv.startedAt)}`}
-      >
-        <Link href="/ia/conversas" className="btn btn-outline">Voltar</Link>
-      </PageHeader>
+      />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${outcomeBadge[conv.outcome]}`}>{outcomeLabel[conv.outcome]}</span>
@@ -104,14 +105,14 @@ export default async function ConversaDetailPage({ params }: { params: Promise<{
                 {conv.flagNote && <p className="mt-1 text-sm">{conv.flagNote}</p>}
                 <form action={unflagConversation} className="mt-3">
                   <input type="hidden" name="conversationId" value={conv.id} />
-                  <button type="submit" className="btn btn-sm btn-outline">Remover sinalização</button>
+                  <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Removendo...">Remover sinalização</SubmitButton>
                 </form>
               </>
             ) : (
               <form action={flagConversation} className="mt-2 space-y-2">
                 <input type="hidden" name="conversationId" value={conv.id} />
                 <textarea name="note" rows={2} placeholder="O que ficou errado nesta resposta?" className="input w-full text-sm" />
-                <button type="submit" className="btn btn-sm btn-primary">Sinalizar resposta ruim</button>
+                <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Sinalizando...">Sinalizar resposta ruim</SubmitButton>
               </form>
             )}
           </div>
@@ -136,7 +137,7 @@ export default async function ConversaDetailPage({ params }: { params: Promise<{
                     ))}
                   </select>
                   <textarea name="answer" rows={3} placeholder="Resposta correta para essa pergunta" className="input w-full text-sm" required />
-                  <button type="submit" className="btn btn-sm btn-primary">Virar entrada de conhecimento</button>
+                  <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Virar entrada de conhecimento</SubmitButton>
                 </form>
               )}
             </div>

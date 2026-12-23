@@ -1,16 +1,24 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { changePlan, type BillingState } from "@/lib/actions/billing";
 import { PLANS, PLAN_ORDER, type PlanId } from "@/lib/billing";
 import { brl } from "@/lib/format";
+import { useToast } from "@/components/ui/Toast";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export default function PlanChange({ current }: { current: PlanId }) {
-  const [state, action, pending] = useActionState<BillingState, FormData>(changePlan, undefined);
+  const [state, action] = useActionState<BillingState, FormData>(changePlan, undefined);
+  const toast = useToast();
+  const last = useRef<BillingState>(undefined);
+  useEffect(() => {
+    if (!state || state === last.current) return;
+    last.current = state;
+    if (state.error) toast.error(state.error);
+    else if (state.info) { if (state.ok) toast.success(state.info); else toast.info(state.info); }
+  }, [state, toast]);
   return (
     <div className="space-y-3">
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
-      {state?.info ? <p className="rounded-lg bg-success-50 px-3 py-2 text-sm text-success">{state.info}</p> : null}
       <div className="grid gap-3 sm:grid-cols-3">
         {PLAN_ORDER.map((id) => {
           const p = PLANS[id];
@@ -28,7 +36,7 @@ export default function PlanChange({ current }: { current: PlanId }) {
               {!isCurrent ? (
                 <form action={action} className="mt-3">
                   <input type="hidden" name="plan" value={id} />
-                  <button type="submit" disabled={pending} className="btn btn-sm btn-outline w-full">{pending ? "Aplicando..." : `Mudar para ${p.name}`}</button>
+                  <SubmitButton className="btn btn-sm btn-outline w-full" pendingLabel="Aplicando...">{`Mudar para ${p.name}`}</SubmitButton>
                 </form>
               ) : null}
             </div>

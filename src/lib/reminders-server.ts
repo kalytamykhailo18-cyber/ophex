@@ -3,9 +3,29 @@
 // Idempotente; chamado pela página de configuração de lembretes.
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { reminderRules } from "@/db/schema";
+import { reminderRules, automationJobs } from "@/db/schema";
 import { REMINDER_TYPES } from "@/lib/reminders";
 import type { CurrentUser } from "@/lib/auth";
+
+// Remove os lembretes de consulta AINDA PENDENTES de um agendamento. Chamado por
+// todo caminho que REMARCA a consulta (interno, online, assistente de IA): o job
+// pendente foi agendado para (horário ANTIGO - offset) e o dedupeKey (sem o
+// horário) impediria recriar um lembrete no horário certo. Apagar só os
+// 'pending' libera o dedupeKey para o enfileirador recriar o lembrete no novo
+// horário; os já enviados ('done') permanecem, então não há reenvio. Best-effort,
+// idempotente. Mantém o comportamento num único lugar para todos os caminhos.
+export async function clearPendingAppointmentReminders(companyId: string, appointmentId: string): Promise<void> {
+  await db
+    .delete(automationJobs)
+    .where(
+      and(
+        eq(automationJobs.companyId, companyId),
+        eq(automationJobs.kind, "reminder.appointment"),
+        eq(automationJobs.refId, appointmentId),
+        eq(automationJobs.status, "pending"),
+      ),
+    );
+}
 
 export async function ensureDefaultReminders(user: CurrentUser): Promise<void> {
   const existing = await db

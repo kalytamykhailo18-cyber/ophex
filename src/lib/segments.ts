@@ -23,6 +23,13 @@ export type SegmentDef = {
   customField?: { key: string; op: "is" | "is_not" | "contains"; value: string };
   // exige canal de contato disponível (telefone p/ WhatsApp, e-mail p/ e-mail)
   requireChannel?: "whatsapp" | "email";
+  // aniversariantes: do mês corrente (campanha de mês) ou do dia (fuso da clínica)
+  birthday?: "this_month" | "today";
+};
+
+export const BIRTHDAY_LABEL: Record<NonNullable<SegmentDef["birthday"]>, string> = {
+  this_month: "Aniversariantes do mês",
+  today: "Aniversariantes de hoje",
 };
 
 export const CONSENT_LABEL: Record<ConsentValue, string> = {
@@ -47,7 +54,8 @@ export function isEmptyDef(def: SegmentDef): boolean {
     !def.payerType?.length &&
     !def.lastVisit &&
     !def.customField?.key &&
-    !def.requireChannel
+    !def.requireChannel &&
+    !def.birthday
   );
 }
 
@@ -82,5 +90,6 @@ export function sanitizeDef(raw: unknown): SegmentDef {
     def.customField = { key: cf.key.trim(), op, value: String(cf.value ?? "").trim() };
   }
   if (r.requireChannel === "whatsapp" || r.requireChannel === "email") def.requireChannel = r.requireChannel;
+  if (r.birthday === "this_month" || r.birthday === "today") def.birthday = r.birthday;
   return def;
 }

@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { users, assignmentSettings, teamMembers } from "@/db/schema";
 import { INBOX_ROLES, pickAssignee, type AssignmentMode } from "@/lib/assignment";
 import { isWithinBusinessHours } from "@/lib/business-hours";
+import { withContactLock } from "@/lib/inbox/contact-lock";
 import type { BusinessHours } from "@/db/schema";
 
 export type Assignee = { id: string; name: string; role: string };
@@ -70,12 +71,29 @@ export async function resolveInboundAssignment(
     if (inTeam.length) candidateIds = inTeam;
   }
 
-  const { assigneeId, nextCursor } = pickAssignee(settings.mode, candidateIds, settings.rrCursor, settings.fixedUserId);
-  if (settings.mode === "round_robin") {
-    await db
-      .insert(assignmentSettings)
-      .values({ companyId, mode: settings.mode, fixedUserId: settings.fixedUserId, rrCursor: nextCursor })
-      .onConflictDoUpdate({ target: assignmentSettings.companyId, set: { rrCursor: nextCursor, updatedAt: new Date() } });
+  // round_robin: o rrCursor é um contador read-modify-write. Sem serialização, duas
+  // mensagens de entrada concorrentes (webhook at-least-once da Meta, ou dois pacientes
+  // ao mesmo tempo) liam o MESMO cursor, atribuíam ao MESMO atendente e avançavam o
+  // cursor só +1 — quebrando o rodízio (um recebe em dobro, o próximo é pulado).
+  // Serializa leitura+decisão+escrita por empresa (advisory lock), relendo o cursor
+  // committed SOB a trava, para cada entrada concorrente ver o avanço da anterior.
+  // manual/fixed não tocam o cursor e dispensam a trava.
+  if (settings.mode === "round_robin" && candidateIds.length > 0) {
+    return await withContactLock(companyId, "assignment", async (tx) => {
+      const [cur] = await tx
+        .select({ rrCursor: assignmentSettings.rrCursor })
+        .from(assignmentSettings)
+        .where(eq(assignmentSettings.companyId, companyId))
+        .limit(1);
+      const cursor = cur?.rrCursor ?? settings.rrCursor;
+      const { assigneeId, nextCursor } = pickAssignee("round_robin", candidateIds, cursor, settings.fixedUserId);
+      await tx
+        .insert(assignmentSettings)
+        .values({ companyId, mode: settings.mode, fixedUserId: settings.fixedUserId, rrCursor: nextCursor })
+        .onConflictDoUpdate({ target: assignmentSettings.companyId, set: { rrCursor: nextCursor, updatedAt: new Date() } });
+      return { assigneeId, assignedTeamId: teamId ?? null };
+    });
   }
+  const { assigneeId } = pickAssignee(settings.mode, candidateIds, settings.rrCursor, settings.fixedUserId);
   return { assigneeId, assignedTeamId: teamId ?? null };
 }

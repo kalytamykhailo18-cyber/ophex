@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
+import { csvCell } from "@/lib/csv";
 import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
@@ -18,7 +19,6 @@ export async function GET(req: Request) {
     return new Response("Acesso negado.", { status: 403 });
   }
   const kind = new URL(req.url).searchParams.get("kind") === "ap" ? "ap" : "ar";
-  const csvCell = (v: string | number | null | undefined) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const reais = (cents: number) => (cents / 100).toFixed(2).replace(".", ",");
 
   let header: string[];
@@ -52,6 +52,6 @@ export async function GET(req: Request) {
   const csv = "﻿" + [header.map(csvCell).join(";"), ...lines].join("\r\n");
   return new Response(csv, {
     status: 200,
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${kind === "ap" ? "contas-a-pagar" : "recebiveis"}.csv"` },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": `attachment; filename="${kind === "ap" ? "contas-a-pagar" : "recebiveis"}.csv"` },
   });
 }

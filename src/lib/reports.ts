@@ -3,6 +3,7 @@
 // declara a capability dos dados), honra o vínculo de clínica, e todo número diz
 // seu período. O registro alimenta a home (13.1) e o gating por papel.
 import type { Capability } from "@/lib/rbac";
+import { saoPauloMonthStart, saoPauloYearStart } from "@/lib/tz";
 
 export type ReportCategoryKey = "comercial" | "financeiro" | "agenda" | "ia" | "clinico" | "equipe";
 
@@ -143,9 +144,12 @@ export function rangeToDates(key: string, now: Date = new Date()): { start: Date
     case "90d":
       return { start: new Date(now.getTime() - 90 * 86400000), end, partial: false };
     case "mtd":
-      return { start: new Date(now.getFullYear(), now.getMonth(), 1), end, partial: true };
+      // Início do mês/ano no fuso da clínica (Brasília), não no do servidor (UTC):
+      // senão "Mês atual"/"Ano atual" incluíam ~3h do período SP anterior perto da
+      // virada, divergindo do bucketing SP do reports-server (ymInSaoPaulo).
+      return { start: saoPauloMonthStart(now), end, partial: true };
     case "ytd":
-      return { start: new Date(now.getFullYear(), 0, 1), end, partial: true };
+      return { start: saoPauloYearStart(now), end, partial: true };
     case "all":
       return { start: null, end, partial: false };
     case "30d":

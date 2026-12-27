@@ -67,7 +67,7 @@ export default function DiagnosisPicker({ encounterId }: { encounterId: string }
         </form>
       ) : null}
 
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
     </div>
   );
 }

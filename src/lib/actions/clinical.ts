@@ -12,6 +12,24 @@ import type { CurrentUser } from "@/lib/auth";
 
 export type ClinicalState = { error?: string; ok?: boolean } | undefined;
 
+// onset_date/started_on são colunas `date` do Postgres, que REJEITA uma data
+// impossível ('2026-02-30'::date estoura). Os schemas tratavam a data como string
+// livre, então um valor malformado/impossível (submit forjado, formato BR, navegador
+// fora do padrão) derrubava o insert com 500 em vez de um erro amigável. Valida o
+// calendário por round-trip em UTC (mesmo critério de import normDate / custom-fields).
+function isCalendarDate(v: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) return false;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+const optionalCalendarDate = z
+  .string()
+  .trim()
+  .optional()
+  .refine((v) => v == null || v === "" || isCalendarDate(v), { message: "Data inválida. Use o formato AAAA-MM-DD." });
+
 // Autoria clínica é só do médico (spec 8.1/8.2: "doctor only to create"; nem o
 // dono escreve no prontuário). Visualização é mais ampla e é tratada na página.
 async function requireClinicalAuthor(): Promise<CurrentUser> {
@@ -44,7 +62,7 @@ const problemSchema = z.object({
   patientId: z.string().uuid(),
   code: z.string().optional(),
   label: z.string().min(1, "Descreva o problema ou condição."),
-  onsetDate: z.string().optional(),
+  onsetDate: optionalCalendarDate,
   note: z.string().optional(),
 });
 
@@ -117,10 +135,20 @@ export async function toggleProblem(formData: FormData): Promise<void> {
   if (!row) return;
 
   const nextStatus = row.status === "active" ? "resolved" : "active";
-  await db
+  // Transição condicionada ao status OBSERVADO (eq status + RETURNING): o status lido
+  // acima é anterior à escrita. Sem isto, dois cliques (ou duas abas) recomputavam a
+  // mesma transição e gravavam DUAS trilhas de auditoria clínica para uma única
+  // mudança; sob corrida, podiam até alternar o estado duas vezes. Só o vencedor da
+  // transição escreve e audita — mesmo padrão dos toggles gated do app (INC621).
+  const flipped = await db
     .update(problems)
     .set({ status: nextStatus, resolvedAt: nextStatus === "resolved" ? new Date() : null })
-    .where(eq(problems.id, row.id));
+    .where(and(eq(problems.id, row.id), eq(problems.status, row.status)))
+    .returning({ id: problems.id });
+  if (flipped.length === 0) {
+    revalidatePatient(row.patientId);
+    return;
+  }
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
@@ -141,7 +169,7 @@ const medicationSchema = z.object({
   name: z.string().min(1, "Informe o medicamento."),
   dose: z.string().optional(),
   frequency: z.string().optional(),
-  startedOn: z.string().optional(),
+  startedOn: optionalCalendarDate,
   note: z.string().optional(),
 });
 
@@ -211,10 +239,18 @@ export async function toggleMedication(formData: FormData): Promise<void> {
   if (!row) return;
 
   const nextStatus = row.status === "current" ? "stopped" : "current";
-  await db
+  // Transição condicionada ao status OBSERVADO (eq status + RETURNING), igual ao
+  // toggleProblem: só o vencedor da transição escreve e audita, sem trilha dupla de
+  // "Suspendeu/Retomou a medicação" num reenvio nem alternância sob corrida.
+  const flipped = await db
     .update(medications)
     .set({ status: nextStatus, stoppedAt: nextStatus === "stopped" ? new Date() : null })
-    .where(eq(medications.id, row.id));
+    .where(and(eq(medications.id, row.id), eq(medications.status, row.status)))
+    .returning({ id: medications.id });
+  if (flipped.length === 0) {
+    revalidatePatient(row.patientId);
+    return;
+  }
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },

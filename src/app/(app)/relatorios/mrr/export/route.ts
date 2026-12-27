@@ -1,4 +1,5 @@
 import { getCurrentUser } from "@/lib/auth";
+import { csvCell } from "@/lib/csv";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
 import { recurringRevenue } from "@/lib/reports-server";
@@ -21,7 +22,6 @@ export async function GET(req: Request) {
 
   const { months, mrrRunRate, completeMonthsUsed, totalReceived, payingPatients, recurringPatients } = await recurringRevenue(user, { clinicFilter, monthsBack: 12 });
 
-  const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [["Seção", "Item", "Valor"].map(csvCell).join(";")];
   lines.push(["Resumo", `MRR estimado (média de ${completeMonthsUsed} meses fechados)`, brl(mrrRunRate)].map(csvCell).join(";"));
   lines.push(["Resumo", "Recebido (12 meses)", brl(totalReceived)].map(csvCell).join(";"));
@@ -34,6 +34,6 @@ export async function GET(req: Request) {
   const csv = "﻿" + lines.join("\r\n");
   return new Response(csv, {
     status: 200,
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="receita-recorrente.csv"' },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="receita-recorrente.csv"' },
   });
 }

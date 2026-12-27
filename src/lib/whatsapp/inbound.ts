@@ -1,8 +1,9 @@
 import "server-only";
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { whatsappChannels, waConversations, waMessages, patients, clinics } from "@/db/schema";
 import { resolveInboundAssignment } from "@/lib/assignment-server";
+import { withContactLock, type ContactTx } from "@/lib/inbox/contact-lock";
 
 // Recebe os webhooks da WhatsApp Cloud API (Meta). No modo sandbox, o mesmo
 // formato é postado por um endpoint de teste no DEV; no modo live, é a Meta quem
@@ -13,10 +14,24 @@ export type WebhookChannel = typeof whatsappChannels.$inferSelect;
 const digits = (s: string | null | undefined) => (s ?? "").replace(/\D+/g, "");
 const last8 = (s: string) => digits(s).slice(-8);
 
+// channelId vem do path da URL. whatsappChannels.id é uma coluna uuid, então um
+// valor não-UUID (scanner/requisição forjada contra o caminho do webhook) faria
+// o Postgres lançar "invalid input syntax for type uuid" -> 500 não tratado
+// (resolveWebhookChannel roda fora do try/catch do GET/POST), em vez do 404 limpo
+// de "canal desconhecido". Validamos o formato antes de consultar: a Meta sempre
+// chama com o nosso UUID, logo isto só filtra lixo. (Mesmo padrão do Asaas, INC494.)
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function resolveWebhookChannel(channelId: string): Promise<WebhookChannel | null> {
-  if (!channelId) return null;
+  if (!channelId || !UUID_RE.test(channelId)) return null;
   const rows = await db.select().from(whatsappChannels).where(eq(whatsappChannels.id, channelId)).limit(1);
-  return rows[0] ?? null;
+  const row = rows[0];
+  // Paridade com Asaas/Instagram/Gmail: um canal DESCONECTADO não processa
+  // entrada. Sem isso, um canal removido/nunca-conectado ainda aceitaria webhooks
+  // (disparando IA/cobrança). pending/connected/error seguem processando (um
+  // recibo real não deve sumir por uma falha de health-check), como nos outros.
+  if (!row || row.status === "not_connected") return null;
+  return row;
 }
 
 // Handshake de verificação do webhook (GET). A Meta envia hub.verify_token; só
@@ -46,14 +61,21 @@ async function clinicForChannel(channel: WebhookChannel): Promise<string> {
 }
 
 // Acha o contato (paciente) da empresa cujo telefone bate pelos últimos 8 dígitos.
-async function matchPatient(companyId: string, phone: string) {
+// A correspondência por 8 dígitos é leniente de propósito (tolera o 9º dígito e o
+// código do país 55). Se DOIS pacientes colidirem nesse sufixo (ex.: mesmo número
+// em DDDs diferentes), NÃO adivinha: atribuir a mensagem ao paciente errado
+// vazaria a conversa no histórico de outro. Na ambiguidade deixa sem vínculo (a
+// conversa é criada só com o telefone; um humano vincula no inbox) — mais seguro
+// do que vincular errado. Correspondência única segue exatamente como antes.
+async function matchPatient(companyId: string, phone: string, exec: ContactTx | typeof db = db) {
   const want = last8(phone);
   if (want.length < 6) return null;
-  const rows = await db
+  const rows = await exec
     .select({ id: patients.id, name: patients.name, phone: patients.phone })
     .from(patients)
     .where(and(eq(patients.companyId, companyId), isNotNull(patients.phone)));
-  return rows.find((p) => last8(p.phone ?? "") === want) ?? null;
+  const matches = rows.filter((p) => last8(p.phone ?? "") === want);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 type MediaKind = "text" | "image" | "audio" | "document";
@@ -110,47 +132,63 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
       for (const m of value.messages ?? []) {
         const from = digits(m.from);
         if (!from) continue;
+        // Idempotência (webhook at-least-once): a Meta reentrega o mesmo evento em
+        // timeouts/retentativas. Reprocessar dispararia de novo os efeitos REAIS
+        // abaixo (campanha/opt-out, confirmação de lembrete, agente de IA e chatbot
+        // de menu, que executam ferramentas de backend como agendar e cobrar). O
+        // wamid (m.id) é único e global; se já há uma mensagem de ENTRADA com esse
+        // id nesta empresa, a reentrega é um no-op. (Mesma defesa do webhook Asaas.)
+        if (m.id) {
+          const dup = await db
+            .select({ id: waMessages.id })
+            .from(waMessages)
+            .where(and(eq(waMessages.companyId, channel.companyId), eq(waMessages.providerMessageId, m.id), eq(waMessages.direction, "in")))
+            .limit(1);
+          if (dup[0]) continue;
+        }
         const profileName = value.contacts?.find((c) => digits(c.wa_id) === from)?.profile?.name;
         const info = describe(m);
 
-        // Conversa existente (mesma empresa + telefone) ou nova.
-        const existing = await db
-          .select()
-          .from(waConversations)
-          .where(and(eq(waConversations.companyId, channel.companyId), eq(waConversations.phone, from)))
-          .limit(1);
-
-        let conversationId: string;
-        let convPatientId: string | null;
-        let convContactName: string;
-        let isNewConversation = false;
-        // Paciente "de retorno" = contato que já existia (casado por telefone),
-        // mesmo que esta seja a primeira conversa no WhatsApp (§4.3).
-        let convReturning = false;
-        // Atendimento humano assumido (§6.3): se true, a IA não responde.
-        let convAiPaused = false;
         const now = new Date();
         const windowExpiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
-        if (existing[0]) {
-          conversationId = existing[0].id;
-          convPatientId = existing[0].patientId;
-          convContactName = existing[0].contactName;
-          convReturning = true;
-          convAiPaused = existing[0].aiPaused ?? false;
-          await db
-            .update(waConversations)
-            .set({ lastMessageAt: now, unread: true, status: "open", windowExpiresAt, channelId: existing[0].channelId ?? channel.id })
-            .where(eq(waConversations.id, conversationId));
-        } else {
+        // Resolve o contato + a conversa sob o advisory lock por (empresa,
+        // telefone): duas mensagens concorrentes do MESMO contato novo não criam
+        // dois leads nem duas conversas (o 2o pedido espera e reaproveita a linha).
+        // Só o re-check + os inserts ficam no lock; a mensagem e o restante abaixo
+        // rodam fora.
+        const resolved = await withContactLock(channel.companyId, `wa:${from}`, async (tx) => {
+          const existing = await tx
+            .select()
+            .from(waConversations)
+            .where(and(eq(waConversations.companyId, channel.companyId), eq(waConversations.phone, from)))
+            .limit(1);
+          if (existing[0]) {
+            await tx
+              .update(waConversations)
+              .set({ lastMessageAt: now, unread: true, status: "open", windowExpiresAt, channelId: existing[0].channelId ?? channel.id, snoozedUntil: null })
+              .where(eq(waConversations.id, existing[0].id));
+            return {
+              conversationId: existing[0].id,
+              convPatientId: existing[0].patientId,
+              convContactName: existing[0].contactName,
+              isNewConversation: false,
+              // Paciente "de retorno" = contato que já existia (casado por telefone),
+              // mesmo que esta seja a primeira conversa no WhatsApp (§4.3).
+              convReturning: true,
+              // Atendimento humano assumido (§6.3): se true, a IA não responde.
+              convAiPaused: existing[0].aiPaused ?? false,
+              // A conversa já existia: nenhum lead nasceu agora (sem conversão Lead).
+              isNewLead: false,
+            };
+          }
           // Contato (§5.1/§5.4): casa pelo telefone com um paciente existente ou,
           // se não houver, cria um contato (lead) — sem duplicar.
-          const pat = await matchPatient(channel.companyId, from);
+          const pat = await matchPatient(channel.companyId, from, tx);
           let patientId = pat?.id ?? null;
-          convReturning = !!pat;
           const contactName = pat?.name ?? profileName?.trim() ?? from;
           if (!patientId) {
-            const [createdPatient] = await db
+            const [createdPatient] = await tx
               .insert(patients)
               .values({ companyId: channel.companyId, clinicId, name: contactName, phone: from, stage: "lead", source: "WhatsApp" })
               .returning({ id: patients.id });
@@ -163,7 +201,7 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
             clinicInfo,
             { businessTeamId: channel.businessTeamId, afterTeamId: channel.afterTeamId },
           );
-          const [conv] = await db
+          const [conv] = await tx
             .insert(waConversations)
             .values({
               companyId: channel.companyId,
@@ -179,25 +217,62 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
               windowExpiresAt,
             })
             .returning({ id: waConversations.id });
-          conversationId = conv.id;
-          convPatientId = patientId;
-          convContactName = contactName;
-          isNewConversation = true;
+          return {
+            conversationId: conv.id,
+            convPatientId: patientId,
+            convContactName: contactName,
+            isNewConversation: true,
+            convReturning: !!pat,
+            convAiPaused: false,
+            // Lead novo = contato criado agora (não casou com paciente existente).
+            isNewLead: !pat,
+          };
+        });
+        const conversationId = resolved.conversationId;
+        const convPatientId = resolved.convPatientId;
+        const convContactName = resolved.convContactName;
+        const isNewConversation = resolved.isNewConversation;
+        const convReturning = resolved.convReturning;
+        const convAiPaused = resolved.convAiPaused;
+
+        // Fase 7 §1.5: um lead novo vindo do WhatsApp (ex.: anúncio click-to-WhatsApp)
+        // é uma conversão Lead (CAPI) — paridade com Instagram/Gmail, que já emitiam.
+        // Fora do lock (efeito externo) e só quando o contato nasceu agora; o flag
+        // isNewLead vem decidido DENTRO do lock, então uma reentrega concorrente não
+        // o redispara. enqueueCapiEvent respeita consentimento e é best-effort.
+        if (resolved.isNewLead && convPatientId) {
+          try {
+            const { enqueueCapiEvent } = await import("@/lib/marketing/capi");
+            await enqueueCapiEvent(channel.companyId, { eventName: "Lead", patientId: convPatientId, sourceType: "contact", sourceId: convPatientId });
+          } catch { /* silencioso */ }
         }
 
-        await db.insert(waMessages).values({
-          companyId: channel.companyId,
-          conversationId,
-          channelId: channel.id,
-          direction: "in",
-          kind: info.kind,
-          body: info.body,
-          mediaUrl: null,
-          mediaType: info.mediaType,
-          fileName: info.fileName,
-          providerMessageId: m.id ?? null,
-          status: "delivered",
-        });
+        // Claim atômico de idempotência: a checagem de wamid acima só blinda a
+        // reentrega SEQUENCIAL; numa reentrega CONCORRENTE os dois passam por ela
+        // (ambos leem "não existe") e, sem isso, os dois inseririam a mensagem e
+        // redisparariam os efeitos REAIS (IA/cobrança/lembrete/campanha). O insert
+        // vira a trava: onConflictDoNothing contra o índice único parcial do
+        // inbound (empresa, wamid). Só quem de fato inseriu (RETURNING com linha)
+        // segue para os efeitos; a reentrega perdedora é no-op. Entradas sem wamid
+        // (m.id nulo) não colidem no índice (predicado exige NOT NULL) e seguem.
+        const inserted = await db
+          .insert(waMessages)
+          .values({
+            companyId: channel.companyId,
+            conversationId,
+            channelId: channel.id,
+            direction: "in",
+            kind: info.kind,
+            body: info.body,
+            mediaUrl: null,
+            mediaType: info.mediaType,
+            fileName: info.fileName,
+            providerMessageId: m.id ?? null,
+            status: "delivered",
+          })
+          .onConflictDoNothing({ target: [waMessages.companyId, waMessages.providerMessageId], where: sql`direction = 'in' AND provider_message_id IS NOT NULL` })
+          .returning({ id: waMessages.id });
+        if (inserted.length === 0) continue;
         messages++;
 
         // Confirmação com um toque do lembrete (§5 §2.2): uma resposta curta
@@ -260,16 +335,27 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
       }
 
       // --- Recibos de entrega -------------------------------------------
+      // Os recibos da Meta NAO chegam em ordem (reentrega/retry): um
+      // "delivered" tardio pode chegar depois do "read". A gravacao e
+      // monotonica por rank de progresso (sent<delivered<read); so avanca,
+      // nunca rebaixa, para a bolha nao voltar de "Lida" para "Entregue".
+      // "failed" so se aplica enquanto a mensagem ainda nao foi entregue/lida.
+      const progressRank = sql`(case ${waMessages.status} when 'read' then 3 when 'delivered' then 2 when 'sent' then 1 when 'failed' then 1 else 0 end)`;
       for (const s of value.statuses ?? []) {
         if (!s.id || !s.status) continue;
         const status = ["sent", "delivered", "read", "failed"].includes(s.status) ? s.status : null;
         if (!status) continue;
         const detail = status === "failed" ? s.errors?.[0]?.message ?? s.errors?.[0]?.title ?? "Falha na entrega." : null;
-        await db
+        const advanceGuard =
+          status === "failed"
+            ? sql`${progressRank} < 2`
+            : sql`${progressRank} < ${status === "read" ? 3 : status === "delivered" ? 2 : 1}`;
+        const updated = await db
           .update(waMessages)
           .set({ status: status as "sent" | "delivered" | "read" | "failed", statusDetail: detail })
-          .where(and(eq(waMessages.companyId, channel.companyId), eq(waMessages.providerMessageId, s.id)));
-        statuses++;
+          .where(and(eq(waMessages.companyId, channel.companyId), eq(waMessages.providerMessageId, s.id), advanceGuard))
+          .returning({ id: waMessages.id });
+        if (updated.length > 0) statuses++;
       }
     }
   }

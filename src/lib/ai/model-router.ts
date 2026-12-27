@@ -26,10 +26,10 @@ export type ModelSpec = {
 // Catálogo multi-provedor. Valores ilustrativos de operação (não a tabela do
 // provedor); o que importa é a ordenação por custo dentro de cada capacidade.
 export const MODEL_CATALOG: ModelSpec[] = [
-  { provider: "google", model: "gemini-1.5-flash-8b", maxTier: "economical", costCents: 1 },
+  { provider: "google", model: "gemini-flash-lite-latest", maxTier: "economical", costCents: 1 },
   { provider: "openai", model: "gpt-4o-mini", maxTier: "balanced", costCents: 2 },
-  { provider: "google", model: "gemini-1.5-flash", maxTier: "balanced", costCents: 3 },
-  { provider: "google", model: "gemini-1.5-pro", maxTier: "highest", costCents: 12 },
+  { provider: "google", model: "gemini-flash-latest", maxTier: "balanced", costCents: 3 },
+  { provider: "google", model: "gemini-pro-latest", maxTier: "highest", costCents: 12 },
   { provider: "openai", model: "gpt-4o", maxTier: "highest", costCents: 15 },
 ];
 

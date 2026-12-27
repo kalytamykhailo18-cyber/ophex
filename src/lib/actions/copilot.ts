@@ -1,7 +1,7 @@
 "use server";
 
 import { requireUser, assertCap } from "@/lib/guard";
-import { hasCap } from "@/lib/rbac";
+import { isClinicalRole } from "@/lib/referrals";
 import { logAudit } from "@/lib/audit";
 import {
   copilotSearch,
@@ -24,7 +24,11 @@ export async function copilotSearchAction(query: string): Promise<CopilotSearchR
   const user = await requireUser();
   // §8.1/§8.5: buscar paciente/prontuário exige acesso a pacientes.
   await assertCap(user, "patients.view");
-  const clinicalAllowed = hasCap(user.capabilities, "patients.view");
+  // O diagnóstico (Dx) nos resultados é conteúdo clínico: só aparece para papéis
+  // com acesso clínico (médico/admin/dono), igual ao que o prontuário mostra
+  // (canViewClinical). Antes vinha de hasCap("patients.view"), que a recepção e o
+  // gerente também têm, vazando o Dx a quem o prontuário esconde o conteúdo clínico.
+  const clinicalAllowed = isClinicalRole(user.role);
   const matches = await copilotSearch(user, clinicalAllowed, query);
   return { ok: true, matches };
 }
@@ -43,8 +47,14 @@ export type CopilotSummaryResult = { ok: boolean; error?: string; summary?: Copi
 
 export async function copilotRecordSummaryAction(patientId: string): Promise<CopilotSummaryResult> {
   const user = await requireUser();
-  // §8.3: resumo do prontuário exige acesso clínico.
+  // §8.3: resumo do prontuário exige acesso clínico — médico, admin ou dono,
+  // o mesmo gate (canViewClinical) que o prontuário aplica. A recepção e o
+  // gerente têm patients.view (entram na ficha), mas veem a versão restrita, sem
+  // conteúdo clínico; o copiloto não pode entregar o que o prontuário esconde.
   await assertCap(user, "patients.view");
+  if (!isClinicalRole(user.role)) {
+    return { ok: false, error: "Resumo do prontuário disponível apenas para quem tem acesso clínico (médico, administrador ou dono)." };
+  }
   const summary = await copilotRecordSummary(user, patientId);
   if (!summary) return { ok: false, error: "Prontuário fora do seu acesso ou contato anonimizado." };
   // Exceção de nota clínica registrada: todo acesso ao conteúdo do prontuário pelo

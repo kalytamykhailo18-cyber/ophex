@@ -6,6 +6,7 @@
 // cliente), para refletir exatamente quem o disparo alcançaria hoje.
 import { useActionState } from "react";
 import { previewSegmentAction, saveSegment, type PreviewState } from "@/lib/actions/segments";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import type { SegmentDef } from "@/lib/segments";
 
 type Opt = { key: string; label: string };
@@ -125,6 +126,15 @@ export default function SegmentForm({
               <option value="email">Tem e-mail</option>
             </select>
           </div>
+          <div>
+            <span className="label">Aniversário</span>
+            <select name="birthday" defaultValue={def.birthday ?? ""} className="select" data-birthday-select>
+              <option value="">Sem filtro</option>
+              <option value="this_month">Faz aniversário este mês</option>
+              <option value="today">Faz aniversário hoje</option>
+            </select>
+            <p className="mt-1 text-xs text-faint">Usa a data de nascimento do contato (contatos sem data não entram).</p>
+          </div>
         </div>
 
         {customFields.length > 0 ? (
@@ -150,9 +160,9 @@ export default function SegmentForm({
         <button type="submit" formNoValidate className="btn btn-outline" disabled={pending}>
           {pending ? "Calculando..." : "Pré-visualizar contagem"}
         </button>
-        <button type="submit" formAction={saveSegment} className="btn btn-primary">
+        <SubmitButton formAction={saveSegment} className="btn btn-primary">
           {initial?.id ? "Salvar alterações" : "Salvar público"}
-        </button>
+        </SubmitButton>
         {state.error ? <span className="text-sm text-danger">{state.error}</span> : null}
         {!state.error && !state.empty ? (
           <span className="badge badge-info" data-testid="preview-count">{state.count} contato(s) neste público</span>

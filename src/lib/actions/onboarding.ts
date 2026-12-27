@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
@@ -9,6 +9,7 @@ import { companies, clinics, users, services, availabilityRules } from "@/db/sch
 import { requireUser, assertCap } from "@/lib/guard";
 import { hashPassword } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
+import { seatCheck, underSeatCap } from "@/lib/entitlements";
 import { isSpecialty, specialtyByKey, TOTAL_ONBOARDING_STEPS } from "@/lib/onboarding";
 
 export type OnbState = { error?: string; ok?: boolean } | undefined;
@@ -100,18 +101,41 @@ export async function addUserStep(_prev: OnbState, formData: FormData): Promise<
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
+  // Limite de assentos do plano, igual ao roles.ts createUser (Fase 7 §6.2): sem
+  // esta checagem, o onboarding era um caminho de criação de usuário SEM teto — uma
+  // empresa recém-criada adicionava usuários acima do plano e os mantinha depois.
+  const seat = await seatCheck(user.companyId);
+  if (!seat.ok) {
+    await logAudit(user, { action: "plan.seat_blocked", targetType: "subscription", targetLabel: "usuarios", detail: `Tentou adicionar usuário acima do limite do plano no onboarding (${seat.used}/${seat.limit}).` });
+    return { error: seat.message };
+  }
+
   const clinicId = await firstClinicId(user.companyId);
+  const passwordHash = await hashPassword(parsed.data.password);
+  // Consome o assento SOB a trava com recontagem (igual ao roles.ts createUser): a
+  // pré-checagem seatCheck acima é read-then-act — sem a trava, dois adds concorrentes
+  // no onboarding (ou onboarding + roles.ts) passavam ambos pelo teto e a empresa
+  // ficava acima do limite do plano. A violação do índice único de e-mail propaga
+  // para FORA da transação (aborta) e é tratada aqui.
+  let seatOver = false;
   try {
-    await db.insert(users).values({
-      companyId: user.companyId,
-      clinicId: parsed.data.role === "doctor" || parsed.data.role === "secretary" ? clinicId : null,
-      name: parsed.data.name,
-      email: parsed.data.email,
-      passwordHash: await hashPassword(parsed.data.password),
-      role: parsed.data.role,
+    seatOver = await underSeatCap(user.companyId, seat.limit, async (tx) => {
+      await tx.insert(users).values({
+        companyId: user.companyId,
+        clinicId: parsed.data.role === "doctor" || parsed.data.role === "secretary" ? clinicId : null,
+        name: parsed.data.name,
+        email: parsed.data.email,
+        passwordHash,
+        role: parsed.data.role,
+      });
     });
   } catch {
     return { error: "Já existe uma conta com esse e-mail." };
+  }
+  if (seatOver) {
+    const s = await seatCheck(user.companyId);
+    await logAudit(user, { action: "plan.seat_blocked", targetType: "subscription", targetLabel: "usuarios", detail: `Tentou adicionar usuário acima do limite do plano no onboarding (${s.used}/${s.limit}).` });
+    return { error: s.message ?? "Limite de usuários do plano atingido." };
   }
   await logAudit(user, {
     action: "user.create",
@@ -180,6 +204,14 @@ export async function addProfessionalStep(_prev: OnbState, formData: FormData): 
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
+  // Limite de assentos do plano, igual ao roles.ts/addUserStep: o profissional
+  // também é um usuário ativo, então o onboarding não pode criá-lo acima do teto.
+  const seat = await seatCheck(user.companyId);
+  if (!seat.ok) {
+    await logAudit(user, { action: "plan.seat_blocked", targetType: "subscription", targetLabel: "usuarios", detail: `Tentou adicionar profissional acima do limite do plano no onboarding (${seat.used}/${seat.limit}).` });
+    return { error: seat.message };
+  }
+
   const clinicId = await firstClinicId(user.companyId);
   if (!clinicId) return { error: "Nenhuma clínica encontrada." };
 
@@ -194,23 +226,36 @@ export async function addProfessionalStep(_prev: OnbState, formData: FormData): 
     }
   }
 
-  let doctorId: string;
+  const passwordHash = await hashPassword(parsed.data.password);
+  // Consome o assento SOB a trava com recontagem (igual ao roles.ts createUser /
+  // addUserStep): um profissional também é um usuário ativo, então dois adds
+  // concorrentes não podem furar o teto do plano. O doctorId é capturado de dentro
+  // da transação; a janela de disponibilidade (que não consome assento) entra depois.
+  let doctorId: string | null = null;
+  let seatOver = false;
   try {
-    const [doc] = await db
-      .insert(users)
-      .values({
-        companyId: user.companyId,
-        clinicId,
-        name: parsed.data.name,
-        email: parsed.data.email,
-        passwordHash: await hashPassword(parsed.data.password),
-        role: "doctor",
-        specialty: parsed.data.specialty || null,
-      })
-      .returning({ id: users.id });
-    doctorId = doc.id;
+    seatOver = await underSeatCap(user.companyId, seat.limit, async (tx) => {
+      const [doc] = await tx
+        .insert(users)
+        .values({
+          companyId: user.companyId,
+          clinicId,
+          name: parsed.data.name,
+          email: parsed.data.email,
+          passwordHash,
+          role: "doctor",
+          specialty: parsed.data.specialty || null,
+        })
+        .returning({ id: users.id });
+      doctorId = doc.id;
+    });
   } catch {
     return { error: "Já existe uma conta com esse e-mail." };
+  }
+  if (seatOver || !doctorId) {
+    const s = await seatCheck(user.companyId);
+    await logAudit(user, { action: "plan.seat_blocked", targetType: "subscription", targetLabel: "usuarios", detail: `Tentou adicionar profissional acima do limite do plano no onboarding (${s.used}/${s.limit}).` });
+    return { error: s.message ?? "Limite de usuários do plano atingido." };
   }
 
   if (startMin != null && endMin != null) {
@@ -218,7 +263,7 @@ export async function addProfessionalStep(_prev: OnbState, formData: FormData): 
       [1, 2, 3, 4, 5].map((weekday) => ({
         companyId: user.companyId,
         clinicId,
-        doctorId,
+        doctorId: doctorId!, // garantido não-nulo pelo guard acima (seatOver || !doctorId)
         weekday,
         startMinute: startMin!,
         endMinute: endMin!,
@@ -249,6 +294,21 @@ export async function goToStep(formData: FormData): Promise<void> {
 export async function finishOnboarding(_formData?: FormData): Promise<void> {
   const user = await requireOnboarder();
 
+  // Conclusão ATÔMICA só-uma-vez: marca onboardingCompletedAt condicionado a ainda
+  // estar NULL (RETURNING). A página de onboarding já redireciona quem concluiu
+  // para o dashboard, então esta é a rede de segurança para um POST
+  // repetido/forjado desta ação: sem ela, reconcluir (a) RESSEMEARIA o modelo de
+  // serviços da especialidade se a empresa tivesse apagado todos os seus serviços
+  // (count voltaria a 0), fazendo serviços reaparecerem do nada; (b) sobrescreveria
+  // a data ORIGINAL de conclusão (perdendo o quando real); e (c) gravaria um 2o
+  // evento "company.onboarded" na auditoria. Só a primeira conclusão segue adiante.
+  const claimed = await db
+    .update(companies)
+    .set({ onboardingCompletedAt: new Date(), onboardingStep: TOTAL_ONBOARDING_STEPS })
+    .where(and(eq(companies.id, user.companyId), isNull(companies.onboardingCompletedAt)))
+    .returning({ specialty: companies.specialty });
+  if (!claimed[0]) redirect("/dashboard"); // já concluído: no-op idempotente
+
   // Modelo inicial por especialidade: aplica os serviços sugeridos apenas se a
   // empresa ainda não tem nenhum serviço (idempotente — reconcluir não duplica).
   const existing = await db
@@ -257,12 +317,7 @@ export async function finishOnboarding(_formData?: FormData): Promise<void> {
     .where(eq(services.companyId, user.companyId));
   const count = Number(existing[0]?.n ?? 0);
 
-  const cRow = await db
-    .select({ specialty: companies.specialty })
-    .from(companies)
-    .where(eq(companies.id, user.companyId))
-    .limit(1);
-  const spec = specialtyByKey(cRow[0]?.specialty);
+  const spec = specialtyByKey(claimed[0].specialty);
 
   if (count === 0 && spec) {
     await db.insert(services).values(
@@ -274,11 +329,6 @@ export async function finishOnboarding(_formData?: FormData): Promise<void> {
       })),
     );
   }
-
-  await db
-    .update(companies)
-    .set({ onboardingCompletedAt: new Date(), onboardingStep: TOTAL_ONBOARDING_STEPS })
-    .where(eq(companies.id, user.companyId));
 
   await logAudit(user, {
     action: "company.onboarded",

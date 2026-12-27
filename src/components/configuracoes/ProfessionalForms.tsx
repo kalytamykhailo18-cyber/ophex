@@ -1,8 +1,11 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { updateProfessional, deactivateProfessional, type ProfState } from "@/lib/actions/professionals";
-import { IconCheck } from "@/components/icons";
+import { useToast } from "@/components/ui/Toast";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
+import { useUnsavedGuard } from "@/components/ui/UnsavedGuard";
 
 type Opt = { id: string; name: string };
 
@@ -23,11 +26,21 @@ export function ProfessionalForm({
   services: Opt[];
   assigned: string[];
 }) {
-  const [state, action, pending] = useActionState<ProfState, FormData>(updateProfessional, undefined);
+  const [state, action] = useActionState<ProfState, FormData>(updateProfessional, undefined);
   const assignedSet = new Set(assigned);
+  const toast = useToast();
+  const lastShown = useRef<ProfState>(undefined);
+  const [dirty, setDirty] = useState(false);
+  useUnsavedGuard(dirty);
+  useEffect(() => {
+    if (!state || state === lastShown.current) return;
+    lastShown.current = state;
+    if (state.ok) { toast.success("Perfil do profissional salvo."); setDirty(false); }
+    else if (state.error) toast.error(state.error);
+  }, [state, toast]);
 
   return (
-    <form action={action} className="space-y-3">
+    <form action={action} onChange={() => { if (!dirty) setDirty(true); }} className="space-y-3">
       <input type="hidden" name="doctorId" value={doctorId} />
       <div className="grid gap-3 sm:grid-cols-3">
         <div>
@@ -60,9 +73,7 @@ export function ProfessionalForm({
         )}
       </div>
 
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
-      {state?.ok ? <p className="flex items-center gap-1.5 rounded-lg bg-success-50 px-3 py-2 text-sm text-success"><IconCheck className="h-4 w-4" /> Salvo.</p> : null}
-      <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Salvando..." : "Salvar perfil"}</button>
+      <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar perfil</SubmitButton>
     </form>
   );
 }
@@ -71,24 +82,31 @@ export function ProfessionalForm({
 // have them reassigned or cancelled first; the choice is explicit.
 export function ProfessionalDeactivate({ doctorId, futureCount, others }: { doctorId: string; futureCount: number; others: Opt[] }) {
   const [open, setOpen] = useState(false);
+  const { triggerRef, panelRef } = useRevealFocus<HTMLDivElement>(open, undefined, { focusPanel: true });
 
   if (futureCount === 0) {
     return (
       <form action={deactivateProfessional} className="inline">
         <input type="hidden" name="doctorId" value={doctorId} />
-        <button type="submit" className="btn btn-sm btn-ghost">Desativar</button>
+        <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Desativando...">Desativar</SubmitButton>
       </form>
     );
   }
 
   if (!open) {
     return (
-      <button type="button" onClick={() => setOpen(true)} className="btn btn-sm btn-ghost text-warn" title={`${futureCount} consulta(s) futura(s)`}>Desativar…</button>
+      <button ref={triggerRef} type="button" onClick={() => setOpen(true)} className="btn btn-sm btn-ghost text-warn" title={`${futureCount} consulta(s) futura(s)`}>Desativar…</button>
     );
   }
 
   return (
-    <div className="w-full rounded-lg border border-warn-50 bg-warn-50 p-3 text-sm">
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      role="group"
+      aria-label="Desativar profissional: há consultas futuras"
+      className="w-full rounded-lg border border-warn-50 bg-warn-50 p-3 text-sm outline-none"
+    >
       <p className="mb-2 text-warn">Há {futureCount} consulta(s) futura(s). Escolha o que fazer antes de desativar.</p>
       {others.length > 0 ? (
         <form action={deactivateProfessional} className="mb-2 flex flex-wrap items-end gap-2">
@@ -101,7 +119,7 @@ export function ProfessionalDeactivate({ doctorId, futureCount, others }: { doct
               {others.map((o) => (<option key={o.id} value={o.id}>{o.name}</option>))}
             </select>
           </div>
-          <button type="submit" className="btn btn-sm btn-outline">Reatribuir e desativar</button>
+          <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Reatribuindo...">Reatribuir e desativar</SubmitButton>
         </form>
       ) : (
         <p className="mb-2 text-xs text-faint">Não há outro profissional ativo para reatribuir.</p>
@@ -109,7 +127,7 @@ export function ProfessionalDeactivate({ doctorId, futureCount, others }: { doct
       <form action={deactivateProfessional} className="flex items-center gap-2">
         <input type="hidden" name="doctorId" value={doctorId} />
         <input type="hidden" name="mode" value="cancel" />
-        <button type="submit" className="btn btn-sm btn-danger-ghost">Cancelar consultas e desativar</button>
+        <SubmitButton className="btn btn-sm btn-danger-ghost" pendingLabel="Desativando...">Cancelar consultas e desativar</SubmitButton>
         <button type="button" onClick={() => setOpen(false)} className="text-xs text-faint hover:text-ink">Voltar</button>
       </form>
     </div>

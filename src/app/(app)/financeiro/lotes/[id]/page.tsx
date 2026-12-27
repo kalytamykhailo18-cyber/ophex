@@ -7,6 +7,9 @@ import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { brl } from "@/lib/format";
 import { markBatchSent, settleBatch, cancelBatch } from "@/lib/actions/tiss-batches";
 import PageHeader from "@/components/PageHeader";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSettleButton from "@/components/financeiro/ConfirmSettleButton";
 
 export const metadata = { title: "Lote de convênio" };
 
@@ -59,8 +62,7 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
 
   return (
     <div data-batch-detail data-batch-status={bt.status}>
-      <PageHeader title={`Lote nº ${bt.number}`} subtitle={`${bt.insurerName ?? ""} · ${bt.guideCount} guia(s)`}>
-        <Link href="/financeiro/lotes" className="btn btn-outline">Voltar aos lotes</Link>
+      <PageHeader backHref="/financeiro/lotes" backLabel="Voltar aos lotes" title={`Lote nº ${bt.number}`} subtitle={`${bt.insurerName ?? ""} · ${bt.guideCount} guia(s)`}>
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -94,7 +96,7 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
                   <td className="px-2 py-2 text-ink">{brl(g.totalCents)}</td>
                   <td className="px-2 py-2">
                     {canSettle ? (
-                      <input name={`paid_${g.id}`} type="number" min={0} step="0.01" defaultValue={(g.totalCents / 100).toFixed(2)} className="input input-sm w-28" data-batch-guide-paid />
+                      <input name={`paid_${g.id}`} type="number" min={0} step="0.01" defaultValue={(g.totalCents / 100).toFixed(2)} className="input input-sm w-28" data-batch-guide-paid data-billed={g.totalCents} />
                     ) : (
                       <span className="text-ink" data-batch-guide-paid-value>{g.settledCents == null ? "—" : brl(g.settledCents)}</span>
                     )}
@@ -107,7 +109,7 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
 
           {canSettle ? (
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
-              <button type="submit" className="btn btn-sm btn-primary" data-batch-settle>Conciliar pagamento</button>
+              <ConfirmSettleButton />
               <span className="text-xs text-faint">Informe o valor pago por guia (ou deixe o faturado para pagamento integral). A diferença vira glosa.</span>
             </div>
           ) : null}
@@ -118,19 +120,28 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
             {bt.status === "open" ? (
               <form action={markBatchSent}>
                 <input type="hidden" name="id" value={bt.id} />
-                <button type="submit" className="btn btn-sm btn-outline" data-batch-send>Marcar como enviado</button>
+                <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando..." data-batch-send>Marcar como enviado</SubmitButton>
               </form>
             ) : null}
-            <form action={cancelBatch}>
-              <input type="hidden" name="id" value={bt.id} />
-              <button type="submit" className="btn btn-sm btn-outline" data-batch-cancel>Cancelar lote</button>
-            </form>
+            <ConfirmSubmitButton
+              action={cancelBatch}
+              fields={{ id: bt.id }}
+              triggerLabel="Cancelar lote"
+              triggerClassName="btn btn-sm btn-outline"
+              triggerProps={{ "data-batch-cancel": "" }}
+              danger={false}
+              title="Cancelar este lote?"
+              description={<>O lote <strong>{bt.number}</strong> passa a Cancelado e as {bt.guideCount} guia(s) voltam a ficar livres para outro lote. O registro é mantido.</>}
+              confirmLabel="Cancelar lote"
+              cancelLabel="Voltar"
+              successMessage="Lote cancelado."
+            />
             <span className="text-xs text-faint">A transmissão eletrônica ao convênio entra com as credenciais da operadora.</span>
           </div>
         ) : null}
       </div>
 
-      <p className="mt-4 text-xs text-faint">Produzido por {bt.createdByName ?? "—"} · {bt.createdAt.toLocaleString("pt-BR")}{bt.settledAt ? ` · conciliado em ${bt.settledAt.toLocaleDateString("pt-BR")}` : ""}</p>
+      <p className="mt-4 text-xs text-faint">Produzido por {bt.createdByName ?? "—"} · {bt.createdAt.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}{bt.settledAt ? ` · conciliado em ${bt.settledAt.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}</p>
     </div>
   );
 }

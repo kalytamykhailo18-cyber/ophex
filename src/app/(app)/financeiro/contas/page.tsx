@@ -26,20 +26,24 @@ import {
   unreconcilePayment,
 } from "@/lib/actions/books";
 import PageHeader from "@/components/PageHeader";
-import { IconArrowRight } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmReasonButton from "@/components/ui/ConfirmReasonButton";
+import { IconArrowRight, IconWallet } from "@/components/icons";
 
 export const metadata = { title: "Contas e conciliação" };
 
 type Tab = "ar" | "ap" | "rec";
 const fmtDue = (d: string | null) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString("pt-BR") : "—");
 
-export default async function ContasPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function ContasPage({ searchParams }: { searchParams: Promise<{ tab?: string; ar?: string; ap?: string }> }) {
   const user = await requireUser();
   // Contas a pagar/receber e conciliação são financeiro restrito (spec 9.2):
   // não o balcão. finance.books não é concedido a secretária/médico.
   await requireCap(user, "finance.books");
-  const { tab: tabParam } = await searchParams;
+  const { tab: tabParam, ar: arParam, ap: apParam } = await searchParams;
   const tab: Tab = tabParam === "ap" ? "ap" : tabParam === "rec" ? "rec" : "ar";
+  const arOverdueOnly = arParam === "overdue";
+  const apOverdueOnly = apParam === "overdue";
 
   const clinicList = user.clinicId
     ? []
@@ -85,62 +89,76 @@ export default async function ContasPage({ searchParams }: { searchParams: Promi
   ) : null;
 
   const tabLink = (t: Tab, label: string) => (
-    <Link href={`/financeiro/contas?tab=${t}`} className={`btn btn-sm ${tab === t ? "btn-primary" : "btn-outline"}`}>{label}</Link>
+    <Link href={`/financeiro/contas?tab=${t}`} role="tab" aria-selected={tab === t} aria-current={tab === t || undefined} className="vtab">{label}</Link>
   );
 
   return (
     <div>
-      <PageHeader title="Contas e conciliação" subtitle="Contas a receber, a pagar e conciliação com o provedor (base caixa).">
+      <PageHeader Icon={IconWallet} iconColor="#0d9488" title="Contas e conciliação" subtitle="Contas a receber, a pagar e conciliação com o provedor (base caixa).">
         <Link href="/financeiro" className="btn btn-outline">Cobranças</Link>
       </PageHeader>
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="vtabs mb-4" role="tablist" aria-label="Contas e conciliação">
         {tabLink("ar", "A receber")}
         {tabLink("ap", "A pagar")}
         {tabLink("rec", "Conciliação")}
       </div>
 
-      {tab === "ar" ? <ReceivablesTab rows={arRows} clinicSelect={clinicSelect} /> : null}
-      {tab === "ap" ? <PayablesTab rows={apRows} clinicSelect={clinicSelect} /> : null}
+      {tab === "ar" ? <ReceivablesTab rows={arRows} clinicSelect={clinicSelect} overdueOnly={arOverdueOnly} /> : null}
+      {tab === "ap" ? <PayablesTab rows={apRows} clinicSelect={clinicSelect} overdueOnly={apOverdueOnly} /> : null}
       {tab === "rec" ? <ReconcileTab settleRows={settleRows} paidRows={paidRows} clinicSelect={clinicSelect} /> : null}
     </div>
   );
 }
 
 // ---- A receber (AR) + aging -------------------------------------------------
-function ReceivablesTab({ rows, clinicSelect }: { rows: { id: string; description: string; patientName: string | null; isManual: boolean; amountCents: number; amountPaidCents: number; dueDate: string | null; status: string }[]; clinicSelect: React.ReactNode }) {
+function ReceivablesTab({ rows, clinicSelect, overdueOnly }: { rows: { id: string; description: string; patientName: string | null; isManual: boolean; amountCents: number; amountPaidCents: number; dueDate: string | null; status: string }[]; clinicSelect: React.ReactNode; overdueOnly: boolean }) {
   const outstanding = (r: (typeof rows)[number]) => Math.max(0, r.amountCents - r.amountPaidCents);
+  // Buckets de envelhecimento sempre sobre TODOS os recebíveis em aberto (contexto),
+  // mesmo quando a lista abaixo está filtrada só nas vencidas.
   const buckets: Record<AgingBucket, number> = { current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90plus: 0 };
   for (const r of rows) buckets[agingBucket(r.dueDate ? new Date(`${r.dueDate}T00:00:00`) : null)] += outstanding(r);
-  const total = rows.reduce((s, r) => s + outstanding(r), 0);
+  const isOverdue = (r: (typeof rows)[number]) => daysOverdue(r.dueDate ? new Date(`${r.dueDate}T00:00:00`) : null) > 0 && outstanding(r) > 0;
+  const overdueCount = rows.filter(isOverdue).length;
+  const shown = overdueOnly ? rows.filter(isOverdue) : rows;
+  const total = shown.reduce((s, r) => s + outstanding(r), 0);
+  const arHref = (over: boolean) => `/financeiro/contas?tab=ar${over ? "&ar=overdue" : ""}`;
 
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-      <div className="lg:col-span-2 space-y-4">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          {(Object.keys(buckets) as AgingBucket[]).map((b) => (
-            <div key={b} className="card card-pad">
-              <div className="text-xs text-faint">{AGING_LABEL[b]}</div>
-              <div className={`font-display text-lg font-bold ${b === "current" ? "text-ink" : "text-danger"}`}>{brl(buckets[b])}</div>
-            </div>
-          ))}
-        </div>
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {(Object.keys(buckets) as AgingBucket[]).map((b) => (
+          <div key={b} className="card card-pad min-w-0">
+            <div className="whitespace-nowrap text-xs text-faint">{AGING_LABEL[b]}</div>
+            <div className={`font-display text-lg font-bold ${b === "current" ? "text-ink" : "text-danger"}`}>{brl(buckets[b])}</div>
+          </div>
+        ))}
+      </div>
 
-        <div className="flex items-center justify-between">
-          <h2 className="section-title">Contas a receber em aberto</h2>
-          <a href="/financeiro/contas/export?kind=ar" className="btn btn-sm btn-ghost">Exportar CSV</a>
-        </div>
-        {rows.length === 0 ? (
-          <div className="empty"><p className="text-sm font-medium text-ink">Nenhum recebível em aberto</p></div>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="lg:col-span-2 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="section-title">Contas a receber em aberto</h2>
+            <a href="/financeiro/contas/export?kind=ar" className="btn btn-sm btn-outline">Exportar CSV</a>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5" data-ar-filters>
+            <Link href={arHref(false)} aria-current={!overdueOnly || undefined} className="chip" data-ar-all>Todas ({rows.length})</Link>
+            <Link href={arHref(true)} aria-current={overdueOnly || undefined} className="chip" data-ar-overdue>Vencidas ({overdueCount})</Link>
+          </div>
+        {shown.length === 0 ? (
+          <div className="empty">
+            <p className="text-sm font-medium text-ink">{overdueOnly ? "Nenhum recebível vencido" : "Nenhum recebível em aberto"}</p>
+            {overdueOnly ? <Link href={arHref(false)} className="link mt-2 inline-block text-xs" data-ar-clear>Ver todos</Link> : null}
+          </div>
         ) : (
           <div className="table-wrap">
             <table className="w-full">
               <thead className="t-head"><tr><th>Descrição</th><th>Vencimento</th><th>Idade</th><th>Saldo</th><th></th></tr></thead>
               <tbody>
-                {rows.map((r) => {
+                {shown.map((r) => {
                   const d = daysOverdue(r.dueDate ? new Date(`${r.dueDate}T00:00:00`) : null);
                   return (
-                    <tr key={r.id} className="t-row">
+                    <tr key={r.id} className="t-row" data-ar-row>
                       <td>
                         <div className="font-medium text-ink">{r.description}</div>
                         <div className="text-xs text-faint">{r.isManual ? <span className="badge badge-muted">Manual</span> : (r.patientName ?? "—")} · <span className={`badge ${paymentStatusBadge[r.status] ?? "badge-muted"}`}>{paymentStatusLabel[r.status] ?? r.status}</span></div>
@@ -148,12 +166,12 @@ function ReceivablesTab({ rows, clinicSelect }: { rows: { id: string; descriptio
                       <td className="text-sm text-muted">{fmtDue(r.dueDate)}</td>
                       <td className={`text-sm ${d > 0 ? "font-semibold text-danger" : "text-faint"}`}>{d > 0 ? `${d}d` : "em dia"}</td>
                       <td className="font-semibold text-ink">{brl(outstanding(r))}</td>
-                      <td className="text-right"><Link href={`/financeiro/${r.id}`} className="btn btn-sm btn-ghost">Abrir <IconArrowRight className="h-4 w-4" /></Link></td>
+                      <td className="text-right"><Link href={`/financeiro/${r.id}`} className="btn btn-sm btn-outline">Abrir <IconArrowRight className="h-4 w-4" /></Link></td>
                     </tr>
                   );
                 })}
               </tbody>
-              <tfoot><tr className="border-t border-line bg-surface-2 text-sm"><td className="px-4 py-3 font-medium text-muted" colSpan={3}>{rows.length} em aberto</td><td className="px-4 py-3 font-bold text-ink">{brl(total)}</td><td /></tr></tfoot>
+              <tfoot><tr className="border-t border-line bg-surface-2 text-sm"><td className="px-4 py-3 font-medium text-muted" colSpan={3}>{shown.length} {overdueOnly ? "vencida(s)" : "em aberto"}</td><td className="px-4 py-3 font-bold text-ink">{brl(total)}</td><td /></tr></tfoot>
             </table>
           </div>
         )}
@@ -167,19 +185,26 @@ function ReceivablesTab({ rows, clinicSelect }: { rows: { id: string; descriptio
           <div><label className="label">Descrição</label><input name="description" required className="input" placeholder="Ex.: Repasse convênio Unimed" /></div>
           <div><label className="label">Valor</label><input name="amount" required inputMode="decimal" className="input" placeholder="0,00" /></div>
           <div><label className="label">Vencimento</label><input name="dueDate" type="date" className="input" /></div>
-          <button type="submit" className="btn btn-sm btn-primary w-full">Lançar recebível</button>
+          <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Lançando...">Lançar recebível</SubmitButton>
         </form>
+      </div>
       </div>
     </div>
   );
 }
 
 // ---- A pagar (AP) -----------------------------------------------------------
-function PayablesTab({ rows, clinicSelect }: { rows: (typeof payables.$inferSelect)[]; clinicSelect: React.ReactNode }) {
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const isOverdue = (p: (typeof rows)[number]) => p.status === "open" && p.dueDate != null && new Date(`${p.dueDate}T00:00:00`) < today;
+function PayablesTab({ rows, clinicSelect, overdueOnly }: { rows: (typeof payables.$inferSelect)[]; clinicSelect: React.ReactNode; overdueOnly: boolean }) {
+  // Vencida pelo calendário de Brasília (mesmo critério do AR nesta página, via
+  // daysOverdue): sem isto, "hoje" saía da meia-noite do servidor (UTC) e uma
+  // conta a pagar com vencimento HOJE aparecia vencida ~3h antes da virada SP.
+  const isOverdue = (p: (typeof rows)[number]) => p.status === "open" && p.dueDate != null && daysOverdue(new Date(`${p.dueDate}T00:00:00`)) > 0;
+  // Totais sempre sobre TODAS as contas (contexto), mesmo com a lista filtrada.
   const openTotal = rows.filter((p) => p.status === "open").reduce((s, p) => s + p.amountCents, 0);
   const overdueTotal = rows.filter(isOverdue).reduce((s, p) => s + p.amountCents, 0);
+  const overdueCount = rows.filter(isOverdue).length;
+  const shown = overdueOnly ? rows.filter(isOverdue) : rows;
+  const apHref = (over: boolean) => `/financeiro/contas?tab=ap${over ? "&ap=overdue" : ""}`;
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -190,16 +215,23 @@ function PayablesTab({ rows, clinicSelect }: { rows: (typeof payables.$inferSele
         </div>
         <div className="flex items-center justify-between">
           <h2 className="section-title">Contas a pagar</h2>
-          <a href="/financeiro/contas/export?kind=ap" className="btn btn-sm btn-ghost">Exportar CSV</a>
+          <a href="/financeiro/contas/export?kind=ap" className="btn btn-sm btn-outline">Exportar CSV</a>
         </div>
-        {rows.length === 0 ? (
-          <div className="empty"><p className="text-sm font-medium text-ink">Nenhuma conta a pagar</p></div>
+        <div className="flex flex-wrap items-center gap-1.5" data-ap-filters>
+          <Link href={apHref(false)} aria-current={!overdueOnly || undefined} className="chip" data-ap-all>Todas ({rows.length})</Link>
+          <Link href={apHref(true)} aria-current={overdueOnly || undefined} className="chip" data-ap-overdue>Vencidas ({overdueCount})</Link>
+        </div>
+        {shown.length === 0 ? (
+          <div className="empty">
+            <p className="text-sm font-medium text-ink">{overdueOnly ? "Nenhuma conta vencida" : "Nenhuma conta a pagar"}</p>
+            {overdueOnly ? <Link href={apHref(false)} className="link mt-2 inline-block text-xs" data-ap-clear>Ver todas</Link> : null}
+          </div>
         ) : (
           <div className="space-y-3">
-            {rows.map((p) => {
+            {shown.map((p) => {
               const over = isOverdue(p);
               return (
-                <div key={p.id} className="card card-pad">
+                <div key={p.id} className="card card-pad" data-ap-row>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <div className="font-medium text-ink">{p.description}</div>
@@ -213,16 +245,21 @@ function PayablesTab({ rows, clinicSelect }: { rows: (typeof payables.$inferSele
                   <div className="mt-3 flex flex-wrap gap-2">
                     {p.status === "open" ? (
                       <>
-                        <form action={markPayablePaid}><input type="hidden" name="id" value={p.id} /><button className="btn btn-sm btn-outline">Marcar paga</button></form>
-                        <form action={cancelPayable} className="flex items-center gap-1">
-                          <input type="hidden" name="id" value={p.id} />
-                          <input name="reason" required placeholder="Motivo" className="input input-sm w-32" />
-                          <button className="btn btn-sm btn-danger-ghost">Cancelar</button>
-                        </form>
+                        <form action={markPayablePaid}><input type="hidden" name="id" value={p.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Marcando...">Marcar paga</SubmitButton></form>
+                        <ConfirmReasonButton
+                          action={cancelPayable}
+                          fields={{ id: p.id }}
+                          triggerLabel="Cancelar"
+                          triggerClassName="btn btn-sm btn-danger-ghost"
+                          title="Cancelar esta conta a pagar?"
+                          description={<>A conta de <strong>{brl(p.amountCents)}</strong> passa a Cancelada e deixa de entrar no fluxo de caixa. O registro é mantido. Informe o motivo.</>}
+                          confirmLabel="Cancelar conta"
+                          successMessage="Conta cancelada."
+                        />
                       </>
                     ) : null}
-                    {p.recurrence !== "none" && p.nextRunDate ? (
-                      <form action={generateNextPayable}><input type="hidden" name="id" value={p.id} /><button className="btn btn-sm btn-ghost">Gerar próxima ({fmtDue(p.nextRunDate)})</button></form>
+                    {p.recurrence !== "none" && p.nextRunDate && p.status !== "canceled" ? (
+                      <form action={generateNextPayable}><input type="hidden" name="id" value={p.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Gerando...">Gerar próxima ({fmtDue(p.nextRunDate)})</SubmitButton></form>
                     ) : null}
                   </div>
                 </div>
@@ -242,7 +279,7 @@ function PayablesTab({ rows, clinicSelect }: { rows: (typeof payables.$inferSele
           <div><label className="label">Valor</label><input name="amount" required inputMode="decimal" className="input" placeholder="0,00" /></div>
           <div><label className="label">Vencimento</label><input name="dueDate" type="date" className="input" /></div>
           <div><label className="label">Recorrência</label><select name="recurrence" className="select"><option value="none">Sem recorrência</option><option value="monthly">Mensal</option><option value="weekly">Semanal</option></select></div>
-          <button type="submit" className="btn btn-sm btn-primary w-full">Criar conta</button>
+          <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Criando...">Criar conta</SubmitButton>
         </form>
       </div>
     </div>
@@ -261,7 +298,7 @@ function ReconcileTab({ settleRows, paidRows, clinicSelect }: { settleRows: (typ
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
       <div className="lg:col-span-2 space-y-4">
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div className="card card-pad"><div className="text-xs text-faint">Confirmado no app</div><div className="font-display text-lg font-bold text-ink">{brl(confirmedInApp)}</div></div>
           <div className="card card-pad"><div className="text-xs text-faint">Repassado (provedor)</div><div className="font-display text-lg font-bold text-ink">{brl(settledTotal)}</div></div>
           <div className="card card-pad"><div className="text-xs text-faint">A conciliar</div><div className={`font-display text-lg font-bold ${gap > 0 ? "text-warn" : "text-success"}`}>{brl(gap)}</div></div>
@@ -296,7 +333,7 @@ function ReconcileTab({ settleRows, paidRows, clinicSelect }: { settleRows: (typ
                         {linked.map((p) => (
                           <li key={p.id} className="flex items-center justify-between gap-2">
                             <span className="text-muted">{p.description} · {brl(p.amountCents)}</span>
-                            <form action={unreconcilePayment}><input type="hidden" name="paymentId" value={p.id} /><button className="text-xs text-brand hover:underline">desfazer</button></form>
+                            <form action={unreconcilePayment}><input type="hidden" name="paymentId" value={p.id} /><SubmitButton className="link text-xs" pendingLabel="desfazendo...">desfazer</SubmitButton></form>
                           </li>
                         ))}
                       </ul>
@@ -317,7 +354,7 @@ function ReconcileTab({ settleRows, paidRows, clinicSelect }: { settleRows: (typ
             <div><label className="label">Repasse</label>
               <select name="settlementId" required className="select"><option value="">— Escolha —</option>{settleRows.map((s) => <option key={s.id} value={s.id}>{s.reference} · {brl(s.amountCents)}</option>)}</select>
             </div>
-            <button type="submit" className="btn btn-sm btn-primary">Conciliar</button>
+            <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Conciliando...">Conciliar</SubmitButton>
           </form>
         ) : null}
       </div>
@@ -330,7 +367,7 @@ function ReconcileTab({ settleRows, paidRows, clinicSelect }: { settleRows: (typ
           <div><label className="label">Referência</label><input name="reference" required className="input" placeholder="Ex.: Repasse Asaas 2026-12-05" /></div>
           <div><label className="label">Valor repassado</label><input name="amount" required inputMode="decimal" className="input" placeholder="0,00" /></div>
           <div><label className="label">Data do repasse</label><input name="settledAt" type="date" required className="input" /></div>
-          <button type="submit" className="btn btn-sm btn-primary w-full">Registrar repasse</button>
+          <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Registrando...">Registrar repasse</SubmitButton>
         </form>
       </div>
     </div>

@@ -33,7 +33,12 @@ export default async function PublicConsultaPage({
   const canCancel = transitions.includes("canceled");
   const canReschedule = status !== "canceled" && status !== "done";
 
-  const when = appt.startsAt.toLocaleString("pt-BR", { weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" });
+  // startsAt é um horário FLUTUANTE (parede da clínica gravada como UTC). Fixa
+  // timeZone:"UTC" para exibir os dígitos crus (= hora de parede SP) ao paciente,
+  // robusto ao fuso do servidor; sem isto só acerta porque o servidor roda em UTC
+  // e um deploy noutro fuso mostraria ao PACIENTE o horário errado da sua consulta
+  // nesta página pública (mesma classe do INC400/INC488).
+  const when = appt.startsAt.toLocaleString("pt-BR", { timeZone: "UTC", weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" });
 
   return (
     <main className="mx-auto min-h-screen max-w-md p-4 sm:p-6">
@@ -53,9 +58,15 @@ export default async function PublicConsultaPage({
       </header>
 
       {novo ? (
-        <div className="mb-4 rounded-lg bg-success-50 px-3 py-2 text-sm text-success">
-          {status === "confirmed" ? "Consulta agendada e confirmada!" : "Consulta solicitada! A clínica vai confirmar em breve."}
-        </div>
+        status === "pending_payment" ? (
+          <div className="anim-field mb-4 rounded-lg bg-brand/10 px-3 py-2 text-sm text-ink">
+            Horário reservado! Conclua o pagamento abaixo para confirmar.
+          </div>
+        ) : (
+          <div className="anim-field mb-4 rounded-lg bg-success-50 px-3 py-2 text-sm text-success">
+            {status === "confirmed" ? "Consulta agendada e confirmada!" : "Consulta solicitada! A clínica vai confirmar em breve."}
+          </div>
+        )
       ) : null}
 
       <div className="card card-pad space-y-3">
@@ -85,13 +96,47 @@ export default async function PublicConsultaPage({
         </div>
       </div>
 
+      {status === "pending_payment" && appt.payAmountCents != null ? (
+        <div className="anim-pop mt-4 rounded-2xl border p-4" style={{ borderColor: brand + "40", backgroundColor: brand + "0d" }}>
+          <p className="text-xs font-medium uppercase tracking-wide text-faint">Pagamento antecipado</p>
+          <p className="mt-1 text-sm text-ink">
+            Para garantir este horário, conclua o pagamento de{" "}
+            <span className="font-semibold">{(appt.payAmountCents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</span>.
+            Sua consulta é confirmada automaticamente assim que o pagamento for identificado.
+          </p>
+          {appt.payInvoiceUrl ? (
+            <a
+              href={appt.payInvoiceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+              style={{ backgroundColor: brand }}
+              data-pay-now
+            >
+              Pagar agora
+            </a>
+          ) : (
+            <p className="mt-2 text-xs text-muted">O link de pagamento será enviado pela clínica em instantes.</p>
+          )}
+        </div>
+      ) : null}
+
       <div className="mt-4">
         {status === "canceled" ? (
           <p className="rounded-lg bg-surface-2 px-3 py-3 text-center text-sm text-muted">Esta consulta foi cancelada.</p>
         ) : status === "done" ? (
           <p className="rounded-lg bg-surface-2 px-3 py-3 text-center text-sm text-muted">Esta consulta já foi realizada.</p>
         ) : (
-          <PublicManage token={token} canConfirm={canConfirm} canCancel={canCancel} canReschedule={canReschedule} />
+          <>
+            <a
+              href={`/consulta/${token}/ics`}
+              className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3 py-2.5 text-sm font-medium text-ink transition hover:border-brand"
+              data-add-calendar
+            >
+              Adicionar à minha agenda
+            </a>
+            <PublicManage token={token} canConfirm={canConfirm} canCancel={canCancel} canReschedule={canReschedule} />
+          </>
         )}
       </div>
     </main>

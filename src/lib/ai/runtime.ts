@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   aiChannelAssignments,
@@ -10,6 +10,7 @@ import {
   aiRoutingSettings,
   aiConversations,
   aiConversationTurns,
+  services,
   subscriptions,
   waConversations,
   waConversationNotes,
@@ -22,9 +23,14 @@ import { providerSend } from "@/lib/whatsapp/provider";
 import { isWithinBusinessHours } from "@/lib/business-hours";
 import { logAudit } from "@/lib/audit";
 import { planAgentTurn, type PlanConfig } from "@/lib/ai/agent-plan";
+import { resolveNlu } from "@/lib/ai/nlu-provider";
+import { generateAgentReply, type GenReplyTurn } from "@/lib/ai/reply-generator";
+import { aiConfigured } from "@/lib/ai";
+import { asDepth } from "@/lib/retrieval";
 import { pickModelForTier } from "@/lib/ai/model-router";
 import { executeAgentTool, type ToolContext } from "@/lib/ai/tools";
 import { PLANS, type PlanId } from "@/lib/billing";
+import { saoPauloMonthStart } from "@/lib/tz";
 import type { WebhookChannel } from "@/lib/whatsapp/inbound";
 
 // Chave de cache de uma pergunta: minúsculas, sem acento e sem pontuação, para
@@ -75,6 +81,7 @@ function configFromSnapshot(snap: Record<string, unknown>): PublishedConfig {
     knowledgeNote: s("knowledgeNote"),
     tools: Array.isArray(snap.tools) ? (snap.tools as string[]) : [],
     modelTier: (["economical", "balanced", "highest"].includes(snap.modelTier as string) ? (snap.modelTier as AiModelTier) : "balanced"),
+    discountCeilingPct: typeof snap.discountCeilingPct === "number" ? snap.discountCeilingPct : 0,
   };
 }
 
@@ -120,19 +127,20 @@ export async function runInboundAgent(channel: WebhookChannel, ctx: InboundConte
 
   // §10.2 preferência de cache da empresa (ligado por padrão).
   const routeRows = await db
-    .select({ cachingEnabled: aiRoutingSettings.cachingEnabled })
+    .select({ cachingEnabled: aiRoutingSettings.cachingEnabled, retrievalDepth: aiRoutingSettings.retrievalDepth })
     .from(aiRoutingSettings)
     .where(eq(aiRoutingSettings.companyId, channel.companyId))
     .limit(1);
   const cachingEnabled = routeRows[0]?.cachingEnabled ?? true;
+  // §10 Profundidade de recuperação do conhecimento (minimal/standard/generous),
+  // configurável pela clínica; alimenta o grounding da resposta generativa.
+  const retrievalDepth = asDepth(routeRows[0]?.retrievalDepth);
 
   // §10.3 cota de IA do plano, enforçada no runtime (não só exibida no painel).
   // Conta as requisições do mês corrente; ao atingir o teto, a IA DEGRADA com
   // elegância: não gasta modelo e encaminha para um humano (o paciente nunca fica
   // sem resposta). O painel §10.4 usa a mesma contagem.
-  const monthStart = new Date();
-  monthStart.setDate(1);
-  monthStart.setHours(0, 0, 0, 0);
+  const monthStart = saoPauloMonthStart();
   const usedRows = await db
     .select({ n: sql<number>`coalesce(sum(${aiUsageEvents.requests}),0)::int` })
     .from(aiUsageEvents)
@@ -141,7 +149,55 @@ export async function runInboundAgent(channel: WebhookChannel, ctx: InboundConte
   const planLimit = PLANS[plan].limits.ai;
   const quotaExceeded = planLimit > 0 && usedRequests >= planLimit;
 
-  const planned = planAgentTurn(cfg, ctx.text, { returning: ctx.returning ?? !ctx.isNewConversation });
+  // Fase 8 §1 — memória curta: o flow do último turno do agente nesta conversa,
+  // para dar continuidade a uma resposta curta de confirmação ("pode ser").
+  const returning = ctx.returning ?? !ctx.isNewConversation;
+  let lastFlow: string | null = null;
+  // Memória curta para a geração: últimos turnos (paciente e agente) desta conversa.
+  let recentTurns: GenReplyTurn[] = [];
+  try {
+    const convRows = await db
+      .select({ id: aiConversations.id })
+      .from(aiConversations)
+      .where(and(eq(aiConversations.companyId, channel.companyId), eq(aiConversations.waConversationId, ctx.conversationId)))
+      .limit(1);
+    if (convRows[0]) {
+      const turnRows = await db
+        .select({ annotation: aiConversationTurns.annotation })
+        .from(aiConversationTurns)
+        .where(and(eq(aiConversationTurns.conversationId, convRows[0].id), eq(aiConversationTurns.role, "agent")))
+        .orderBy(desc(aiConversationTurns.position))
+        .limit(1);
+      lastFlow = turnRows[0]?.annotation?.flow ?? null;
+
+      const recent = await db
+        .select({ role: aiConversationTurns.role, text: aiConversationTurns.text })
+        .from(aiConversationTurns)
+        .where(eq(aiConversationTurns.conversationId, convRows[0].id))
+        .orderBy(desc(aiConversationTurns.position))
+        .limit(6);
+      recentTurns = recent.reverse().map((r) => ({ role: r.role === "agent" ? "agent" : "patient", text: r.text }));
+    }
+  } catch {
+    // best-effort: a falta de memória não derruba o atendimento.
+  }
+
+  // Nomes de serviços ativos — reconhecimento de menção de serviço na mensagem.
+  let serviceNames: string[] = [];
+  try {
+    const svc = await db
+      .select({ name: services.name })
+      .from(services)
+      .where(and(eq(services.companyId, channel.companyId), eq(services.active, true)));
+    serviceNames = svc.map((s) => s.name);
+  } catch {
+    // best-effort
+  }
+
+  // §1: compreende a mensagem pela interface única de NLU (determinística no DEV
+  // e fallback; por modelo quando há credenciais) e planeja o turno com ela.
+  const interp = await resolveNlu().interpret(ctx.text, { returning, lastFlow, serviceNames });
+  const planned = planAgentTurn(cfg, ctx.text, { returning, lastFlow }, interp, retrievalDepth);
 
   const toolCtx: ToolContext = {
     companyId: channel.companyId,
@@ -153,6 +209,7 @@ export async function runInboundAgent(channel: WebhookChannel, ctx: InboundConte
     plan,
     patientId: ctx.patientId,
     patientName: ctx.patientName,
+    discountCeilingPct: cfg.discountCeilingPct ?? 0,
   };
 
   let reply = planned.reply;
@@ -191,10 +248,45 @@ export async function runInboundAgent(channel: WebhookChannel, ctx: InboundConte
     }
   }
 
+  // Fase 8 — Resposta GENERATIVA ancorada nos fatos do backend. A AÇÃO e a
+  // DECISÃO seguem no backend (determinísticas e auditadas); o modelo só compõe a
+  // linguagem. Mantém a resposta determinística segura em guardrail, handoff,
+  // urgência/reclamação, cota estourada ou sem credencial de modelo. Num turno de
+  // ação, o texto exato do backend (link/horário/confirmação) é anexado literal.
+  // A resposta GENERATIVA é condicionada ao paciente (histórico da conversa deste
+  // contato, via `history`) e não é determinística. Marca quando ela substitui a
+  // resposta de flow, para NUNCA cacheá-la (ver abaixo).
+  let generated = false;
+  if (!quotaExceeded && !handoff && !planned.guardrail && aiConfigured()) {
+    const toolConfirmation =
+      planned.tool && toolOk && toolResultText && planned.tool.key !== "handoff_human" ? toolResultText : null;
+    const gen = await generateAgentReply({
+      agentName: agent.name,
+      cfg,
+      patientName: ctx.patientName,
+      message: ctx.text,
+      retrieved: planned.retrieved,
+      toolConfirmation,
+      history: recentTurns,
+    });
+    if (gen) {
+      reply = gen;
+      generated = true;
+    }
+  }
+
   // §10.2 Cache de resposta: só para turno informativo (sem ferramenta e sem
-  // encaminhamento). Um acerto é servido sem gastar modelo (custo zero). Não
-  // altera o conteúdo (resposta determinística), mas prova a economia de tokens.
-  const cacheable = cachingEnabled && !quotaExceeded && !planned.tool && !handoff;
+  // encaminhamento) cuja resposta é DETERMINÍSTICA. A chave do cache é só o texto
+  // normalizado da mensagem (escopo empresa+agente) — NÃO o paciente. Uma resposta
+  // generativa é composta a partir do HISTÓRICO da conversa DESTE contato, então
+  // guardá-la sob a chave de texto compartilhada entregaria a resposta de um
+  // paciente, verbatim, ao próximo que perguntasse o mesmo (vazamento entre
+  // contatos) e ainda marcaria o turno como "cached" (custo 0) embora o modelo
+  // TENHA sido chamado. Por isso só cacheamos quando a resposta NÃO é generativa —
+  // o modo determinístico (flow/sandbox/sem credencial), que é o que o comentário
+  // original pressupõe ("resposta determinística"). Em modo generativo o cache
+  // simplesmente não entra (sem acerto, sem gravação), e o custo é tarifado certo.
+  const cacheable = cachingEnabled && !quotaExceeded && !planned.tool && !handoff && !generated;
   let cached = false;
   if (cacheable) {
     const key = cacheKeyOf(ctx.text);
@@ -276,6 +368,7 @@ export async function runInboundAgent(channel: WebhookChannel, ctx: InboundConte
     retrieved: planned.retrieved,
     guardrail: planned.guardrail,
     handoff,
+    understanding: { source: interp.source, intent: interp.intent, confidence: interp.confidence },
     ...(toolKey ? { tool: { key: toolKey, label: toolByKey[toolKey]?.label ?? toolKey, result: toolResultText, blocked: toolBlocked } } : {}),
   };
   try {

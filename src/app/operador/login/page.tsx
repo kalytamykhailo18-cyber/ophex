@@ -17,7 +17,7 @@ export default async function OperatorLoginPage({ searchParams }: { searchParams
           <p className="mt-1 text-xs text-muted">Área restrita da plataforma. Separada do aplicativo das clínicas.</p>
         </div>
         <form action={operatorLoginAction} className="card card-pad space-y-3" data-op-login>
-          {err && <div className="rounded-lg bg-red-50 p-2.5 text-sm text-red-800">Credenciais inválidas.</div>}
+          {err && <div className="rounded-lg bg-red-50 p-2.5 text-sm text-red-800">{err === "rate" ? "Muitas tentativas. Aguarde alguns minutos e tente de novo." : "Credenciais inválidas."}</div>}
           <label className="block text-sm">
             <span className="mb-1 block text-xs font-medium text-faint">E-mail do operador</span>
             <input id="email" name="email" type="email" autoComplete="username" required className="input w-full" />

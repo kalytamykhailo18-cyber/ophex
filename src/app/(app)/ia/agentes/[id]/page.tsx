@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { notFound } from "next/navigation";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -34,7 +35,10 @@ import {
   PLANS_HINT,
 } from "@/lib/ai-agents";
 import SandboxChat from "@/components/ia/SandboxChat";
+import FormGuard from "@/components/ia/FormGuard";
 import PageHeader from "@/components/PageHeader";
+import ConfirmFormButton from "@/components/ui/ConfirmFormButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import { IconX, IconSparkles } from "@/components/icons";
 import type { PlanId } from "@/lib/billing";
 
@@ -81,8 +85,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
 
   return (
     <div>
-      <PageHeader title={a.name} subtitle={`${agentRoleLabel[a.role]} · ${a.publishedVersion > 0 ? `v${a.publishedVersion} publicada` : "nunca publicado"}`}>
-        <Link href="/ia/agentes" className="btn btn-outline">Voltar</Link>
+      <PageHeader backHref="/ia/agentes" backLabel="Voltar" title={a.name} subtitle={`${agentRoleLabel[a.role]} · ${a.publishedVersion > 0 ? `v${a.publishedVersion} publicada` : "nunca publicado"}`}>
       </PageHeader>
 
       {/* Barra de estado + publicar */}
@@ -93,21 +96,28 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
           <form action={renameAgent} className="flex items-center gap-1">
             <input type="hidden" name="id" value={a.id} />
             <input name="name" defaultValue={a.name} className="input input-sm w-44" />
-            <button className="btn btn-sm btn-ghost">Renomear</button>
+            <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Renomeando...">Renomear</SubmitButton>
           </form>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {a.status === "published" ? (
-            <form action={pauseAgent}><input type="hidden" name="id" value={a.id} /><button className="btn btn-sm btn-outline">Pausar</button></form>
+            <form action={pauseAgent}><input type="hidden" name="id" value={a.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Pausando...">Pausar</SubmitButton></form>
           ) : a.publishedVersion > 0 ? (
-            <form action={resumeAgent}><input type="hidden" name="id" value={a.id} /><button className="btn btn-sm btn-outline">Retomar</button></form>
+            <form action={resumeAgent}><input type="hidden" name="id" value={a.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Retomando...">Retomar</SubmitButton></form>
           ) : null}
-          <form action={publishAgent}>
-            <input type="hidden" name="id" value={a.id} />
-            <button className="btn btn-sm btn-primary" disabled={!canPublish} title={canPublish ? "" : "Resolva os itens de validação antes de publicar"}>
-              {a.publishedVersion > 0 ? "Publicar alterações" : "Publicar"}
-            </button>
-          </form>
+          <ConfirmSubmitButton
+            action={publishAgent}
+            fields={{ id: a.id }}
+            triggerLabel={a.publishedVersion > 0 ? "Publicar alterações" : "Publicar"}
+            triggerClassName="btn btn-sm btn-primary"
+            disabled={!canPublish}
+            triggerTitle={canPublish ? undefined : "Resolva os itens de validação antes de publicar"}
+            title={a.publishedVersion > 0 ? "Publicar as alterações do agente?" : "Publicar o agente de IA?"}
+            description={<>O agente passa a atender os pacientes automaticamente nos canais em que está ativo, usando esta versão. Você pode pausar ou reverter depois.</>}
+            confirmLabel="Publicar"
+            successMessage={a.publishedVersion > 0 ? "Alterações publicadas." : "Agente publicado."}
+            danger={false}
+          />
         </div>
       </div>
 
@@ -140,11 +150,11 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
 
         {/* Editor */}
         <div className="lg:col-span-6">
-          <form action={updateAgentConfig} className="space-y-5">
+          <form id="agent-config-form" action={updateAgentConfig} className="space-y-5">
             <input type="hidden" name="id" value={a.id} />
 
-            <section id="identidade" className="card card-pad space-y-3">
-              <h2 className="section-title">Identidade</h2>
+            <section id="identidade" className="card card-pad space-y-3" aria-labelledby="identidade-h">
+              <h2 id="identidade-h" className="section-title">Identidade</h2>
               <div><label className="label">Papel</label>
                 <select name="role" defaultValue={a.role} className="select">
                   {Object.entries(agentRoleLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -156,14 +166,14 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               </div>
             </section>
 
-            <section id="instrucoes" className="card card-pad space-y-3">
-              <h2 className="section-title">Instruções e objetivos</h2>
+            <section id="instrucoes" className="card card-pad space-y-3" aria-labelledby="instrucoes-h">
+              <h2 id="instrucoes-h" className="section-title">Instruções e objetivos</h2>
               <p className="text-xs text-faint">Em linguagem simples: para que serve este agente e o que ele deve priorizar.</p>
               <textarea name="instructions" rows={5} defaultValue={a.instructions} className="input" placeholder="Ex.: Receber o paciente, entender o que precisa e ajudar a marcar a consulta. Não dar orientação clínica." />
             </section>
 
-            <section id="restricoes" className="card card-pad space-y-3">
-              <h2 className="section-title">Restrições e aviso obrigatório</h2>
+            <section id="restricoes" className="card card-pad space-y-3" aria-labelledby="restricoes-h">
+              <h2 id="restricoes-h" className="section-title">Restrições e aviso obrigatório</h2>
               <div><label className="label">O que o agente nunca deve fazer ou dizer</label>
                 <textarea name="guardrails" rows={3} defaultValue={a.guardrails} className="input" placeholder="Ex.: Nunca dar diagnóstico. Nunca prometer resultado. Não informar preço fora do conhecimento." />
               </div>
@@ -172,14 +182,19 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               </div>
             </section>
 
-            <section id="vendas" className="card card-pad space-y-3">
-              <h2 className="section-title">Comportamento de vendas</h2>
+            <section id="vendas" className="card card-pad space-y-3" aria-labelledby="vendas-h">
+              <h2 id="vendas-h" className="section-title">Comportamento de vendas</h2>
               <p className="text-xs text-faint">Como apresentar serviços e conduzir objeções e o agendamento. (Mais importante para o papel de Vendas.)</p>
               <textarea name="salesBehavior" rows={3} defaultValue={a.salesBehavior} className="input" placeholder="Ex.: Apresentar pelo benefício. Diante de objeção de preço, reforçar valor e oferecer opção. Nunca pressionar." />
+              <div data-discount-ceiling>
+                <label className="label" htmlFor="discountCeilingPct">Teto de desconto do agente (%)</label>
+                <input id="discountCeilingPct" name="discountCeilingPct" type="number" min={0} max={100} defaultValue={a.discountCeilingPct} className="input w-32" />
+                <p className="mt-1 text-xs text-faint">O máximo que este agente pode conceder sozinho numa cobrança. 0 = sem desconto. Acima do teto, a cobrança é barrada e passada para a equipe.</p>
+              </div>
             </section>
 
-            <section id="flows" className="card card-pad space-y-3">
-              <h2 className="section-title">Situações</h2>
+            <section id="flows" className="card card-pad space-y-3" aria-labelledby="flows-h">
+              <h2 id="flows-h" className="section-title">Situações</h2>
               <p className="text-xs text-faint">Ligue as situações que este agente cobre e dê uma instrução por situação.</p>
               {FLOW_KEYS.map((key) => {
                 const f = flowsByKey[key];
@@ -195,8 +210,8 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               })}
             </section>
 
-            <section id="conhecimento" className="card card-pad space-y-3">
-              <h2 className="section-title">Conhecimento</h2>
+            <section id="conhecimento" className="card card-pad space-y-3" aria-labelledby="conhecimento-h">
+              <h2 id="conhecimento-h" className="section-title">Conhecimento</h2>
               <p className="text-xs text-faint">O que o agente pode usar para responder (serviços, preços, horários).</p>
               <div className="rounded-lg border border-line p-3">
                 <div className="flex items-center justify-between">
@@ -215,9 +230,9 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               <textarea name="knowledgeNote" rows={3} defaultValue={a.knowledgeNote} className="input" placeholder="Ex.: Consulta ortopédica R$ 350. Atendemos de seg a sex, 8h-18h. Endereço: ..." />
             </section>
 
-            <section id="canais" className="card card-pad space-y-3">
-              <h2 className="section-title">Canais</h2>
-              <p className="text-xs text-faint">Onde este agente responde. (A grade completa de cobertura por horário chega em breve.)</p>
+            <section id="canais" className="card card-pad space-y-3" aria-labelledby="canais-h">
+              <h2 id="canais-h" className="section-title">Canais</h2>
+              <p className="text-xs text-faint">Onde este agente responde. Para a grade completa de cobertura por horário (comercial e fora dele), use <a href="/ia/canais" className="text-brand underline">Canais e cobertura</a>.</p>
               <div className="flex flex-wrap gap-3">
                 {CHANNEL_OPTIONS.map((c) => (
                   <label key={c} className="flex items-center gap-2 text-sm text-ink">
@@ -228,8 +243,8 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               </div>
             </section>
 
-            <section id="handoff" className="card card-pad space-y-3">
-              <h2 className="section-title">Passagem para humano (handoff)</h2>
+            <section id="handoff" className="card card-pad space-y-3" aria-labelledby="handoff-h">
+              <h2 id="handoff-h" className="section-title">Passagem para humano (handoff)</h2>
               <div><label className="label">Quando passar para um humano</label>
                 <textarea name="handoffWhen" rows={2} defaultValue={a.handoffWhen} className="input" placeholder="Ex.: Dúvida clínica, reclamação, pedido fora do script, ou a pedido do paciente." />
               </div>
@@ -241,8 +256,8 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               </div>
             </section>
 
-            <section id="custo" className="card card-pad space-y-3">
-              <h2 className="section-title">Modelo e custo</h2>
+            <section id="custo" className="card card-pad space-y-3" aria-labelledby="custo-h">
+              <h2 id="custo-h" className="section-title">Modelo e custo</h2>
               <p className="text-xs text-faint">Uma escolha simples de qualidade vs. custo; nós cuidamos do resto por baixo dos panos.</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {MODEL_TIERS.map((m) => {
@@ -264,14 +279,15 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               </div>
             </section>
 
-            <div className="sticky bottom-3 flex justify-end">
-              <button type="submit" className="btn btn-primary shadow-lg">Salvar rascunho</button>
+            <div className="sticky bottom-3 flex items-center justify-end gap-3">
+              <FormGuard formId="agent-config-form" />
+              <SubmitButton className="btn btn-primary shadow-lg" pendingLabel="Salvando...">Salvar rascunho</SubmitButton>
             </div>
           </form>
 
           {/* Ferramentas: concessão individual (plano + least privilege + auditoria) */}
-          <section id="ferramentas" className="card card-pad mt-5 space-y-2">
-            <h2 className="section-title">Ferramentas (ações)</h2>
+          <section id="ferramentas" className="card card-pad mt-5 space-y-2" aria-labelledby="ferramentas-h">
+            <h2 id="ferramentas-h" className="section-title">Ferramentas (ações)</h2>
             <p className="text-xs text-faint">O que o agente pode fazer. A IA nunca grava a partir de texto livre: ela pede uma destas ações e o backend valida. Ações de dinheiro e sensíveis vêm desligadas.</p>
             <ul className="space-y-2">
               {TOOL_CATALOG.map((t) => {
@@ -291,7 +307,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
                       <form action={toggleTool}>
                         <input type="hidden" name="id" value={a.id} />
                         <input type="hidden" name="tool" value={t.key} />
-                        <button className={`btn btn-sm ${on ? "btn-outline" : "btn-ghost"}`}>{on ? "Desligar" : "Ligar"}</button>
+                        <SubmitButton className={`btn btn-sm ${on ? "btn-outline" : "btn-ghost"}`} pendingLabel="...">{on ? "Desligar" : "Ligar"}</SubmitButton>
                       </form>
                     ) : (
                       <span className="badge badge-muted">Bloqueada</span>
@@ -303,39 +319,70 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
           </section>
 
           {/* Histórico de versões + rollback */}
-          <section className="card card-pad mt-5 space-y-2">
-            <h2 className="section-title">Versões</h2>
+          <section className="card card-pad mt-5 space-y-2" aria-labelledby="agente-versoes-h">
+            <h2 id="agente-versoes-h" className="section-title">Versões</h2>
             {versions.length === 0 ? (
               <p className="text-sm text-faint">Nenhuma versão publicada ainda.</p>
             ) : (
               <ul className="space-y-2">
-                {versions.map((v) => (
+                {versions.map((v) => {
+                  const s = (v.snapshot ?? {}) as Record<string, unknown>;
+                  const vIssues = validateForPublish({
+                    role: s.role as typeof a.role,
+                    instructions: String(s.instructions ?? ""),
+                    disclaimer: String(s.disclaimer ?? ""),
+                    handoffWhen: String(s.handoffWhen ?? ""),
+                    tools: (s.tools as string[]) ?? [],
+                    knowledgeNote: String(s.knowledgeNote ?? ""),
+                  });
+                  return (
                   <li key={v.id} className="flex items-center justify-between gap-2 border-b border-line pb-2 text-sm last:border-0">
                     <div>
                       <span className="font-medium text-ink">v{v.version}</span>
                       {v.version === a.publishedVersion ? <span className="ml-2 badge badge-success">Em produção</span> : null}
-                      <div className="text-xs text-faint">{v.note} · {v.publishedByName ?? "—"} · {new Date(v.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</div>
+                      <div className="text-xs text-faint">{v.note} · {v.publishedByName ?? "—"} · {new Date(v.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}</div>
                     </div>
                     {v.version !== a.publishedVersion ? (
-                      <form action={rollbackAgent}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="version" value={v.version} /><button className="btn btn-sm btn-ghost">Reverter para esta</button></form>
+                      vIssues.length ? (
+                        <span className="shrink-0 text-xs text-amber-700" title={vIssues.map((i) => i.message).join(" ")}>Não pode reativar: {vIssues[0].message}</span>
+                      ) : (
+                        <ConfirmSubmitButton
+                          action={rollbackAgent}
+                          fields={{ id: a.id, version: String(v.version) }}
+                          triggerLabel="Reverter para esta"
+                          triggerClassName="btn btn-sm btn-ghost"
+                          title={`Reverter para a v${v.version}?`}
+                          description={<>Publica uma nova versão a partir da v{v.version}. O agente passa a atender com esta configuração nos próximos atendimentos; a versão atual fica guardada no histórico.</>}
+                          confirmLabel="Reverter"
+                          successMessage={`Agente revertido para a v${v.version}.`}
+                          danger={false}
+                        />
+                      )
                     ) : null}
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             )}
           </section>
 
           {/* Excluir */}
-          <form action={deleteAgent} className="mt-5">
-            <input type="hidden" name="id" value={a.id} />
-            <button className="btn btn-sm btn-danger-ghost">Excluir agente</button>
-          </form>
+          <div className="mt-5">
+            <ConfirmFormButton
+              action={deleteAgent}
+              fields={{ id: a.id }}
+              triggerLabel="Excluir agente"
+              title="Excluir este agente?"
+              description={<>O agente <strong>{a.name}</strong> e sua configuração serão removidos. As conversas já atendidas são mantidas. Esta ação não pode ser desfeita.</>}
+              confirmLabel="Excluir agente"
+            />
+          </div>
         </div>
 
         {/* Sandbox ao vivo */}
         <div className="lg:col-span-4">
           <div className="card card-pad sticky top-4">
-            <h2 className="flex items-center gap-2 section-title"><IconSparkles className="h-4 w-4 text-accent" /> Teste ao vivo</h2>
+            <h2 className="flex items-center gap-2 section-title"><IconSparkles className="h-4 w-4 text-[#7c3aed]" /> Teste ao vivo</h2>
             <p className="mb-3 text-xs text-faint">Usa o rascunho atual. Salve para testar as últimas mudanças. Nenhuma ação é real.</p>
             <SandboxChat agentId={a.id} />
           </div>

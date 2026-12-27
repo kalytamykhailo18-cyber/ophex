@@ -1,4 +1,5 @@
 import Link from "next/link";
+import FilterLink from "@/components/relatorios/FilterLink";
 import { and, eq, gte, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { payments, appointments, clinics as clinicsTable, services as servicesTable, users as usersTable, tissGuides } from "@/db/schema";
@@ -6,6 +7,7 @@ import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { recordRecent } from "@/lib/reports-server";
 import { rangeToDates, rangeLabel, isRange } from "@/lib/reports";
 import { brl, paymentMethodLabel } from "@/lib/format";
+import { daysOverdue } from "@/lib/books";
 import PageHeader from "@/components/PageHeader";
 import { IconArrowRight } from "@/components/icons";
 
@@ -26,35 +28,45 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
   const clinicFilter = user.clinicId ? null : clinicP || null;
   const profFilter = profP || null;
   const serviceFilter = serviceP || null;
-  const conds = [tenantFilter(user, payments.companyId, payments.clinicId)];
-  if (clinicFilter) conds.push(eq(payments.clinicId, clinicFilter));
-  if (start) conds.push(gte(payments.createdAt, start));
-  // §5.3: filtro por profissional/serviço via a consulta vinculada da cobrança.
-  if (profFilter) conds.push(eq(appointments.doctorId, profFilter));
-  if (serviceFilter) conds.push(eq(appointments.serviceId, serviceFilter));
-
-  const rows = await db
-    .select({
-      amount: payments.amountCents,
-      paid: payments.amountPaidCents,
-      refunded: payments.amountRefundedCents,
-      method: payments.method,
-      status: payments.status,
-      dueDate: payments.dueDate,
-      settlementId: payments.settlementId,
-      payerType: appointments.payerType,
-    })
+  // Duas perguntas distintas, duas bases de data (o rodapé já explica isto):
+  //  • Recebido = regime de caixa — pagamentos cujo paidAt cai no período, igual
+  //    ao MRR (reports-server §6.5) e ao card de receita do dashboard (INC 206).
+  //    Antes filtrava por createdAt e somava amountPaidCents de cobranças EMITIDAS
+  //    no período, o que contradizia o próprio rótulo "o recebido conta quando o
+  //    pagamento entra" e divergia do dashboard/MRR.
+  //  • A receber / em atraso = cobranças EMITIDAS no período (base de emissão).
+  // Os filtros de clínica/profissional/serviço (§5.3) valem para as duas consultas.
+  const scopeConds = () => {
+    const c = [tenantFilter(user, payments.companyId, payments.clinicId)];
+    if (clinicFilter) c.push(eq(payments.clinicId, clinicFilter));
+    if (profFilter) c.push(eq(appointments.doctorId, profFilter));
+    if (serviceFilter) c.push(eq(appointments.serviceId, serviceFilter));
+    return c;
+  };
+  const receivedConds = scopeConds();
+  if (start) receivedConds.push(gte(payments.paidAt, start));
+  const receivedRows = await db
+    .select({ paid: payments.amountPaidCents, refunded: payments.amountRefundedCents, method: payments.method, settlementId: payments.settlementId, payerType: appointments.payerType })
     .from(payments)
     .leftJoin(appointments, eq(payments.appointmentId, appointments.id))
-    .where(and(...conds));
+    .where(and(...receivedConds));
+
+  const issuedConds = scopeConds();
+  if (start) issuedConds.push(gte(payments.createdAt, start));
+  const issuedRows = await db
+    .select({ amount: payments.amountCents, paid: payments.amountPaidCents, status: payments.status, dueDate: payments.dueDate, payerType: appointments.payerType })
+    .from(payments)
+    .leftJoin(appointments, eq(payments.appointmentId, appointments.id))
+    .where(and(...issuedConds));
 
   // Listas para os filtros (profissionais e serviços da empresa).
   const profList = await db.select({ id: usersTable.id, name: usersTable.name }).from(usersTable).where(and(eq(usersTable.companyId, user.companyId), eq(usersTable.role, "doctor")));
   const serviceList = await db.select({ id: servicesTable.id, name: servicesTable.name }).from(servicesTable).where(eq(servicesTable.companyId, user.companyId)).orderBy(servicesTable.name);
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const daysPastDue = (due: string | null) => (due ? Math.floor((today.getTime() - new Date(`${due}T00:00:00`).getTime()) / 86400000) : 0);
+  // Dias de atraso pelo calendário de Brasília (daysOverdue), não pela meia-noite
+  // do servidor (UTC): mantém o aging coerente com o restante do financeiro e não
+  // marca como atrasado um vencimento de hoje perto da virada do dia em SP.
+  const daysPastDue = (due: string | null) => (due ? daysOverdue(new Date(`${due}T00:00:00`)) : 0);
 
   let received = 0, refunded = 0, open = 0, reconciled = 0;
   const byMethod = new Map<string, number>();
@@ -66,25 +78,28 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
     private: { received: 0, open: 0 },
     insurance: { received: 0, open: 0 },
   };
-  for (const r of rows) {
+  // Recebido/estornos/meios/conciliação/recebido por pagador: base caixa (paidAt).
+  for (const r of receivedRows) {
     received += r.paid;
     refunded += r.refunded;
     if (r.paid > 0) byMethod.set(r.method, (byMethod.get(r.method) ?? 0) + r.paid);
     if (r.paid > 0 && r.settlementId) reconciled += r.paid;
     const bucket = r.payerType === "insurance" ? payer.insurance : payer.private;
     bucket.received += r.paid;
-    const isOpen = OPEN_STATUS.includes(r.status);
-    if (isOpen) {
-      const bal = Math.max(0, r.amount - r.paid);
-      open += bal;
-      bucket.open += bal;
-      const dp = daysPastDue(r.dueDate);
-      if (dp > 0) {
-        overdue += bal;
-        if (dp <= 7) aging.d7 += bal;
-        else if (dp <= 30) aging.d30 += bal;
-        else aging.d30plus += bal;
-      }
+  }
+  // A receber/em atraso/aging/a receber por pagador: cobranças emitidas no período.
+  for (const r of issuedRows) {
+    if (!OPEN_STATUS.includes(r.status)) continue;
+    const bucket = r.payerType === "insurance" ? payer.insurance : payer.private;
+    const bal = Math.max(0, r.amount - r.paid);
+    open += bal;
+    bucket.open += bal;
+    const dp = daysPastDue(r.dueDate);
+    if (dp > 0) {
+      overdue += bal;
+      if (dp <= 7) aging.d7 += bal;
+      else if (dp <= 30) aging.d30 += bal;
+      else aging.d30plus += bal;
     }
   }
   const net = received - refunded;
@@ -131,9 +146,9 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
 
   return (
     <div>
-      <PageHeader title="Receita e recebimentos" subtitle="Dinheiro que entrou, o que ainda falta e a saúde da cobrança. Sempre em reais.">
+      <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Receita e recebimentos" subtitle="Dinheiro que entrou, o que ainda falta e a saúde da cobrança. Sempre em reais.">
         <div className="flex items-center gap-2">
-          <a href={`/relatorios/financeiro/export${buildQs({ range, clinic: clinicFilter })}`} className="btn btn-sm btn-outline">Exportar CSV</a>
+          <a href={`/relatorios/financeiro/export${buildQs({ range, clinic: clinicFilter, prof: profFilter, service: serviceFilter })}`} className="btn btn-sm btn-outline">Exportar CSV</a>
           <Link href="/relatorios" className="btn btn-sm btn-ghost">Relatórios</Link>
         </div>
       </PageHeader>
@@ -142,14 +157,14 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="opacity-50">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
-          <Link key={k} href={hrefWith({ range: k })} className={`rounded px-2 py-0.5 ${range === k ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{rangeLabel(k)}</Link>
+          <FilterLink key={k} href={hrefWith({ range: k })} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
         {!user.clinicId && clinicList.length > 0 && (
           <>
             <span className="ml-2 opacity-50">Clínica:</span>
-            <Link href={hrefWith({ clinic: null })} className={`rounded px-2 py-0.5 ${!clinicFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+            <FilterLink href={hrefWith({ clinic: null })} active={!clinicFilter}>Todas</FilterLink>
             {clinicList.map((c) => (
-              <Link key={c.id} href={hrefWith({ clinic: c.id })} className={`rounded px-2 py-0.5 ${clinicFilter === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+              <FilterLink key={c.id} href={hrefWith({ clinic: c.id })} active={clinicFilter === c.id}>{c.name}</FilterLink>
             ))}
           </>
         )}
@@ -158,14 +173,14 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
       {/* §5.3 Filtro por profissional e serviço */}
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs" data-fin-filters>
         <span className="opacity-50">Profissional:</span>
-        <Link href={hrefWith({ prof: null })} className={`rounded px-2 py-0.5 ${!profFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todos</Link>
+        <FilterLink href={hrefWith({ prof: null })} active={!profFilter}>Todos</FilterLink>
         {profList.map((d) => (
-          <Link key={d.id} href={hrefWith({ prof: d.id })} data-fin-prof={d.id} className={`rounded px-2 py-0.5 ${profFilter === d.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{d.name}</Link>
+          <FilterLink key={d.id} href={hrefWith({ prof: d.id })} data-fin-prof={d.id} active={profFilter === d.id}>{d.name}</FilterLink>
         ))}
         <span className="ml-2 opacity-50">Serviço:</span>
-        <Link href={hrefWith({ service: null })} className={`rounded px-2 py-0.5 ${!serviceFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todos</Link>
+        <FilterLink href={hrefWith({ service: null })} active={!serviceFilter}>Todos</FilterLink>
         {serviceList.map((s) => (
-          <Link key={s.id} href={hrefWith({ service: s.id })} data-fin-service={s.id} className={`rounded px-2 py-0.5 ${serviceFilter === s.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{s.name}</Link>
+          <FilterLink key={s.id} href={hrefWith({ service: s.id })} data-fin-service={s.id} active={serviceFilter === s.id}>{s.name}</FilterLink>
         ))}
       </div>
 
@@ -205,7 +220,7 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
         <div className="card mt-4 p-5" data-tiss-summary>
           <h2 className="text-sm font-medium">Faturamento ao convênio (guias TISS)</h2>
           <p className="mt-1 text-xs opacity-60">O que foi faturado em guias, o que a operadora pagou nos lotes e a glosa. Não passa pela cobrança do paciente.</p>
-          <div className="mt-3 grid grid-cols-3 gap-3 text-sm">
+          <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
             <div className="rounded-lg border border-black/10 p-3"><p className="text-xs opacity-60">Faturado</p><p className="mt-1 font-semibold tabular-nums" data-tiss-billed>{brl(tissBilled)}</p></div>
             <div className="rounded-lg border border-black/10 p-3"><p className="text-xs opacity-60">Pago pela operadora</p><p className="mt-1 font-semibold tabular-nums" data-tiss-paid>{brl(tissPaid)}</p></div>
             <div className="rounded-lg border border-black/10 p-3"><p className="text-xs opacity-60">Glosa</p><p className="mt-1 font-semibold tabular-nums" data-tiss-glosa>{brl(tissGlossed)}</p></div>
@@ -238,7 +253,7 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
       <div className="card mt-4 p-5">
         <h2 className="text-sm font-medium">Em atraso por idade</h2>
         <p className="mt-1 text-xs opacity-60">Saldo em aberto vencido, por quanto tempo está vencido.</p>
-        <div className="mt-3 grid grid-cols-3 gap-3 text-sm">
+        <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
           <AgeCell label="1 a 7 dias" value={brl(aging.d7)} />
           <AgeCell label="8 a 30 dias" value={brl(aging.d30)} />
           <AgeCell label="mais de 30 dias" value={brl(aging.d30plus)} />
@@ -278,10 +293,12 @@ function AgeCell({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
-function buildQs(o: { range: string; clinic: string | null }): string {
+function buildQs(o: { range: string; clinic: string | null; prof?: string | null; service?: string | null }): string {
   const p = new URLSearchParams();
   if (o.range) p.set("range", o.range);
   if (o.clinic) p.set("clinic", o.clinic);
+  if (o.prof) p.set("prof", o.prof);
+  if (o.service) p.set("service", o.service);
   const s = p.toString();
   return s ? `?${s}` : "";
 }

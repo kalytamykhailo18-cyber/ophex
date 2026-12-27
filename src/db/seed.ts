@@ -73,6 +73,35 @@ import {
   customFields,
   tags,
   patientTags,
+  rooms,
+  dentalEntries,
+  sessionPackages,
+  sessionPackageUses,
+  clinicHolidays,
+  roles,
+  metaCapiEvents,
+  notifications,
+  insurers,
+  insurancePlans,
+  tissGuides,
+  tissGuideItems,
+  tissBatches,
+  prescriptionTemplates,
+  documentTemplates,
+  clinicalDocuments,
+  timeBlocks,
+  segments,
+  campaigns,
+  campaignRecipients,
+  waConversationNotes,
+  waConversationTags,
+  payables,
+  settlements,
+  paymentEvents,
+  taskComments,
+  auditLogs,
+  contactEvents,
+  reportPreferences,
 } from "./schema";
 
 // Formata uma data como 'YYYY-MM-DD' para colunas date.
@@ -115,6 +144,7 @@ async function main() {
   await db.delete(pipelineStages);
   await db.delete(pipelines);
   await db.delete(dashboardLayouts);
+  await db.delete(reportPreferences);
   await db.delete(quickReplies);
   await db.delete(integrations);
   await db.delete(notificationPrefs);
@@ -274,6 +304,11 @@ async function main() {
     passwordHash: pass,
     role: "owner",
   });
+
+  // Os logins de demonstração já "viram" o tour de boas-vindas (§144): o tour é
+  // para contas novas de verdade; sem isto ele apareceria para todo login demo
+  // e atrapalharia os testes/demonstrações.
+  await db.update(users).set({ welcomeTourSeen: true });
 
   // Funis padrão (spec 14.4). Cada empresa nasce com o funil padrão, cujas etapas
   // de sistema espelham o funil atual (chaves iguais ao que patients.stage guarda).
@@ -472,7 +507,7 @@ async function main() {
   }
 
   // Prontuário: alguns atendimentos registrados para a Maria.
-  await db.insert(encounters).values([
+  const seededEncounters = await db.insert(encounters).values([
     {
       companyId: demo.id,
       clinicId: centro.id,
@@ -522,7 +557,7 @@ async function main() {
       assessment: "A finalizar.",
       plan: "A finalizar.",
     },
-  ]);
+  ]).returning({ id: encounters.id, status: encounters.status, patientId: encounters.patientId });
 
   // Prontuário: lista de problemas e medicações da Maria.
   await db.insert(problems).values([
@@ -912,7 +947,7 @@ async function main() {
   ]);
 
   // Financeiro: cobranças de exemplo.
-  await db.insert(payments).values([
+  const seededPayments = await db.insert(payments).values([
     {
       companyId: demo.id,
       clinicId: centro.id,
@@ -947,7 +982,7 @@ async function main() {
       // Venceu há 3 dias (vencida).
       dueDate: isoDate(new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000)),
     },
-  ]);
+  ]).returning({ id: payments.id, patientId: payments.patientId, status: payments.status });
 
   // Automações de exemplo.
   // Automações (spec 12): modelo rico com estado, passos de ação em linguagem de
@@ -1600,6 +1635,284 @@ async function main() {
   // Regra de distribuição de leads da Demo (spec §17): rodízio entre quem tem
   // acesso ao inbox. As conversas semeadas ficam sem responsável (fila inicial).
   await db.insert(assignmentSettings).values({ companyId: demo.id, mode: "round_robin" });
+
+  // ---------------------------------------------------------------------------
+  // Dados de apoio para as demais telas não nascerem vazias no ambiente de demo.
+  // Cada bloco cobre uma funcionalidade que, sem semente, abriria em branco.
+  // ---------------------------------------------------------------------------
+
+  // Convênios e planos (Fase 7 §2): operadoras com que a clínica trabalha, para a
+  // tabela de convênios e a geração de guias TISS já terem contexto. Nomes que não
+  // colidem com os que os testes criam em runtime.
+  const [insHapvida, insPorto, insNotre] = await db
+    .insert(insurers)
+    .values([
+      { companyId: demo.id, name: "Hapvida", ansCode: "368253", active: true },
+      { companyId: demo.id, name: "Porto Seguro Saúde", ansCode: "348520", active: true },
+      { companyId: demo.id, name: "NotreDame Intermédica", ansCode: "359017", active: true },
+    ])
+    .returning({ id: insurers.id });
+  const [planoHapvidaMix] = await db
+    .insert(insurancePlans)
+    .values([
+      { companyId: demo.id, insurerId: insHapvida.id, name: "Hapvida Mix", code: "HP-MIX" },
+      { companyId: demo.id, insurerId: insHapvida.id, name: "Hapvida Pleno", code: "HP-PLE" },
+      { companyId: demo.id, insurerId: insPorto.id, name: "Porto Bronze", code: "PS-BRZ" },
+      { companyId: demo.id, insurerId: insNotre.id, name: "GNDI Smart", code: "ND-SMT" },
+    ])
+    .returning({ id: insurancePlans.id });
+
+  // Guias TISS (Fase 7 §2.3) e um lote de faturamento ao convênio (§2.4): duas
+  // guias emitidas da Hapvida agrupadas num lote já enviado. Números baixos que não
+  // colidem com os números altos que os testes de TISS usam.
+  const [batchHapvida] = await db
+    .insert(tissBatches)
+    .values({
+      companyId: demo.id,
+      clinicId: centro.id,
+      number: 1,
+      insurerId: insHapvida.id,
+      insurerName: "Hapvida",
+      status: "sent",
+      totalCents: 53000,
+      settledCents: 0,
+      guideCount: 2,
+      sentAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000),
+      createdBy: gerCentro.id,
+      createdByName: gerCentro.name,
+    })
+    .returning({ id: tissBatches.id });
+  const seededGuides = await db
+    .insert(tissGuides)
+    .values([
+      {
+        companyId: demo.id, clinicId: centro.id, number: 1, guideType: "consulta",
+        patientId: p1.id, insurerId: insHapvida.id, insurancePlanId: planoHapvidaMix.id,
+        insurerName: "Hapvida", planName: "Hapvida Mix", ansCode: "368253",
+        authorizationCode: "AUT-2026-0001", beneficiaryCard: "0 123 456789012345 6",
+        beneficiaryName: "Maria Silva", professionalId: drCentro.id, professionalName: drCentro.name,
+        totalCents: 18000, status: "issued", issuedAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+        batchId: batchHapvida.id, createdBy: gerCentro.id, createdByName: gerCentro.name,
+      },
+      {
+        companyId: demo.id, clinicId: centro.id, number: 2, guideType: "sp_sadt",
+        patientId: p4.id, insurerId: insHapvida.id, insurancePlanId: planoHapvidaMix.id,
+        insurerName: "Hapvida", planName: "Hapvida Mix", ansCode: "368253",
+        authorizationCode: "AUT-2026-0002", beneficiaryCard: "0 123 456789054321 0",
+        beneficiaryName: "Carlos Mendes", professionalId: drCentro.id, professionalName: drCentro.name,
+        totalCents: 35000, status: "issued", issuedAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+        batchId: batchHapvida.id, createdBy: gerCentro.id, createdByName: gerCentro.name,
+      },
+    ])
+    .returning({ id: tissGuides.id, number: tissGuides.number });
+  for (const g of seededGuides) {
+    if (g.number === 1) {
+      await db.insert(tissGuideItems).values({ companyId: demo.id, guideId: g.id, tussCode: "10101012", description: "Consulta em consultório", quantity: 1, unitCents: 18000, totalCents: 18000 });
+    } else {
+      await db.insert(tissGuideItems).values([
+        { companyId: demo.id, guideId: g.id, tussCode: "20103131", description: "Infiltração guiada", quantity: 1, unitCents: 30000, totalCents: 30000 },
+        { companyId: demo.id, guideId: g.id, tussCode: "10101012", description: "Consulta", quantity: 1, unitCents: 5000, totalCents: 5000 },
+      ]);
+    }
+  }
+
+  // Contas a pagar (spec 9.2): despesas da própria clínica em estados variados —
+  // uma em aberto a vencer, uma vencida, uma paga e uma recorrente mensal.
+  await db.insert(payables).values([
+    { companyId: demo.id, clinicId: centro.id, category: "Aluguel", supplier: "Imobiliária Central", description: "Aluguel da unidade Centro", amountCents: 850000, dueDate: isoDate(new Date(now.getTime() + 8 * 24 * 60 * 60 * 1000)), status: "open", recurrence: "monthly", nextRunDate: isoDate(new Date(now.getTime() + 38 * 24 * 60 * 60 * 1000)), createdBy: gerCentro.id },
+    { companyId: demo.id, clinicId: centro.id, category: "Energia", supplier: "Enel", description: "Conta de energia elétrica", amountCents: 142000, dueDate: isoDate(new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000)), status: "open", recurrence: "none", createdBy: gerCentro.id },
+    { companyId: demo.id, clinicId: centro.id, category: "Materiais", supplier: "Cirúrgica Paulista", description: "Reposição de materiais cirúrgicos", amountCents: 96000, status: "paid", paidAt: new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000), recurrence: "none", createdBy: gerCentro.id },
+    { companyId: demo.id, clinicId: centro.id, category: "Software", supplier: "Contabilidade Online", description: "Honorários contábeis", amountCents: 70000, dueDate: isoDate(new Date(now.getTime() + 15 * 24 * 60 * 60 * 1000)), status: "open", recurrence: "monthly", nextRunDate: isoDate(new Date(now.getTime() + 45 * 24 * 60 * 60 * 1000)), createdBy: ownerCentro.id },
+  ]);
+
+  // Repasses do provedor (Asaas), para a conciliação financeira ter base (spec 9.2).
+  await db.insert(settlements).values([
+    { companyId: demo.id, clinicId: centro.id, provider: "asaas", reference: "Repasse 2026-0012", amountCents: 35000, settledAt: isoDate(new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000)), createdBy: gerCentro.id },
+    { companyId: demo.id, clinicId: centro.id, provider: "asaas", reference: "Repasse 2026-0013", amountCents: 60000, settledAt: isoDate(new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000)), createdBy: gerCentro.id },
+  ]);
+
+  // Linha do tempo auditada das cobranças (spec 9.1/9.4): cada cobrança semeada
+  // ganha seus eventos de estado, para o detalhe da cobrança não abrir vazio.
+  const payPaid = seededPayments.find((p) => p.status === "paid");
+  const payPending = seededPayments.find((p) => p.patientId === p2.id);
+  const payOverdue = seededPayments.find((p) => p.patientId === p4.id);
+  if (payPaid) {
+    await db.insert(paymentEvents).values([
+      { companyId: demo.id, paymentId: payPaid.id, type: "created", label: "Cobrança criada", detail: "Consulta de retorno", amountCents: 35000, actorId: secCentro.id, actorName: secCentro.name, createdAt: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) },
+      { companyId: demo.id, paymentId: payPaid.id, type: "sent", label: "Link enviado ao paciente", channel: "whatsapp", actorId: secCentro.id, actorName: secCentro.name, createdAt: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000 + 3600000) },
+      { companyId: demo.id, paymentId: payPaid.id, type: "paid", label: "Recebido no caixa", detail: "Pix", amountCents: 35000, channel: "pix", actorName: "Asaas", createdAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000) },
+      { companyId: demo.id, paymentId: payPaid.id, type: "reconciled", label: "Conciliado com o repasse", detail: "Repasse 2026-0012", amountCents: 35000, actorName: "Sistema", createdAt: new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000) },
+    ]);
+  }
+  if (payPending) {
+    await db.insert(paymentEvents).values([
+      { companyId: demo.id, paymentId: payPending.id, type: "created", label: "Cobrança criada", detail: "Primeira consulta", amountCents: 40000, actorId: secCentro.id, actorName: secCentro.name, createdAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000) },
+      { companyId: demo.id, paymentId: payPending.id, type: "sent", label: "Link enviado ao paciente", channel: "whatsapp", actorId: secCentro.id, actorName: secCentro.name, createdAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000 + 1800000) },
+      { companyId: demo.id, paymentId: payPending.id, type: "viewed", label: "Link visualizado pelo paciente", actorName: "Paciente", createdAt: new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000) },
+    ]);
+  }
+  if (payOverdue) {
+    await db.insert(paymentEvents).values([
+      { companyId: demo.id, paymentId: payOverdue.id, type: "created", label: "Cobrança criada", detail: "Infiltração guiada", amountCents: 60000, actorId: secCentro.id, actorName: secCentro.name, createdAt: new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000) },
+      { companyId: demo.id, paymentId: payOverdue.id, type: "sent", label: "Boleto enviado ao paciente", channel: "email", actorId: secCentro.id, actorName: secCentro.name, createdAt: new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000 + 3600000) },
+      { companyId: demo.id, paymentId: payOverdue.id, type: "overdue", label: "Cobrança vencida", detail: "Boleto não compensado", actorName: "Sistema", createdAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000) },
+    ]);
+  }
+
+  // Públicos e campanhas (spec 12.5): um público salvo e campanhas em estados
+  // variados, para o módulo de campanhas não nascer vazio.
+  const [segInativos] = await db
+    .insert(segments)
+    .values([
+      { companyId: demo.id, clinicId: centro.id, name: "Pacientes sem retorno há 6 meses", description: "Para reativação de retorno.", definition: { lastVisitBeforeDays: 180 }, createdBy: ownerCentro.id },
+      { companyId: demo.id, clinicId: centro.id, name: "Aniversariantes do mês", description: "Felicitações e convite de check-up.", definition: { birthdayThisMonth: true }, createdBy: ownerCentro.id },
+    ])
+    .returning({ id: segments.id });
+  const [campRetorno] = await db
+    .insert(campaigns)
+    .values([
+      { companyId: demo.id, clinicId: centro.id, name: "Reativação de retornos", channel: "whatsapp", body: "Olá! Faz um tempo que não cuidamos de você. Que tal agendar um retorno?", segmentId: segInativos.id, status: "sent", startedAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000), finishedAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000 + 600000), createdBy: ownerCentro.id },
+      { companyId: demo.id, clinicId: centro.id, name: "Check-up de fim de ano", channel: "email", subject: "Agende seu check-up", body: "Garanta seu horário para o check-up anual.", status: "draft", createdBy: ownerCentro.id },
+    ])
+    .returning({ id: campaigns.id });
+  await db.insert(campaignRecipients).values([
+    { companyId: demo.id, campaignId: campRetorno.id, patientId: p1.id, toAddress: p1.phone, status: "delivered", sentAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000) },
+    { companyId: demo.id, campaignId: campRetorno.id, patientId: p4.id, toAddress: "5562999990004", status: "replied", sentAt: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000), repliedAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000) },
+    { companyId: demo.id, campaignId: campRetorno.id, patientId: p5.id, toAddress: "5562999990005", status: "skipped", skipReason: "Paciente sem consentimento" },
+  ]);
+
+  // Salas e feriados (spec 14.1/14.3) na unidade Shopping — a unidade Centro é
+  // usada pelos testes do editor de disponibilidade (remoção pelo último item),
+  // então semeamos na outra unidade para a funcionalidade ter dados sem conflito.
+  await db.insert(rooms).values([
+    { companyId: demo.id, clinicId: shopping.id, name: "Consultório 1", active: true },
+    { companyId: demo.id, clinicId: shopping.id, name: "Consultório 2", active: true },
+    { companyId: demo.id, clinicId: shopping.id, name: "Sala de procedimentos", active: true },
+  ]);
+  await db.insert(clinicHolidays).values([
+    { companyId: demo.id, clinicId: shopping.id, date: "2026-12-25", name: "Natal" },
+    { companyId: demo.id, clinicId: shopping.id, date: "2027-01-01", name: "Confraternização Universal" },
+    { companyId: demo.id, clinicId: shopping.id, date: "2027-04-21", name: "Tiradentes" },
+  ]);
+
+  // Modelos de receita (spec 8.3) e de documento (Fase 7 §4.4), além de documentos
+  // clínicos já emitidos, para o prontuário não abrir essas abas vazias.
+  await db.insert(prescriptionTemplates).values([
+    { companyId: demo.id, name: "Analgesia pós-procedimento", items: [{ drug: "Dipirona 1g", instruction: "1 comprimido de 6/6h se dor" }, { drug: "Paracetamol 750mg", instruction: "1 comprimido de 8/8h se dor" }], createdBy: drCentro.id },
+    { companyId: demo.id, name: "Anti-inflamatório padrão", items: [{ drug: "Ibuprofeno 600mg", instruction: "1 comprimido de 8/8h após refeições por 5 dias" }], createdBy: drCentro.id },
+  ]);
+  const [tplAtestado, tplDeclaracao] = await db
+    .insert(documentTemplates)
+    .values([
+      { companyId: demo.id, kind: "certificate", title: "Atestado médico", body: "Atesto para os devidos fins que {{paciente}} esteve em atendimento nesta data ({{data}}), devendo permanecer afastado(a) de suas atividades por ___ dia(s). {{profissional}} - {{clinica}}.", createdBy: drCentro.id, createdByName: drCentro.name },
+      { companyId: demo.id, kind: "declaration", title: "Declaração de comparecimento", body: "Declaro que {{paciente}} compareceu a atendimento nesta clínica em {{data}}. {{profissional}} - {{clinica}}.", createdBy: drCentro.id, createdByName: drCentro.name },
+    ])
+    .returning({ id: documentTemplates.id });
+  await db.insert(clinicalDocuments).values([
+    { companyId: demo.id, clinicId: centro.id, patientId: p1.id, templateId: tplAtestado.id, kind: "certificate", title: "Atestado médico", body: "Atesto para os devidos fins que Maria Silva esteve em atendimento nesta data, devendo permanecer afastada de suas atividades por 2 dias.", status: "issued", issuedBy: drCentro.id, issuedByName: drCentro.name, createdAt: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) },
+    { companyId: demo.id, clinicId: centro.id, patientId: p4.id, templateId: tplDeclaracao.id, kind: "declaration", title: "Declaração de comparecimento", body: "Declaro que Carlos Mendes compareceu a atendimento nesta clínica.", status: "issued", issuedBy: drCentro.id, issuedByName: drCentro.name, createdAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000) },
+  ]);
+
+  // Odontograma (Fase 7 §4.3): alguns lançamentos da Maria em dentes que os testes
+  // de odontograma não usam (eles operam no dente 11).
+  await db.insert(dentalEntries).values([
+    { companyId: demo.id, clinicId: centro.id, patientId: p1.id, tooth: "16", condition: "restored", surface: "O", note: "Restauração em resina.", performedBy: drCentro.id, performedByName: drCentro.name },
+    { companyId: demo.id, clinicId: centro.id, patientId: p1.id, tooth: "36", condition: "caries", surface: "OD", note: "Cárie a tratar.", performedBy: drCentro.id, performedByName: drCentro.name },
+    { companyId: demo.id, clinicId: centro.id, patientId: p1.id, tooth: "24", condition: "healthy", performedBy: drCentro.id, performedByName: drCentro.name },
+  ]);
+
+  // Pacotes de sessões (Fase 7 §4.2) para pacientes que os testes de pacote não
+  // visitam (eles usam a Maria), com consumo parcial registrado.
+  const [pkgFisio] = await db
+    .insert(sessionPackages)
+    .values([
+      { companyId: demo.id, clinicId: centro.id, patientId: p5.id, serviceId: infiltracaoService?.id ?? null, name: "Fisioterapia - 10 sessões", totalSessions: 10, usedSessions: 3, priceCents: 90000, status: "active", note: "Pós-operatório de joelho.", createdBy: gerCentro.id, createdByName: gerCentro.name },
+      { companyId: demo.id, clinicId: centro.id, patientId: p4.id, name: "Infiltração - 3 sessões", totalSessions: 3, usedSessions: 3, priceCents: 180000, status: "completed", createdBy: gerCentro.id, createdByName: gerCentro.name },
+    ])
+    .returning({ id: sessionPackages.id });
+  await db.insert(sessionPackageUses).values([
+    { companyId: demo.id, packageId: pkgFisio.id, note: "Sessão 1 - avaliação e mobilização.", performedBy: drCentro.id, performedByName: drCentro.name, createdAt: new Date(now.getTime() - 20 * 24 * 60 * 60 * 1000) },
+    { companyId: demo.id, packageId: pkgFisio.id, note: "Sessão 2 - fortalecimento.", performedBy: drCentro.id, performedByName: drCentro.name, createdAt: new Date(now.getTime() - 13 * 24 * 60 * 60 * 1000) },
+    { companyId: demo.id, packageId: pkgFisio.id, note: "Sessão 3 - progressão de carga.", performedBy: drCentro.id, performedByName: drCentro.name, createdAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000) },
+  ]);
+
+  // Diagnósticos estruturados (CID) e um adendo datado nos atendimentos assinados
+  // da Maria (spec 8.2), para o prontuário mostrar o registro completo.
+  const signedEncs = seededEncounters.filter((e) => e.status === "signed");
+  if (signedEncs[0]) {
+    await db.insert(encounterDiagnoses).values([
+      { companyId: demo.id, clinicId: centro.id, encounterId: signedEncs[0].id, code: "M54.5", label: "Dor lombar baixa" },
+      { companyId: demo.id, clinicId: centro.id, encounterId: signedEncs[0].id, code: "I10", label: "Hipertensão essencial" },
+    ]);
+  }
+  if (signedEncs[1]) {
+    await db.insert(encounterDiagnoses).values({ companyId: demo.id, clinicId: centro.id, encounterId: signedEncs[1].id, code: "M54.5", label: "Dor lombar baixa em melhora" });
+    await db.insert(encounterAddenda).values({ companyId: demo.id, clinicId: centro.id, encounterId: signedEncs[1].id, authorId: drCentro.id, authorName: drCentro.name, text: "Paciente retornou contato por telefone confirmando melhora progressiva. Mantida a conduta.", createdAt: new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000) });
+  }
+
+  // Nota interna e etiqueta na conversa do Carlos (conv2); a conversa da Ana (conv1)
+  // é usada pelos testes de inbox, então fica intocada.
+  await db.insert(waConversationNotes).values({
+    companyId: demo.id, conversationId: conv2.id, authorId: secCentro.id, authorName: secCentro.name,
+    body: "Paciente prefere contato no período da tarde. Já confirmou a consulta de amanhã.",
+  });
+  await db.insert(waConversationTags).values({ companyId: demo.id, conversationId: conv2.id, tagId: tagConvenio.id });
+
+  // Comentários de tarefa (spec 10): a conversa interna de uma tarefa.
+  await db.insert(taskComments).values([
+    { taskId: tResult.id, authorId: drCentro.id, authorName: drCentro.name, body: "Laudo lido. Resultado dentro do esperado, vou ligar para a paciente.", createdAt: new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000) },
+    { taskId: tResult.id, authorId: gerCentro.id, authorName: gerCentro.name, body: "Combinado. Deixe registrado no prontuário depois do contato.", createdAt: new Date(now.getTime() - 20 * 60 * 60 * 1000) },
+    { taskId: tFollow.id, authorId: drCentro.id, authorName: drCentro.name, body: "Paciente em recuperação, sem queixas novas.", createdAt: new Date(now.getTime() - 4 * 60 * 60 * 1000) },
+  ]);
+
+  // Linha do tempo do contato (spec 14.3): eventos manuais da Maria, além dos que
+  // vêm das tabelas próprias (consultas, cobranças, mensagens).
+  await db.insert(contactEvents).values([
+    { companyId: demo.id, clinicId: centro.id, patientId: p1.id, actorId: secCentro.id, actorName: secCentro.name, kind: "note", detail: "Paciente relatou preferência por horários pela manhã.", createdAt: new Date(now.getTime() - 25 * 24 * 60 * 60 * 1000) },
+    { companyId: demo.id, clinicId: centro.id, patientId: p1.id, actorId: drCentro.id, actorName: drCentro.name, kind: "lifecycle", detail: "Paciente convertido para atendido após a primeira consulta.", createdAt: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) },
+    { companyId: demo.id, clinicId: centro.id, patientId: p4.id, actorId: secCentro.id, actorName: secCentro.name, kind: "stage_change", detail: "Movido de lead para contato.", createdAt: new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000) },
+  ]);
+
+  // Eventos de conversão Meta CAPI (Fase 7 §5): já enviados, para o painel de
+  // conversões não nascer vazio.
+  await db.insert(metaCapiEvents).values([
+    { companyId: demo.id, eventName: "Lead", patientId: p3.id, status: "sent", sourceType: "contact", sourceId: p3.id, createdAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000), sentAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000 + 60000) },
+    { companyId: demo.id, eventName: "Schedule", patientId: p2.id, status: "sent", sourceType: "appointment", sourceId: p2Appt?.id ?? null, createdAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000), sentAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000 + 60000) },
+    { companyId: demo.id, eventName: "Purchase", patientId: p1.id, valueCents: 35000, status: "sent", sourceType: "payment", createdAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000), sentAt: new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000 + 60000) },
+  ]);
+
+  // Caixa de avisos (spec 5.4): alguns avisos do dono, um já lido e outros não.
+  await db.insert(notifications).values([
+    { companyId: demo.id, clinicId: centro.id, userId: ownerCentro.id, event: "task_assigned", title: "Nova tarefa atribuída", body: "Preparar relatório de retorno de pacientes.", href: "/tarefas", entityType: "task", dedupeKey: "seed-notif-1", createdAt: new Date(now.getTime() - 3 * 60 * 60 * 1000) },
+    { companyId: demo.id, clinicId: centro.id, userId: ownerCentro.id, event: "payment_overdue", title: "Cobrança vencida", body: "Infiltração guiada de Carlos Mendes está vencida.", href: "/financeiro", entityType: "payment", dedupeKey: "seed-notif-2", createdAt: new Date(now.getTime() - 26 * 60 * 60 * 1000) },
+    { companyId: demo.id, clinicId: centro.id, userId: ownerCentro.id, event: "stock_low", title: "Estoque baixo", body: "Corticoide injetável abaixo do nível mínimo.", href: "/configuracoes/estoque", entityType: "stock", dedupeKey: "seed-notif-3", readAt: new Date(now.getTime() - 40 * 60 * 60 * 1000), createdAt: new Date(now.getTime() - 48 * 60 * 60 * 1000) },
+  ]);
+
+  // Papéis personalizados (spec 14.8): perfis de permissão montados pela clínica.
+  await db.insert(roles).values([
+    { companyId: demo.id, name: "Recepção avançada", capabilities: ["patients.read", "patients.write", "agenda.read", "agenda.write", "inbox.read", "inbox.write", "finance.read"] },
+    { companyId: demo.id, name: "Financeiro", capabilities: ["finance.read", "finance.write", "reports.read", "patients.read"] },
+  ]);
+
+  // Trilha de auditoria (spec 14.8): eventos passados de acesso e mudança, para a
+  // tela de auditoria não abrir vazia (sempre no passado — nunca datas futuras).
+  await db.insert(auditLogs).values([
+    { companyId: demo.id, actorId: ownerCentro.id, actorName: ownerCentro.name, action: "role.update", targetType: "user", targetId: secCentro.id, targetLabel: "Secretária Centro", detail: "Concedeu o papel 'Recepção avançada'.", createdAt: new Date(now.getTime() - 9 * 24 * 60 * 60 * 1000) },
+    { companyId: demo.id, actorId: drCentro.id, actorName: drCentro.name, action: "record.view", targetType: "patient", targetId: p1.id, targetLabel: "Maria Silva", detail: "Abriu o prontuário da paciente.", createdAt: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) },
+    { companyId: demo.id, actorId: gerCentro.id, actorName: gerCentro.name, action: "finance.export", targetType: "report", targetLabel: "Recebido por meio de pagamento", detail: "Exportou o relatório em CSV.", createdAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000) },
+    { companyId: demo.id, actorId: null, actorName: "Sistema", action: "access.denied", targetType: "patient", targetId: p3.id, targetLabel: "Ana Costa", detail: "Tentativa de acesso fora do escopo da clínica.", createdAt: new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000) },
+  ]);
+
+  // Preferência de relatórios do dono (spec 13.1): um relatório fixado, para a
+  // home de relatórios abrir com a seção 'Fixados'.
+  await db.insert(reportPreferences).values({
+    userId: ownerCentro.id,
+    companyId: demo.id,
+    pinned: ["comercial-funil"],
+    recent: ["financeiro-recebimentos"],
+    defaultRange: "30d",
+    defaultClinicId: centro.id,
+  });
 
   console.log("Seed concluído.");
   console.log("Operador: admin@ophex.test / operador1234 (e suporte@ophex.test).");

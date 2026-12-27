@@ -1,4 +1,5 @@
 import { and, desc, eq, gte } from "drizzle-orm";
+import { csvCell } from "@/lib/csv";
 import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
@@ -44,11 +45,10 @@ export async function GET(req: Request) {
     .where(and(...conds))
     .orderBy(desc(automationRuns.createdAt));
 
-  const csvCell = (v: string | number | null | undefined) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const header = ["Data", "Automação", "Contato", "Gatilho", "Resultado", "Motivo da falha", "Detalhe", "Posição"];
   const lines = rows.map((r) =>
     [
-      new Date(r.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }),
+      new Date(r.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }),
       r.automationName,
       r.contactLabel,
       r.trigger ? triggerLabel[r.trigger] : "",
@@ -66,6 +66,6 @@ export async function GET(req: Request) {
   const csv = "﻿" + [header.map(csvCell).join(";"), ...lines].join("\r\n");
   return new Response(csv, {
     status: 200,
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="execucoes-automacoes.csv"' },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="execucoes-automacoes.csv"' },
   });
 }

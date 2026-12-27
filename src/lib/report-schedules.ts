@@ -2,6 +2,7 @@
 // cálculo da próxima execução, sensibilidade do relatório e validação de e-mail.
 import type { ScheduleRecipient } from "@/db/schema";
 import { reportByKey } from "@/lib/reports";
+import { parseSaoPauloLocal, SP_TZ } from "@/lib/tz";
 
 export const FREQUENCIES: { value: string; label: string }[] = [
   { value: "daily", label: "Diário" },
@@ -33,24 +34,34 @@ export function isFormat(v: string): boolean {
   return FORMATS.some((f) => f.value === v);
 }
 
-// Próxima execução: a próxima ocorrência a partir de agora, às 08:00 (fuso local
-// do servidor, Brasília). Aproximação honesta — o disparo real é do agendador.
+// Próxima execução: a próxima ocorrência a partir de agora, às 08:00 de BRASÍLIA
+// (não do servidor). Aproximação honesta — o disparo real é do agendador. O código
+// antigo fazia d.setHours(8,...) no processo, que roda em UTC: isso gerava 08:00Z =
+// 05:00 em SP, e a tela (fmtDateTime com timeZone America/Sao_Paulo) mostrava a
+// "próxima execução" 3h antes do pretendido. Aqui computamos a data CIVIL de SP,
+// avançamos civilmente (mês com clamp de fim de mês, como em tasks.advanceDueBy) e
+// montamos o instante de 08:00 SP com parseSaoPauloLocal.
 export function computeNextRun(freq: string, from: Date = new Date()): Date {
-  const d = new Date(from);
-  d.setHours(8, 0, 0, 0);
-  switch (freq) {
-    case "daily":
-      d.setDate(d.getDate() + 1);
-      break;
-    case "monthly":
-      d.setMonth(d.getMonth() + 1);
-      break;
-    case "weekly":
-    default:
-      d.setDate(d.getDate() + 7);
-      break;
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: SP_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(from);
+  let y = Number(parts.find((p) => p.type === "year")!.value);
+  let mo = Number(parts.find((p) => p.type === "month")!.value); // 1-12
+  let d = Number(parts.find((p) => p.type === "day")!.value);
+  if (freq === "monthly") {
+    let tmo = mo + 1;
+    let ty = y;
+    if (tmo > 12) { tmo = 1; ty++; }
+    const lastDay = new Date(Date.UTC(ty, tmo, 0)).getUTCDate(); // último dia do mês alvo
+    y = ty; mo = tmo; d = Math.min(d, lastDay);
+  } else {
+    // daily (+1) e weekly/default (+7): aritmética civil de dia via rollover do
+    // Date.UTC (trata virada de mês/ano sozinho); sem fuso envolvido aqui.
+    const step = freq === "daily" ? 1 : 7;
+    const nd = new Date(Date.UTC(y, mo - 1, d + step));
+    y = nd.getUTCFullYear(); mo = nd.getUTCMonth() + 1; d = nd.getUTCDate();
   }
-  return d;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const inst = parseSaoPauloLocal(`${y}-${pad(mo)}-${pad(d)}T08:00`);
+  return inst ?? new Date(from.getTime() + 86400000);
 }
 
 // Relatório sensível? Financeiro, clínico e IA carregam dados sensíveis; enviar por

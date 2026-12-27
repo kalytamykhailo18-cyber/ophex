@@ -1,26 +1,31 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { services, serviceProfessionals, users, prepayRuleEnum } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
+import { parseAmountCents } from "@/lib/format";
 
 export type ServiceState = { error?: string; ok?: boolean } | undefined;
 
 const MANAGEMENT = new Set(["owner", "admin", "manager"]);
 
-// Reais ("120", "120,50", "1.200,00" or "120.50") para centavos.
+// Reais ("120", "120,50", "1.200,00", "1.200", "120.50") para centavos.
+// Delega ao parser ÚNICO (parseAmountCents): o parser ad-hoc anterior fazia
+// Number(norm) direto quando não havia vírgula, então "1.200" (mil reais, ponto
+// de milhar sem decimais) virava Number("1.200")=1,2 → 120 centavos (R$ 1,20,
+// 1000x menor) e "1.234.567" virava NaN → rejeitado. Era justamente um dos dois
+// parsers divergentes que o comentário de parseAmountCents alerta. Mantém o
+// contrato deste módulo: ""→0 e inválido→null.
 function moneyToCents(raw: string): number | null {
-  const s = raw.trim();
+  const s = String(raw ?? "").trim();
   if (s === "") return 0;
-  let norm = s.replace(/[R$\s]/g, "");
-  if (norm.includes(",")) norm = norm.replace(/\./g, "").replace(",", ".");
-  const n = Number(norm);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return Math.round(n * 100);
+  const cents = parseAmountCents(s);
+  if (!Number.isFinite(cents) || cents < 0) return null;
+  return cents;
 }
 
 async function requireManagement() {
@@ -93,14 +98,20 @@ export async function addService(_prev: ServiceState, formData: FormData): Promi
 
   const docIds = await validDoctorIds(user.companyId, formData.getAll("professionals").map(String));
 
-  const [created] = await db
-    .insert(services)
-    .values({ companyId: user.companyId, ...common.data })
-    .returning({ id: services.id });
+  // Serviço + vínculos de profissionais numa única transação: a gestão escolheu
+  // os profissionais ao criar, então se a inserção dos vínculos falhar o serviço
+  // NÃO deve ficar gravado sem nenhum profissional (inagendável). Tudo-ou-nada,
+  // espelhando updateService (INC469).
+  await db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(services)
+      .values({ companyId: user.companyId, ...common.data })
+      .returning({ id: services.id });
 
-  if (docIds.length > 0) {
-    await db.insert(serviceProfessionals).values(docIds.map((doctorId) => ({ serviceId: created.id, doctorId })));
-  }
+    if (docIds.length > 0) {
+      await tx.insert(serviceProfessionals).values(docIds.map((doctorId) => ({ serviceId: created.id, doctorId })));
+    }
+  });
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
@@ -134,15 +145,20 @@ export async function updateService(_prev: ServiceState, formData: FormData): Pr
 
   // Alterar o preço NÃO mexe em cobranças já emitidas (spec 14.6): só
   // atualizamos o catálogo; as cobranças existentes guardam o valor cobrado.
-  await db
-    .update(services)
-    .set(common.data)
-    .where(and(eq(services.id, id.data), eq(services.companyId, user.companyId)));
+  // Catálogo + vínculos de profissionais numa única transação: se a reinserção
+  // falhar, o serviço NÃO fica sem nenhum profissional (estado que o tornaria
+  // inagendável silenciosamente) — ou tudo é aplicado, ou nada é.
+  await db.transaction(async (tx) => {
+    await tx
+      .update(services)
+      .set(common.data)
+      .where(and(eq(services.id, id.data), eq(services.companyId, user.companyId)));
 
-  await db.delete(serviceProfessionals).where(eq(serviceProfessionals.serviceId, id.data));
-  if (docIds.length > 0) {
-    await db.insert(serviceProfessionals).values(docIds.map((doctorId) => ({ serviceId: id.data, doctorId })));
-  }
+    await tx.delete(serviceProfessionals).where(eq(serviceProfessionals.serviceId, id.data));
+    if (docIds.length > 0) {
+      await tx.insert(serviceProfessionals).values(docIds.map((doctorId) => ({ serviceId: id.data, doctorId })));
+    }
+  });
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
@@ -159,14 +175,21 @@ export async function setServiceActive(formData: FormData): Promise<void> {
   const id = idSchema.safeParse(formData.get("serviceId"));
   if (!id.success) return;
   const active = String(formData.get("active") ?? "") === "1";
-  await db
+  // Só atualiza e audita numa MUDANÇA real de estado (ne(active)). Antes o audit
+  // disparava sempre: um id de outra empresa (0 linhas) ou um re-clique no estado
+  // atual (reativar um serviço já ativo) gravava um evento falso "Reativou/Desativou
+  // um serviço" sem nada ter mudado. RETURNING confirma a transição.
+  const changed = await db
     .update(services)
     .set({ active })
-    .where(and(eq(services.id, id.data), eq(services.companyId, user.companyId)));
-  await logAudit(
-    { id: user.id, name: user.name, companyId: user.companyId },
-    { action: active ? "service.activate" : "service.deactivate", targetType: "service", detail: active ? "Reativou um serviço." : "Desativou um serviço (sem novos agendamentos)." },
-  );
-  revalidatePath("/configuracoes/servicos");
-  revalidatePath("/agenda");
+    .where(and(eq(services.id, id.data), eq(services.companyId, user.companyId), ne(services.active, active)))
+    .returning({ id: services.id });
+  if (changed[0]) {
+    await logAudit(
+      { id: user.id, name: user.name, companyId: user.companyId },
+      { action: active ? "service.activate" : "service.deactivate", targetType: "service", targetId: changed[0].id, detail: active ? "Reativou um serviço." : "Desativou um serviço (sem novos agendamentos)." },
+    );
+    revalidatePath("/configuracoes/servicos");
+    revalidatePath("/agenda");
+  }
 }

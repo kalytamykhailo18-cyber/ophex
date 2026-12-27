@@ -16,7 +16,7 @@ const montserrat = Montserrat({
 });
 
 export const metadata: Metadata = {
-  title: "MedFlow",
+  title: "Ophex",
   description: "Plataforma de gestão para clínicas e consultórios.",
 };
 

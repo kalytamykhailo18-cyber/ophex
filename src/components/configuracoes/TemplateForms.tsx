@@ -9,26 +9,40 @@ import {
   addFavorite,
   type TemplateState,
 } from "@/lib/actions/templates";
+import { useToast } from "@/components/ui/Toast";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { IconPlus } from "@/components/icons";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
 
-function Err({ state }: { state: TemplateState }) {
-  if (state?.error) return <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>;
-  return null;
+// Dispara um toast de sucesso/erro a cada retorno novo da action (compara a
+// referência do state para não repetir). Em ações que redirecionam no sucesso
+// (ex.: criar modelo) só o erro chega como toast.
+function useResultToast(state: TemplateState, successMessage: string) {
+  const toast = useToast();
+  const last = useRef<TemplateState>(undefined);
+  useEffect(() => {
+    if (!state || state === last.current) return;
+    last.current = state;
+    if (state.ok) toast.success(successMessage);
+    else if (state.error) toast.error(state.error);
+  }, [state, toast, successMessage]);
 }
 
 // Criar um novo modelo clínico (spec 8.8).
 export function TemplateCreateForm() {
-  const [state, action, pending] = useActionState(createTemplate, undefined);
+  const [state, action] = useActionState(createTemplate, undefined);
   const [open, setOpen] = useState(false);
+  const { triggerRef, panelRef } = useRevealFocus(open);
+  useResultToast(state, "Modelo criado.");
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
         <IconPlus className="h-4 w-4" /> Novo modelo
       </button>
     );
   }
   return (
-    <form action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <div className="grid gap-2 sm:grid-cols-2">
         <div>
           <label className="label">Nome</label>
@@ -51,9 +65,8 @@ export function TemplateCreateForm() {
           <input name="appointmentType" placeholder="Opcional (ex.: Retorno)" className="input" />
         </div>
       </div>
-      <Err state={state} />
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Criando..." : "Criar modelo"}</button>
+        <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Criando...">Criar modelo</SubmitButton>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>
       </div>
     </form>
@@ -65,7 +78,8 @@ export function TemplateMetaForm({
 }: {
   template: { id: string; name: string; specialty: string | null; appointmentType: string | null };
 }) {
-  const [state, action, pending] = useActionState(updateTemplateMeta, undefined);
+  const [state, action] = useActionState(updateTemplateMeta, undefined);
+  useResultToast(state, "Dados do modelo salvos (nova versão).");
   return (
     <form action={action} className="space-y-2">
       <input type="hidden" name="id" value={template.id} />
@@ -83,23 +97,20 @@ export function TemplateMetaForm({
           <input name="appointmentType" defaultValue={template.appointmentType ?? ""} placeholder="Opcional" className="input" />
         </div>
       </div>
-      <Err state={state} />
-      <div className="flex items-center gap-2">
-        <button type="submit" disabled={pending} className="btn btn-sm btn-outline">{pending ? "Salvando..." : "Salvar dados"}</button>
-        {state?.ok ? <span className="text-xs text-success">Salvo (nova versão)</span> : null}
-      </div>
+      <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Salvando...">Salvar dados</SubmitButton>
     </form>
   );
 }
 
 // Adiciona uma seção ao modelo.
 export function SectionForm({ templateId }: { templateId: string }) {
-  const [state, action, pending] = useActionState(addSection, undefined);
+  const [state, action] = useActionState(addSection, undefined);
   const [type, setType] = useState("textarea");
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (state?.ok) { formRef.current?.reset(); setType("textarea"); }
   }, [state]);
+  useResultToast(state, "Seção adicionada.");
   return (
     <form ref={formRef} action={action} className="space-y-2 rounded-lg border border-line bg-surface-2 p-3">
       <input type="hidden" name="id" value={templateId} />
@@ -131,19 +142,19 @@ export function SectionForm({ templateId }: { templateId: string }) {
         <input type="checkbox" name="required" value="1" className="h-4 w-4 rounded border-line-strong" />
         Seção obrigatória
       </label>
-      <Err state={state} />
-      <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "..." : "Adicionar seção"}</button>
+      <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Adicionando...">Adicionar seção</SubmitButton>
     </form>
   );
 }
 
 // Adiciona um sinal vital com unidade e faixa normal (dirige o destaque em 8.2).
 export function VitalForm({ templateId }: { templateId: string }) {
-  const [state, action, pending] = useActionState(addVital, undefined);
+  const [state, action] = useActionState(addVital, undefined);
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (state?.ok) formRef.current?.reset();
   }, [state]);
+  useResultToast(state, "Sinal vital adicionado.");
   return (
     <form ref={formRef} action={action} className="flex flex-wrap items-end gap-2 rounded-lg border border-line bg-surface-2 p-3">
       <input type="hidden" name="id" value={templateId} />
@@ -163,19 +174,19 @@ export function VitalForm({ templateId }: { templateId: string }) {
         <label className="label">Máx.</label>
         <input name="max" inputMode="decimal" placeholder="140" className="input" />
       </div>
-      <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "..." : "Adicionar"}</button>
-      {state?.error ? <p className="w-full rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Adicionando...">Adicionar</SubmitButton>
     </form>
   );
 }
 
 // Adiciona um favorito clínico (medicamento ou procedimento).
 export function FavoriteForm({ kind }: { kind: "medication" | "procedure" }) {
-  const [state, action, pending] = useActionState(addFavorite, undefined);
+  const [state, action] = useActionState(addFavorite, undefined);
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (state?.ok) formRef.current?.reset();
   }, [state]);
+  useResultToast(state, "Favorito adicionado.");
   return (
     <form ref={formRef} action={action} className="flex flex-wrap items-end gap-2">
       <input type="hidden" name="kind" value={kind} />
@@ -187,8 +198,7 @@ export function FavoriteForm({ kind }: { kind: "medication" | "procedure" }) {
         <label className="label">Detalhe</label>
         <input name="detail" placeholder="Opcional" className="input" />
       </div>
-      <button type="submit" disabled={pending} className="btn btn-sm btn-outline">{pending ? "..." : "Adicionar"}</button>
-      {state?.error ? <p className="w-full rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Adicionando...">Adicionar</SubmitButton>
     </form>
   );
 }

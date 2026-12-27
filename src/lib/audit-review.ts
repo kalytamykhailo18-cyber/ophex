@@ -98,6 +98,18 @@ export function auditCategory(action: string): AuditCategory {
   return PREFIX_CATEGORY[prefix] ?? "outros";
 }
 
+// Todos os prefixos de ação conhecidos (parte antes do primeiro ponto).
+export const AUDIT_PREFIXES: string[] = Object.keys(PREFIX_CATEGORY);
+
+// Prefixos que pertencem a uma categoria. "outros" é o conjunto complementar
+// (ações cujo prefixo não está no mapa), então aqui devolve vazio e o chamador
+// trata por negação de todos os prefixos conhecidos.
+export function prefixesForCategory(cat: AuditCategory): string[] {
+  return Object.entries(PREFIX_CATEGORY)
+    .filter(([, c]) => c === cat)
+    .map(([p]) => p);
+}
+
 // Uma ação é da IA quando foi registrada pelo runtime/gestão do agente.
 export function isAiAction(action: string, actorName: string | null): boolean {
   return action.startsWith("ai.") || action.startsWith("ai_agent.") || (actorName?.startsWith("Agente:") ?? false);

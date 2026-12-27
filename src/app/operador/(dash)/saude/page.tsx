@@ -16,6 +16,7 @@ import {
   clampProgress,
   type DataOpKind,
 } from "@/lib/platform/ops";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Saúde e operações — Ophex" };
 
@@ -62,7 +63,7 @@ export default async function SaudePage({ searchParams }: { searchParams: Promis
           <h2 className="text-sm font-semibold">Saúde do sistema</h2>
           <span className={`badge ${HEALTH_LEVEL_BADGE[health.level]}`} data-health={health.level}>{HEALTH_LEVEL_LABEL[health.level]}</span>
         </div>
-        <div className="mt-3 grid grid-cols-3 gap-2">
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
           <Metric label="Integrações com erro" value={health.integrationErrors} dataAttr="int-errors" />
           <Metric label="Jobs parados" value={health.stuckJobs} dataAttr="stuck-count" />
           <Metric label="Jobs com falha" value={health.failedJobs} dataAttr="failed-count" />
@@ -115,7 +116,7 @@ export default async function SaudePage({ searchParams }: { searchParams: Promis
           </div>
           <form action={clearStuckJobs} className="mt-2 space-y-2" data-clear-form>
             <textarea name="reason" rows={2} placeholder="Motivo da operação" className="textarea w-full" aria-label="Motivo da operação" />
-            <button type="submit" className="btn btn-sm btn-danger-ghost" disabled={clearPreview.count === 0}>Destravar {clearPreview.count > 0 ? `(${clearPreview.count})` : ""}</button>
+            <SubmitButton className="btn btn-sm btn-danger-ghost" disabled={clearPreview.count === 0} pendingLabel="Destravando...">Destravar {clearPreview.count > 0 ? `(${clearPreview.count})` : ""}</SubmitButton>
           </form>
         </div>
 
@@ -133,7 +134,7 @@ export default async function SaudePage({ searchParams }: { searchParams: Promis
                     <span className="block text-xs text-faint">Motivo: {o.reason} · {fmtDateTime(o.createdAt)}</span>
                   </span>
                   {!o.reverted && (
-                    <form action={revertDataOp} data-revert-form><input type="hidden" name="id" value={o.id} /><button type="submit" className="btn btn-xs btn-outline">Desfazer</button></form>
+                    <form action={revertDataOp} data-revert-form><input type="hidden" name="id" value={o.id} /><SubmitButton className="btn btn-xs btn-outline" pendingLabel="Desfazendo...">Desfazer</SubmitButton></form>
                   )}
                 </li>
               ))}
@@ -158,10 +159,10 @@ export default async function SaudePage({ searchParams }: { searchParams: Promis
                   </span>
                   <span className="flex items-center gap-2">
                     {canPauseMigration(m.state) && (
-                      <form action={pauseMigration} data-pause-form><input type="hidden" name="id" value={m.id} /><button type="submit" className="btn btn-xs btn-ghost">Pausar</button></form>
+                      <form action={pauseMigration} data-pause-form><input type="hidden" name="id" value={m.id} /><SubmitButton className="btn btn-xs btn-ghost" pendingLabel="Pausando...">Pausar</SubmitButton></form>
                     )}
                     {canResumeMigration(m.state) && (
-                      <form action={resumeMigration} data-resume-form><input type="hidden" name="id" value={m.id} /><button type="submit" className="btn btn-xs btn-outline">Retomar</button></form>
+                      <form action={resumeMigration} data-resume-form><input type="hidden" name="id" value={m.id} /><SubmitButton className="btn btn-xs btn-outline" pendingLabel="Retomando...">Retomar</SubmitButton></form>
                     )}
                   </span>
                 </div>

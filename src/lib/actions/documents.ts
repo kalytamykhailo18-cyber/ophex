@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { documents, patients } from "@/db/schema";
@@ -119,7 +119,24 @@ export async function recategorizeDocument(formData: FormData): Promise<void> {
   const administrative = isAdministrativeCategory(category);
   // Balcão só mexe no que é administrativo e só o mantém administrativo.
   if (!canSeeClinical(user) && (!doc.administrative || !administrative)) return;
-  await db.update(documents).set({ category, administrative }).where(eq(documents.id, doc.id));
+  // Sem mudança (reselecionar a MESMA categoria / duplo-clique): não reescreve nem
+  // grava uma trilha falsa "Recategorizou para ...". administrative deriva da
+  // categoria, então categoria igual já garante administrative igual.
+  if (category === doc.category) {
+    revalidateDocs(doc.patientId);
+    return;
+  }
+  // Condiciona a escrita a AINDA não excluído (isNull(deletedAt) + RETURNING), como
+  // replaceDocument relê deletedAt sob a trava: o doc.deletedAt lido acima é anterior
+  // à escrita. Sem isto, uma exclusão (retenção LGPD) ocorrida entre o loadDoc e esta
+  // escrita era ignorada — recategorizava E auditava atividade sobre um documento já
+  // oculto pela retenção. Só quem de fato alterou um documento vivo audita.
+  const moved = await db
+    .update(documents)
+    .set({ category, administrative })
+    .where(and(eq(documents.id, doc.id), isNull(documents.deletedAt)))
+    .returning({ id: documents.id });
+  if (moved.length === 0) return;
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "document.recategorize", targetType: "patient", targetId: doc.patientId, targetLabel: doc.fileName, detail: `Recategorizou para ${category}` },
@@ -140,32 +157,55 @@ export async function replaceDocument(_prev: DocState, formData: FormData): Prom
   const sizeKb = Number(formData.get("sizeKb") ?? 0) || 0;
   if (sizeKb > MAX_DOC_KB) return { error: "Arquivo acima do limite de 20 MB." };
 
-  const [created] = await db
-    .insert(documents)
-    .values({
-      companyId: doc.companyId,
-      clinicId: doc.clinicId,
-      patientId: doc.patientId,
-      fileName,
-      kind: kindForFile(fileName),
-      category: doc.category,
-      administrative: doc.administrative,
-      source: doc.source,
-      sizeKb,
-      note: doc.note,
-      version: doc.version + 1,
-      uploadedBy: user.id,
-      uploadedByName: user.name,
-    })
-    .returning({ id: documents.id });
+  // Versionamento atômico sob a trava da linha original (FOR UPDATE): só substitui
+  // se o documento AINDA é a versão atual (supersededById nulo) e relê a versão sob
+  // a trava. Sem isso, dois "Substituir" simultâneos — ou uma aba velha apontando
+  // uma versão já substituída — criavam DUAS "v(N+1)" e sobrescreviam o elo de
+  // versão da original (cadeia quebrada). O 2o pedido espera na trava, vê a original
+  // já substituída e desiste sem criar uma versão órfã.
+  const outcome = await db.transaction(async (tx) => {
+    const [cur] = await tx
+      .select({ version: documents.version, supersededById: documents.supersededById, deletedAt: documents.deletedAt })
+      .from(documents)
+      .where(eq(documents.id, doc.id))
+      .for("update");
+    if (!cur || cur.supersededById) return { stale: "superseded" as const };
+    // Também relê deletedAt SOB a trava: deleteDocument marca deletedAt sem tocar
+    // supersededById, então uma exclusão ocorrida entre o loadDoc e esta transação
+    // deixaria o check de supersededById passar e criaria uma "nova versão" (deletedAt
+    // nulo, visível) de um documento JÁ EXCLUÍDO — ressuscitando na galeria algo que
+    // a retenção LGPD mandou esconder. Tratar o excluído como estado terminal.
+    if (cur.deletedAt) return { stale: "deleted" as const };
+    const [created] = await tx
+      .insert(documents)
+      .values({
+        companyId: doc.companyId,
+        clinicId: doc.clinicId,
+        patientId: doc.patientId,
+        fileName,
+        kind: kindForFile(fileName),
+        category: doc.category,
+        administrative: doc.administrative,
+        source: doc.source,
+        sizeKb,
+        note: doc.note,
+        version: cur.version + 1,
+        uploadedBy: user.id,
+        uploadedByName: user.name,
+      })
+      .returning({ id: documents.id, version: documents.version });
+    await tx.update(documents).set({ supersededById: created.id, supersededAt: new Date() }).where(eq(documents.id, doc.id));
+    return { stale: null, version: created.version };
+  });
+  if (outcome.stale === "deleted") return { error: "Este documento foi excluído e não pode ser substituído." };
+  if (outcome.stale) return { error: "Este documento já foi substituído por uma versão mais recente." };
 
-  await db.update(documents).set({ supersededById: created.id, supersededAt: new Date() }).where(eq(documents.id, doc.id));
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
-    { action: "document.replace", targetType: "patient", targetId: doc.patientId, targetLabel: fileName, detail: `Substituiu o documento (versão ${doc.version + 1})` },
+    { action: "document.replace", targetType: "patient", targetId: doc.patientId, targetLabel: fileName, detail: `Substituiu o documento (versão ${outcome.version})` },
   );
   revalidateDocs(doc.patientId);
-  return { ok: true, info: `Nova versão (v${doc.version + 1}) registrada.` };
+  return { ok: true, info: `Nova versão (v${outcome.version}) registrada.` };
 }
 
 // Exclusão com retenção (LGPD): esconde da galeria, mantém a trilha.
@@ -173,7 +213,18 @@ export async function deleteDocument(formData: FormData): Promise<void> {
   const user = await requireClinical();
   const doc = await loadDoc(user, String(formData.get("id") ?? ""));
   if (!doc || doc.deletedAt) return;
-  await db.update(documents).set({ deletedAt: new Date(), deletedBy: user.id }).where(eq(documents.id, doc.id));
+  // Exclusão condicionada a AINDA não estar excluído (isNull + RETURNING): o
+  // doc.deletedAt lido acima é anterior à escrita. Sem a trava, dois cliques (ou
+  // dois usuários ao mesmo tempo) reescreviam deletedAt/deletedBy — o segundo
+  // sobrepunha a autoria e o instante do PRIMEIRO que excluiu, justamente o que a
+  // trilha de retenção (LGPD) precisa preservar — e auditavam duas vezes. Só o
+  // vencedor reescreve e registra.
+  const won = await db
+    .update(documents)
+    .set({ deletedAt: new Date(), deletedBy: user.id })
+    .where(and(eq(documents.id, doc.id), isNull(documents.deletedAt)))
+    .returning({ id: documents.id });
+  if (won.length === 0) return;
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "document.delete", targetType: "patient", targetId: doc.patientId, targetLabel: doc.fileName, detail: "Excluiu um documento (retido conforme a política de retenção)" },

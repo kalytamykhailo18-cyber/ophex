@@ -1,7 +1,10 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { applyTag, removeTag } from "@/lib/actions/tags";
+import { useToast } from "@/components/ui/Toast";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 type Tag = { id: string; name: string; color: string };
 
@@ -17,16 +20,57 @@ export default function TagEditor({
   tags: Tag[];
   catalog: Tag[];
 }) {
-  const [state, action, pending] = useActionState(applyTag, undefined);
+  const [state, action] = useActionState(applyTag, undefined);
   const [adding, setAdding] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
+  const toast = useToast();
+  const router = useRouter();
+  const [removing, startRemove] = useTransition();
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const lastShown = useRef<typeof state>(undefined);
+
+  // Remove uma etiqueta e oferece "Desfazer" no toast por alguns segundos
+  // (spec §146: ação reversível → desfazer, não um diálogo de confirmação).
+  function handleRemove(t: Tag) {
+    const fd = new FormData();
+    fd.set("patientId", patientId);
+    fd.set("tagId", t.id);
+    setRemovingId(t.id);
+    startRemove(async () => {
+      await removeTag(fd);
+      router.refresh();
+      setRemovingId(null);
+      toast.toast({
+        message: `Etiqueta "${t.name}" removida.`,
+        kind: "info",
+        action: {
+          label: "Desfazer",
+          onClick: () => {
+            const re = new FormData();
+            re.set("patientId", patientId);
+            re.set("tagId", t.id);
+            startRemove(async () => {
+              await applyTag(undefined, re);
+              router.refresh();
+              toast.success(`Etiqueta "${t.name}" restaurada.`);
+            });
+          },
+        },
+      });
+    });
+  }
 
   useEffect(() => {
-    if (state?.ok) {
+    if (!state || state === lastShown.current) return;
+    lastShown.current = state;
+    if (state.ok) {
+      toast.success("Etiqueta adicionada.");
       formRef.current?.reset();
       setAdding(false);
+    } else if (state.error) {
+      toast.error(state.error);
     }
-  }, [state]);
+  }, [state, toast]);
 
   return (
     <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
@@ -35,16 +79,22 @@ export default function TagEditor({
       {tags.map((t) => (
         <span key={t.id} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium text-white" style={{ backgroundColor: t.color }}>
           {t.name}
-          <form action={removeTag} className="inline">
-            <input type="hidden" name="patientId" value={patientId} />
-            <input type="hidden" name="tagId" value={t.id} />
-            <button type="submit" aria-label={`Remover etiqueta ${t.name}`} className="ml-0.5 rounded-full px-1 leading-none hover:bg-black/20">×</button>
-          </form>
+          <button
+            type="button"
+            onClick={() => handleRemove(t)}
+            disabled={removing}
+            aria-busy={removingId === t.id || undefined}
+            data-pending={removingId === t.id ? "" : undefined}
+            aria-label={`Remover etiqueta ${t.name}`}
+            className="ml-0.5 rounded-full px-1 leading-none hover:bg-black/20 disabled:opacity-50"
+          >
+            ×
+          </button>
         </span>
       ))}
 
       {adding ? (
-        <form ref={formRef} action={action} className="inline-flex items-center gap-1">
+        <form ref={formRef} action={action} className="anim-pop origin-left inline-flex items-center gap-1">
           <input type="hidden" name="patientId" value={patientId} />
           <input
             name="name"
@@ -58,13 +108,12 @@ export default function TagEditor({
           <datalist id="tag-catalog">
             {catalog.map((t) => <option key={t.id} value={t.name} />)}
           </datalist>
-          <button type="submit" disabled={pending} className="btn btn-xs btn-primary">Adicionar</button>
+          <SubmitButton className="btn btn-xs btn-primary" pendingLabel="Salvando...">Adicionar</SubmitButton>
           <button type="button" onClick={() => setAdding(false)} className="btn btn-xs btn-ghost">Cancelar</button>
         </form>
       ) : (
         <button type="button" onClick={() => setAdding(true)} className="btn btn-xs btn-outline">+ Etiqueta</button>
       )}
-      {state?.error ? <span className="text-xs text-danger">{state.error}</span> : null}
     </div>
   );
 }

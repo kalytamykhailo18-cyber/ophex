@@ -1,8 +1,9 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { rescheduleAppointment } from "@/lib/actions/appointments";
-import { IconCheck } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { useToast } from "@/components/ui/Toast";
 
 type Slot = { iso: string; label: string };
 type Opt = { id: string; name: string };
@@ -22,7 +23,16 @@ export default function RescheduleForm({
   currentRoomId: string | null;
   dateLabel: string;
 }) {
-  const [state, action, pending] = useActionState(rescheduleAppointment, undefined);
+  const [state, action] = useActionState(rescheduleAppointment, undefined);
+  const toast = useToast();
+  const lastShown = useRef<typeof state>(undefined);
+
+  useEffect(() => {
+    if (!state || state === lastShown.current) return;
+    lastShown.current = state;
+    if (state.ok) toast.success(state.message ?? "Reagendado.");
+    else if (state.error) toast.error(state.error);
+  }, [state, toast]);
 
   return (
     <form action={action} className="space-y-3">
@@ -47,11 +57,9 @@ export default function RescheduleForm({
           </select>
         </div>
       ) : null}
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
-      {state?.ok ? <p className="flex items-center gap-1.5 rounded-lg bg-success-50 px-3 py-2 text-sm text-success"><IconCheck className="h-4 w-4" /> Reagendado.</p> : null}
-      <button type="submit" disabled={pending || slots.length === 0} className="btn btn-sm btn-primary">
-        {pending ? "Salvando..." : "Reagendar"}
-      </button>
+      <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando..." disabled={slots.length === 0}>
+        Reagendar
+      </SubmitButton>
     </form>
   );
 }

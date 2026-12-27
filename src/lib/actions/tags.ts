@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { tags, patientTags, patients } from "@/db/schema";
@@ -52,15 +52,29 @@ export async function applyTag(_prev: TagState, formData: FormData): Promise<Tag
     const name = parsed.data.name;
     if (!name) return { error: "Informe uma etiqueta." };
     const color = parsed.data.color && HEX.test(parsed.data.color) ? parsed.data.color : "#64748b";
-    // Reusa a etiqueta existente (mesmo nome) ou cria.
-    const existing = await db.select({ id: tags.id, name: tags.name }).from(tags).where(and(eq(tags.companyId, user.companyId), eq(tags.name, name))).limit(1);
+    // Reusa a etiqueta existente ou cria. Case-insensitive de propósito: o catálogo
+    // é reutilizável, então digitar "vip" com "VIP" já cadastrada deve reusar a
+    // existente, não fragmentar o catálogo numa segunda etiqueta (a unique index
+    // (company, name) é case-sensitive, então "vip" e "VIP" coexistiriam).
+    const byName = () =>
+      db.select({ id: tags.id, name: tags.name }).from(tags).where(and(eq(tags.companyId, user.companyId), sql`lower(${tags.name}) = lower(${name})`)).limit(1);
+    const existing = await byName();
     if (existing[0]) {
       tagId = existing[0].id;
       tagName = existing[0].name;
     } else {
-      const [created] = await db.insert(tags).values({ companyId: user.companyId, name, color }).returning({ id: tags.id, name: tags.name });
-      tagId = created.id;
-      tagName = created.name;
+      try {
+        const [created] = await db.insert(tags).values({ companyId: user.companyId, name, color }).returning({ id: tags.id, name: tags.name });
+        tagId = created.id;
+        tagName = created.name;
+      } catch {
+        // Corrida: outra requisição criou a etiqueta entre o select e o insert (a
+        // unique index barra o segundo). Reusa a que ganhou em vez de estourar 500.
+        const again = await byName();
+        if (!again[0]) return { error: "Não foi possível criar a etiqueta." };
+        tagId = again[0].id;
+        tagName = again[0].name;
+      }
     }
   } else {
     const t = await db.select({ id: tags.id, name: tags.name }).from(tags).where(and(eq(tags.id, tagId), eq(tags.companyId, user.companyId))).limit(1);
@@ -68,12 +82,19 @@ export async function applyTag(_prev: TagState, formData: FormData): Promise<Tag
     tagName = t[0].name;
   }
 
-  // Idempotente: se já aplicada, nada a fazer.
+  // Idempotente e à prova de corrida: o pre-check evita o insert no caso comum (já
+  // aplicada). Se dois pedidos concorrentes passarem ambos pelo pre-check (duplo
+  // clique, duas abas), o unique (patient_id, tag_id) + onConflictDoNothing faz o
+  // perdedor virar no-op — antes o 2o insert estourava violação de unicidade (500
+  // num simples duplo-clique, pois este insert, ao contrário da criação da etiqueta
+  // no catálogo, não tinha guarda de corrida). Só loga evento/auditoria quem inseriu.
   const dup = await db.select({ id: patientTags.id }).from(patientTags).where(and(eq(patientTags.patientId, p.id), eq(patientTags.tagId, tagId), eq(patientTags.companyId, user.companyId))).limit(1);
   if (!dup[0]) {
-    await db.insert(patientTags).values({ companyId: user.companyId, patientId: p.id, tagId });
-    await logContactEvent({ companyId: user.companyId, clinicId: p.clinicId, patientId: p.id, actor: { id: user.id, name: user.name }, kind: "note", detail: `Etiqueta aplicada: ${tagName}.` });
-    await logAudit(user, { action: "contact.tag.add", targetType: "patient", targetId: p.id, detail: `Aplicou a etiqueta "${tagName}" ao contato ${p.name}.` });
+    const ins = await db.insert(patientTags).values({ companyId: user.companyId, patientId: p.id, tagId }).onConflictDoNothing().returning({ id: patientTags.id });
+    if (ins[0]) {
+      await logContactEvent({ companyId: user.companyId, clinicId: p.clinicId, patientId: p.id, actor: { id: user.id, name: user.name }, kind: "note", detail: `Etiqueta aplicada: ${tagName}.` });
+      await logAudit(user, { action: "contact.tag.add", targetType: "patient", targetId: p.id, detail: `Aplicou a etiqueta "${tagName}" ao contato ${p.name}.` });
+    }
   }
   revalidatePath(`/pacientes/${p.id}`);
   revalidatePath("/funil");
@@ -90,8 +111,26 @@ export async function removeTag(formData: FormData): Promise<void> {
   if (!parsed.success) return;
   const p = await loadPatient(user, parsed.data.patientId);
   if (!p) return;
-  await db.delete(patientTags).where(and(eq(patientTags.patientId, p.id), eq(patientTags.tagId, parsed.data.tagId), eq(patientTags.companyId, user.companyId)));
-  await logAudit(user, { action: "contact.tag.remove", targetType: "patient", targetId: p.id, detail: `Removeu uma etiqueta do contato ${p.name}.` });
+  // Só registra remoção que de fato aconteceu. Um DELETE sem RETURNING auditava
+  // sempre, inclusive quando a etiqueta já não estava no contato (UI defasada,
+  // duplo clique, id inválido), gravando um evento de auditoria falso. E, espelhando
+  // o applyTag (que escreve "Etiqueta aplicada" na linha do tempo do contato), a
+  // remoção também passa a escrever "Etiqueta removida" — sem isso o histórico do
+  // contato mostrava etiquetas sendo aplicadas e nunca retiradas.
+  const removed = await db
+    .delete(patientTags)
+    .where(and(eq(patientTags.patientId, p.id), eq(patientTags.tagId, parsed.data.tagId), eq(patientTags.companyId, user.companyId)))
+    .returning({ id: patientTags.id });
+  if (removed[0]) {
+    const t = await db
+      .select({ name: tags.name })
+      .from(tags)
+      .where(and(eq(tags.id, parsed.data.tagId), eq(tags.companyId, user.companyId)))
+      .limit(1);
+    const tagName = t[0]?.name ?? "etiqueta";
+    await logContactEvent({ companyId: user.companyId, clinicId: p.clinicId, patientId: p.id, actor: { id: user.id, name: user.name }, kind: "note", detail: `Etiqueta removida: ${tagName}.` });
+    await logAudit(user, { action: "contact.tag.remove", targetType: "patient", targetId: p.id, detail: `Removeu a etiqueta "${tagName}" do contato ${p.name}.` });
+  }
   revalidatePath(`/pacientes/${p.id}`);
   revalidatePath("/funil");
 }

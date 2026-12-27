@@ -3,6 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { segments, whatsappTemplates } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
+import { evaluateSegment } from "@/lib/segments-server";
 import PageHeader from "@/components/PageHeader";
 import CampaignComposer from "@/components/campanhas/CampaignComposer";
 
@@ -13,11 +14,19 @@ export default async function NovaCampanhaPage({ searchParams }: { searchParams:
   await requireCap(user, "automations.view");
   const sp = await searchParams;
 
-  const segRows = await db
-    .select({ id: segments.id, name: segments.name })
+  const segRaw = await db
+    .select({ id: segments.id, name: segments.name, definition: segments.definition })
     .from(segments)
     .where(eq(segments.companyId, user.companyId))
     .orderBy(desc(segments.createdAt));
+  // Quantos contatos elegíveis cada público alcança AGORA — mesma avaliação (e
+  // exclusões LGPD) que o disparo usa, para o número bater com o que será enviado.
+  const segRows = await Promise.all(
+    segRaw.map(async (s) => {
+      const { count } = await evaluateSegment({ companyId: user.companyId, clinicId: user.clinicId ?? null }, s.definition);
+      return { id: s.id, name: s.name, count };
+    }),
+  );
   const tplRows = await db
     .select({ id: whatsappTemplates.id, name: whatsappTemplates.name, bodyText: whatsappTemplates.bodyText })
     .from(whatsappTemplates)

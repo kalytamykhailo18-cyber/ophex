@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -38,8 +38,17 @@ export async function setInsurerActive(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const active = String(formData.get("active") ?? "") === "true";
   if (!id) return;
-  await db.update(insurers).set({ active }).where(and(eq(insurers.id, id), eq(insurers.companyId, user.companyId)));
-  await logAudit(user, { action: "insurer.toggle", targetType: "insurer", targetId: id, detail: active ? "Reativou a operadora." : "Arquivou a operadora." });
+  // Audita só numa transição real (ne(active)): antes o audit disparava em todo
+  // clique, inclusive id de outra empresa (0 linhas) ou re-clique no estado atual,
+  // gravando "Reativou/Arquivou a operadora" sem nada mudar.
+  const changed = await db
+    .update(insurers)
+    .set({ active })
+    .where(and(eq(insurers.id, id), eq(insurers.companyId, user.companyId), ne(insurers.active, active)))
+    .returning({ id: insurers.id });
+  if (changed[0]) {
+    await logAudit(user, { action: "insurer.toggle", targetType: "insurer", targetId: changed[0].id, detail: active ? "Reativou a operadora." : "Arquivou a operadora." });
+  }
   revalidatePath(CFG);
   redirect(CFG);
 }
@@ -53,6 +62,22 @@ export async function createPlan(formData: FormData): Promise<void> {
   // operadora precisa ser da empresa
   const owns = await db.select({ id: insurers.id }).from(insurers).where(and(eq(insurers.id, insurerId), eq(insurers.companyId, user.companyId))).limit(1);
   if (!owns[0]) return redirect(`${CFG}?err=plano`);
+  // Dedup do plano (a tabela insurancePlans NÃO tem índice único, ao contrário de
+  // insurers): sem este check, cadastrar o mesmo plano duas vezes na mesma operadora
+  // gravava duplicatas silenciosas que depois apareciam repetidas no seletor de
+  // convênio do paciente. Case-insensitive por nome, no escopo da operadora/empresa.
+  // (Pré-check em vez de constraint: ação de config de baixa concorrência; evita uma
+  // migração DDL na base viva. Espelha o err=duplicado gracioso de createInsurer.)
+  const dup = await db
+    .select({ id: insurancePlans.id })
+    .from(insurancePlans)
+    .where(and(
+      eq(insurancePlans.companyId, user.companyId),
+      eq(insurancePlans.insurerId, insurerId),
+      sql`lower(${insurancePlans.name}) = ${name.toLowerCase()}`,
+    ))
+    .limit(1);
+  if (dup[0]) return redirect(`${CFG}?err=planodup`);
   await db.insert(insurancePlans).values({ companyId: user.companyId, insurerId, name, code });
   await logAudit(user, { action: "insurance_plan.create", targetType: "insurance_plan", targetLabel: name, detail: `Cadastrou o plano ${name}.` });
   revalidatePath(CFG);
@@ -64,7 +89,18 @@ export async function setPlanActive(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const active = String(formData.get("active") ?? "") === "true";
   if (!id) return;
-  await db.update(insurancePlans).set({ active }).where(and(eq(insurancePlans.id, id), eq(insurancePlans.companyId, user.companyId)));
+  // Arquivar/reativar um plano é ação administrativa, mas esta era a única do
+  // módulo SEM trilha de auditoria (createInsurer/createPlan/setInsurerActive todas
+  // auditam). Passa a auditar, gated numa transição real de estado, com o nome do
+  // plano via RETURNING (sem evento falso em id de outra empresa ou re-clique).
+  const changed = await db
+    .update(insurancePlans)
+    .set({ active })
+    .where(and(eq(insurancePlans.id, id), eq(insurancePlans.companyId, user.companyId), ne(insurancePlans.active, active)))
+    .returning({ id: insurancePlans.id, name: insurancePlans.name });
+  if (changed[0]) {
+    await logAudit(user, { action: "insurance_plan.toggle", targetType: "insurance_plan", targetId: changed[0].id, targetLabel: changed[0].name, detail: active ? `Reativou o plano ${changed[0].name}.` : `Arquivou o plano ${changed[0].name}.` });
+  }
   revalidatePath(CFG);
   redirect(CFG);
 }
@@ -86,9 +122,16 @@ export async function setPatientInsurance(formData: FormData): Promise<void> {
   if (!pat[0]) return;
 
   if (payerType === "private") {
+    // Zera TAMBÉM insuranceName (nome da operadora): a via canônica updatePatient
+    // (patients.ts) o anula quando o pagador vira particular, mas aqui ele ficava
+    // preso. Um paciente particular com insuranceName preso reaparece no campo de
+    // convênio do formulário de edição (defaultValue) e, pior, sai como "convenio"
+    // na exportação LGPD (lgpd-server), representando errado o dado pessoal de quem
+    // já não é de convênio. Os campos gated por payer==="insurance" na UI não o
+    // mostram, mas a exportação e o form não são gated.
     await db
       .update(patients)
-      .set({ payerType: "private", insurerId: null, insurancePlanId: null, insuranceCardNumber: null, insuranceCardValidThru: null, insuranceHolderName: null })
+      .set({ payerType: "private", insurerId: null, insurancePlanId: null, insuranceName: null, insuranceCardNumber: null, insuranceCardValidThru: null, insuranceHolderName: null })
       .where(eq(patients.id, patientId));
   } else {
     const insurerId = String(formData.get("insurerId") ?? "") || null;
@@ -110,6 +153,15 @@ export async function setPatientInsurance(formData: FormData): Promise<void> {
     if (!validInsurer && insurerId) {
       const r = await db.select({ id: insurers.id, name: insurers.name }).from(insurers).where(and(eq(insurers.id, insurerId), eq(insurers.companyId, user.companyId))).limit(1);
       if (r[0]) { validInsurer = r[0].id; insurerName = r[0].name; }
+    }
+    // Convênio SEM operadora resolvida é um estado inconsistente: o paciente ficaria
+    // marcado como "insurance" com insurerId/plano/nome nulos, e isso alimenta o
+    // preço de convênio (priceForPayer) e o TISS sem ter uma operadora para faturar.
+    // É alcançável direto pela tela (escolher "Convênio" + "Sem plano específico",
+    // já que o formulário só tem seletor de plano, não de operadora avulsa). Recusa
+    // com erro visível em vez de gravar o registro quebrado.
+    if (!validInsurer) {
+      return redirect(`/pacientes/${patientId}?insErr=operadora`);
     }
     await db
       .update(patients)

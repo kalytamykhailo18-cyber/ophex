@@ -89,6 +89,18 @@ export async function createEncounter(
     signedBy: user.id,
   });
 
+  // Paridade de AUDITORIA com o fluxo estruturado: este registro nasce "signed" e
+  // fica imediatamente bloqueado para edição (todos os caminhos de escrita rejeitam
+  // status=signed, só aceitando adendo) — é um registro clínico assinado, legalmente
+  // relevante. O fluxo estruturado audita start + sign; sem esta linha a evolução
+  // rápida criava um prontuário ASSINADO sem nenhum rastro de quem registrou/assinou.
+  // Mesma ação clinical.encounter.sign para agrupar com os demais assinados; o detalhe
+  // revela que foi pela via rápida.
+  await logAudit(
+    { id: user.id, name: user.name, companyId: user.companyId },
+    { action: "clinical.encounter.sign", targetType: "patient", targetId: patient.id, targetLabel: patient.name, detail: "Registrou e assinou uma evolução rápida (bloqueada)" },
+  );
+
   revalidatePath(`/pacientes/${patient.id}`);
   revalidatePath(`/pacientes/${patient.id}/prontuario`);
   return { ok: true };
@@ -226,29 +238,76 @@ export async function addDiagnosis(_prev: EncounterState, formData: FormData): P
   const enc = await loadEncounter(user, id);
   if (!enc) return { error: "Atendimento fora do seu acesso." };
   if (enc.doctorId !== user.id) return { error: "Somente o autor edita este atendimento." };
+  // Um atendimento ASSINADO é imutável (só adendo): sem esta trava dava para
+  // ACRESCENTAR um diagnóstico (e jogá-lo na lista de problemas) depois da
+  // assinatura — e removeDiagnosis já barra o signed, então nem dava para
+  // desfazer. Espelha saveEncounterDraft/removeDiagnosis.
+  if (enc.status === "signed") return { error: "Atendimento já assinado: use um adendo." };
 
   const hit = findCid10(code);
   if (!hit) return { error: "Código CID-10 não encontrado." };
 
-  await db.insert(encounterDiagnoses).values({
-    companyId: user.companyId,
-    clinicId: enc.clinicId,
-    encounterId: enc.id,
-    code: hit.code,
-    label: hit.label,
-  });
+  // Trava a linha do atendimento (FOR UPDATE) e relê o status SOB a trava antes de
+  // inserir. O check de status acima é uma leitura anterior à escrita: sem a trava,
+  // um "Assinar" concorrente (duplo-clique/duas abas do mesmo médico) podia assinar
+  // ENTRE a leitura e o insert, e o diagnóstico (e o problema) caía num atendimento
+  // JÁ ASSINADO — um registro clínico imutável mutado por baixo. Serializa com o
+  // signEncounter (que também toca a linha): ou o diagnóstico entra antes da
+  // assinatura, ou a trava vê "signed" e recusa. A checagem de duplicidade também vai
+  // para dentro da trava (a tabela não tem índice único (encounterId, code), então um
+  // clique duplo gravava duas linhas idênticas). Espelha o tiss.addGuideItem.
+  const result = await db.transaction(async (tx) => {
+    const [cur] = await tx
+      .select({ status: encounters.status })
+      .from(encounters)
+      .where(eq(encounters.id, enc.id))
+      .for("update");
+    if (!cur || cur.status !== "draft") return { signed: true as const };
 
-  // Vincula ao problema (spec 8.2 "links the diagnosis to the problem list").
-  if (toProblemList) {
-    await db.insert(problems).values({
+    const [dup] = await tx
+      .select({ id: encounterDiagnoses.id })
+      .from(encounterDiagnoses)
+      .where(and(eq(encounterDiagnoses.encounterId, enc.id), eq(encounterDiagnoses.code, hit.code)))
+      .limit(1);
+    if (dup) return { dup: true as const };
+
+    await tx.insert(encounterDiagnoses).values({
       companyId: user.companyId,
       clinicId: enc.clinicId,
-      patientId: enc.patientId,
+      encounterId: enc.id,
       code: hit.code,
       label: hit.label,
-      createdBy: user.id,
     });
-  }
+
+    // Vincula ao problema (spec 8.2 "links the diagnosis to the problem list").
+    // Dedup na LISTA DE PROBLEMAS por CID ativo: o guard de dup acima só cobre
+    // encounterDiagnoses DESTE atendimento, então um CID já ATIVO na lista (de um
+    // atendimento anterior ou de um lançamento manual) era duplicado ao marcar
+    // "lista de problemas" num novo atendimento — a lista mostrava a mesma condição
+    // crônica duas vezes. Só pula o problema; o diagnóstico do atendimento continua
+    // sendo registrado (o diagnóstico ocorreu NESTE atendimento, mesmo sendo crônico).
+    if (toProblemList) {
+      const [existingProblem] = await tx
+        .select({ id: problems.id })
+        .from(problems)
+        .where(and(eq(problems.patientId, enc.patientId), eq(problems.code, hit.code), eq(problems.status, "active")))
+        .limit(1);
+      if (!existingProblem) {
+        await tx.insert(problems).values({
+          companyId: user.companyId,
+          clinicId: enc.clinicId,
+          patientId: enc.patientId,
+          code: hit.code,
+          label: hit.label,
+          createdBy: user.id,
+        });
+      }
+    }
+    return { ok: true as const };
+  });
+
+  if ("signed" in result) return { error: "Atendimento já assinado: use um adendo." };
+  if ("dup" in result) return { error: "Este diagnóstico já consta neste atendimento." };
 
   revalidateEncounter(enc.patientId, enc.id);
   return { ok: true };
@@ -266,8 +325,24 @@ export async function removeDiagnosis(formData: FormData): Promise<void> {
   if (!row) return;
   const enc = await loadEncounter(user, row.encounterId);
   if (!enc || enc.doctorId !== user.id || enc.status === "signed") return;
-  await db.delete(encounterDiagnoses).where(eq(encounterDiagnoses.id, row.id));
-  revalidateEncounter(enc.patientId, enc.id);
+  // Trava a linha do atendimento (FOR UPDATE) e relê o status SOB a trava antes de
+  // apagar, igual ao addDiagnosis (irmão): o enc.status lido acima é anterior à escrita.
+  // Sem a trava, um signEncounter concorrente podia comitar na janela entre a leitura e
+  // o DELETE, e removeríamos um diagnóstico de um atendimento JÁ ASSINADO — registro
+  // clínico imutável, cujas mudanças pós-assinatura só valem por adendo. O signEncounter
+  // também toca a linha do atendimento, então ou o diagnóstico sai antes da assinatura,
+  // ou a trava vê "signed" e recusa.
+  const removed = await db.transaction(async (tx) => {
+    const [cur] = await tx
+      .select({ status: encounters.status })
+      .from(encounters)
+      .where(eq(encounters.id, enc.id))
+      .for("update");
+    if (!cur || cur.status !== "draft") return false;
+    await tx.delete(encounterDiagnoses).where(eq(encounterDiagnoses.id, row.id));
+    return true;
+  });
+  if (removed) revalidateEncounter(enc.patientId, enc.id);
 }
 
 // ---- Assinar/finalizar (bloqueia) -------------------------------------------
@@ -316,7 +391,12 @@ export async function signEncounter(_prev: EncounterState, formData: FormData): 
     return { error: `Preencha antes de assinar: ${missing.join(", ")}.` };
   }
 
-  await db
+  // Assinatura condicionada a AINDA estar em rascunho (RETURNING): o check de
+  // status acima é uma leitura anterior à escrita, então dois cliques em "Assinar"
+  // (ou duas abas) gravavam a assinatura duas vezes — sobrescrevendo signedAt/
+  // signedBy e duplicando o evento de prontuário e a auditoria num registro clínico.
+  // Só o pedido que de fato assina (linha retornada) dispara os efeitos colaterais.
+  const signed = await db
     .update(encounters)
     .set({
       complaint: complaint || null,
@@ -332,7 +412,11 @@ export async function signEncounter(_prev: EncounterState, formData: FormData): 
       happenedAt: new Date(),
       updatedAt: new Date(),
     })
-    .where(eq(encounters.id, enc.id));
+    .where(and(eq(encounters.id, enc.id), eq(encounters.status, "draft")))
+    .returning({ id: encounters.id });
+  // Outro pedido assinou primeiro (duplo-clique): a assinatura já existe, então
+  // trata como sucesso sem repetir evento/auditoria.
+  if (!signed[0]) return { ok: true };
 
   await logContactEvent({
     companyId: user.companyId,

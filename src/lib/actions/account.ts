@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { requireUser } from "@/lib/guard";
@@ -47,15 +47,20 @@ export async function changeOwnPassword(
     return { error: "A nova senha deve ser diferente da atual." };
   }
 
-  await db
+  // Grava a nova senha E revoga todas as sessões (bump de tokenVersion) na MESMA
+  // escrita atômica. Antes eram duas UPDATEs sequenciais na linha do usuário (senha,
+  // depois revokeSessions); se a 2a falhasse entre elas, a senha trocava mas as
+  // sessões antigas (outros dispositivos, possivelmente de quem se quer expulsar)
+  // seguiam válidas — justamente o que a troca de senha deve invalidar. Uma UPDATE
+  // só (passwordHash + tokenVersion+1, RETURNING a nova versão) torna o invariante
+  // "trocar a senha derruba todas as sessões" atômico. Reemite o cookie deste
+  // dispositivo com a nova versão para o próprio usuário continuar logado.
+  const [updated] = await db
     .update(users)
-    .set({ passwordHash: await hashPassword(parsed.data.next) })
-    .where(eq(users.id, user.id));
-
-  // Revoga todas as sessões (inclusive outros dispositivos) e reemite o cookie
-  // deste dispositivo com a nova versão, para o próprio usuário continuar logado.
-  const newVersion = await revokeSessions(user.id);
-  await createSession(user.id, newVersion);
+    .set({ passwordHash: await hashPassword(parsed.data.next), tokenVersion: sql`${users.tokenVersion} + 1` })
+    .where(eq(users.id, user.id))
+    .returning({ tokenVersion: users.tokenVersion });
+  await createSession(user.id, updated?.tokenVersion ?? 0);
 
   await logAudit(user, {
     action: "auth.password_change",

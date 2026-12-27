@@ -6,17 +6,13 @@ import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { updateClinicProfile, saveBusinessHours, togglePublicPage } from "@/lib/actions/clinic-profile";
 import { WEEKDAYS, TIMEZONES, LANGUAGES, tzLabel, dayHours, dayHoursSummary, defaultBusinessHours } from "@/lib/clinic-profile";
 import PageHeader from "@/components/PageHeader";
+import ToastForm from "@/components/ui/ToastForm";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import FilterLink from "@/components/relatorios/FilterLink";
 
 export const metadata = { title: "Perfil da clínica" };
 
-const ERRORS: Record<string, string> = {
-  profile: "Revise os dados do perfil: o nome é obrigatório e o fuso/idioma precisam ser válidos.",
-  color: "A cor da marca precisa ser um hexadecimal, por exemplo #22385D.",
-  logo: "O logotipo precisa ser uma URL de imagem (png, jpg, svg ou webp).",
-  hours: "Há um horário inválido: a abertura precisa ser antes do fechamento e o intervalo cabe dentro do expediente.",
-};
-
-type SP = { clinic?: string; err?: string };
+type SP = { clinic?: string };
 
 export default async function ClinicProfilePage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requireUser();
@@ -28,7 +24,7 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
   if (!selectedId) {
     return (
       <div>
-        <PageHeader title="Perfil da clínica" subtitle="Identidade da clínica no app, nas mensagens e nas páginas públicas." />
+        <PageHeader backHref="/configuracoes" backLabel="Administração" title="Perfil da clínica" subtitle="Identidade da clínica no app, nas mensagens e nas páginas públicas." />
         <div className="card p-6 text-sm opacity-70">Nenhuma clínica no seu acesso.</div>
       </div>
     );
@@ -41,26 +37,22 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Perfil da clínica" subtitle="A identidade da clínica no app, nas mensagens, nos documentos e nas páginas públicas.">
-        <Link href="/configuracoes" className="btn btn-sm btn-ghost">Administração</Link>
-      </PageHeader>
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Perfil da clínica" subtitle="A identidade da clínica no app, nas mensagens, nos documentos e nas páginas públicas." />
 
       {/* Seletor de clínica (empresa multi-clínica) */}
       {!user.clinicId && clinicList.length > 1 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
           <span className="opacity-50">Clínica:</span>
           {clinicList.map((c) => (
-            <Link key={c.id} href={`/configuracoes/clinica?clinic=${c.id}`} className={`rounded px-2 py-0.5 ${selectedId === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+            <FilterLink key={c.id} href={`/configuracoes/clinica?clinic=${c.id}`} active={selectedId === c.id}>{c.name}</FilterLink>
           ))}
         </div>
       )}
 
-      {sp.err && <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{ERRORS[sp.err] ?? "Não foi possível salvar. Revise os campos."}</div>}
-
       <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
         <div className="space-y-5">
           {/* Identidade, contato e idioma */}
-          <form action={updateClinicProfile} className="card space-y-4 p-5">
+          <ToastForm action={updateClinicProfile} className="card space-y-4 p-5">
             <input type="hidden" name="clinicId" value={selectedId} />
             <h2 className="text-sm font-semibold">Identidade e marca</h2>
             <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">Nome da clínica</span>
@@ -93,11 +85,11 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
                 <select name="language" defaultValue={clinic.language} className="input input-sm w-full">{LANGUAGES.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}</select></label>
             </div>
             <p className="text-[11px] opacity-50">Mudar o fuso altera como os horários aparecem e quando os lembretes disparam.</p>
-            <button type="submit" className="btn btn-sm btn-primary">Salvar perfil</button>
-          </form>
+            <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar perfil</SubmitButton>
+          </ToastForm>
 
           {/* Horário de funcionamento */}
-          <form action={saveBusinessHours} className="card space-y-3 p-5">
+          <ToastForm action={saveBusinessHours} className="card space-y-3 p-5">
             <input type="hidden" name="clinicId" value={selectedId} />
             <h2 className="text-sm font-semibold">Horário de funcionamento</h2>
             <p className="text-xs opacity-60">O horário que a clínica mostra aos pacientes. A janela de agendamento, os buffers e os feriados ficam em <Link href="/configuracoes/disponibilidade" className="text-brand hover:underline">Disponibilidade</Link>.</p>
@@ -120,8 +112,8 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
                 );
               })}
             </div>
-            <button type="submit" className="btn btn-sm btn-primary">Salvar horários</button>
-          </form>
+            <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar horários</SubmitButton>
+          </ToastForm>
 
           {/* Páginas públicas */}
           <div className="card space-y-3 p-5">
@@ -184,11 +176,11 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
 
 function PublicToggle({ clinicId, field, on, title, desc }: { clinicId: string; field: string; on: boolean; title: string; desc: string }) {
   return (
-    <form action={togglePublicPage} className="flex items-center justify-between gap-3">
+    <ToastForm action={togglePublicPage} className="flex items-center justify-between gap-3">
       <input type="hidden" name="clinicId" value={clinicId} />
       <input type="hidden" name="field" value={field} />
       <div><p className="text-sm font-medium">{title} {on ? <span className="badge badge-success ml-1">ativa</span> : <span className="badge badge-muted ml-1">desativada</span>}</p><p className="text-xs opacity-60">{desc}</p></div>
-      <button type="submit" className="btn btn-xs btn-outline shrink-0">{on ? "Desativar" : "Ativar"}</button>
-    </form>
+      <SubmitButton className="btn btn-xs btn-outline shrink-0" pendingLabel={on ? "Desativando..." : "Ativando..."}>{on ? "Desativar" : "Ativar"}</SubmitButton>
+    </ToastForm>
   );
 }

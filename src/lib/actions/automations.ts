@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -165,10 +165,30 @@ export async function setAutomationStatus(formData: FormData): Promise<void> {
   const status = statusRaw as AutomationStatus;
   const row = await loadAutomation(user, id);
   if (!row) return;
-  await db
+  // Arquivar é terminal (não há caminho de desarquivar; nada zera archivedAt). Sem
+  // esta guarda, ativar/pausar uma automação ARQUIVADA pela lista ou por request
+  // forjado a traria de volta a "active" com archivedAt ainda setado — e o runtime
+  // matricula contatos em TODA automação status="active" (sequences.ts), religando
+  // um fluxo que o gestor encerrou. Arquivada só sai do lugar por recriação/duplicação.
+  if (row.archivedAt || row.status === "archived") return;
+  // Defesa em profundidade: nunca ativar um fluxo incompleto, mesmo que a UI
+  // tente — espelha o gate do detalhe (validateAutomation + canActivate) para
+  // a lista e qualquer outro caminho não passarem por cima dele.
+  if (status === "active") {
+    const plan = await companyPlan(user.companyId);
+    const issues = validateAutomation({ actions: row.actions, exitOn: row.exitOn, reEnroll: row.reEnroll }, plan);
+    if (issues.length > 0) return;
+  }
+  // Transicao condicionada a uma MUDANCA real de status (ne + RETURNING): o status
+  // lido e anterior a escrita. Sem o gate, um re-clique no estado atual (ou um POST
+  // repetido/forjado para o mesmo status) gravava um "Mudou para X" falso sem nada
+  // mudar. So o vencedor da transicao audita.
+  const changed = await db
     .update(automations)
     .set({ status, active: status === "active", updatedAt: new Date() })
-    .where(and(eq(automations.id, id), eq(automations.companyId, user.companyId)));
+    .where(and(eq(automations.id, id), eq(automations.companyId, user.companyId), ne(automations.status, status)))
+    .returning({ id: automations.id });
+  if (!changed[0]) { revalidatePath("/automacoes"); revalidatePath(`/automacoes/${id}`); return; }
   await logAudit(audit(user), { action: "automation.status", targetType: "automation", targetId: id, targetLabel: row.name, detail: `Mudou "${row.name}" para ${statusLabel[status]}` });
   revalidatePath("/automacoes");
   revalidatePath(`/automacoes/${id}`);
@@ -180,10 +200,16 @@ export async function archiveAutomation(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const row = await loadAutomation(user, id);
   if (!row) return;
-  await db
+  // Arquivamento condicionado a ainda NAO estar arquivada (ne "archived" + RETURNING):
+  // arquivar e terminal, entao um duplo clique (ou arquivar pela lista e pelo detalhe
+  // ao mesmo tempo) gravava DUAS trilhas "Arquivou a automação" (a 2a re-reportando o
+  // mesmo enrolledCount) sem nada mudar. So o vencedor audita.
+  const archived = await db
     .update(automations)
     .set({ status: "archived", active: false, archivedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(automations.id, id), eq(automations.companyId, user.companyId)));
+    .where(and(eq(automations.id, id), eq(automations.companyId, user.companyId), ne(automations.status, "archived")))
+    .returning({ id: automations.id });
+  if (!archived[0]) { revalidatePath("/automacoes"); revalidatePath(`/automacoes/${id}`); return; }
   await logAudit(audit(user), { action: "automation.archive", targetType: "automation", targetId: id, targetLabel: row.name, detail: `Arquivou a automação "${row.name}"${row.enrolledCount > 0 ? ` (tinha ${row.enrolledCount} contato(s) em andamento)` : ""}` });
   revalidatePath("/automacoes");
   revalidatePath(`/automacoes/${id}`);
@@ -276,7 +302,12 @@ export async function updateStep(formData: FormData): Promise<void> {
   const row = await loadAutomation(user, id);
   if (!row || idx == null || idx < 0 || idx >= row.actions.length) return;
   const detail = String(formData.get("detail") ?? "").trim();
-  const delay = num(formData.get("delayHours"));
+  const delayRaw = num(formData.get("delayHours"));
+  // Um "esperar" precisa de pelo menos 1 hora. A UI já força min=1, mas um envio
+  // adulterado/antigo com 0 ou negativo agendaria o próximo passo no passado
+  // (atraso <= 0 vira disparo imediato na sequences.ts), estourando as mensagens
+  // ao contato sem o intervalo configurado. Trava o piso no servidor.
+  const delay = delayRaw != null ? Math.max(1, delayRaw) : null;
   const actions = row.actions.map((s, i) => {
     if (i !== idx) return s;
     return { ...s, detail: s.kind === "wait" ? s.detail : detail || s.detail, delayHours: s.kind === "wait" ? (delay ?? s.delayHours) : s.delayHours };
@@ -347,20 +378,30 @@ export async function activateAutomation(formData: FormData): Promise<void> {
   const issues = validateAutomation({ actions: row.actions, exitOn: row.exitOn, reEnroll: row.reEnroll }, plan);
   if (issues.length > 0) return; // UI desativa o botão; guarda extra no servidor.
 
-  const version = row.version + 1;
-  await db.insert(automationVersions).values({
-    companyId: user.companyId,
-    automationId: id,
-    version,
-    snapshot: snapshotOf(row),
-    note: `Ativada v${version}`,
-    publishedBy: user.id,
-    publishedByName: user.name,
+  // Serializa ativações concorrentes da MESMA automação (advisory lock): version=
+  // row.version+1 era read-then-insert sem trava e o índice (automation_id, version)
+  // NÃO é único — dois cliques gravavam versões duplicadas; e o insert da versão + o
+  // update ficavam fora de transação (versão órfã numa falha). Mesmo padrão de
+  // publishAgent/publishFlow (INC453/454). Relê version sob a trava.
+  const version = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`automation-version:${id}`}, 0))`);
+    const [cur] = await tx.select({ version: automations.version }).from(automations).where(and(eq(automations.id, id), eq(automations.companyId, user.companyId))).limit(1);
+    const v = (cur?.version ?? row.version) + 1;
+    await tx.insert(automationVersions).values({
+      companyId: user.companyId,
+      automationId: id,
+      version: v,
+      snapshot: snapshotOf(row),
+      note: `Ativada v${v}`,
+      publishedBy: user.id,
+      publishedByName: user.name,
+    });
+    await tx
+      .update(automations)
+      .set({ status: "active", active: true, version: v, publishedVersion: v, hasUnpublishedChanges: false, updatedAt: new Date() })
+      .where(and(eq(automations.id, id), eq(automations.companyId, user.companyId)));
+    return v;
   });
-  await db
-    .update(automations)
-    .set({ status: "active", active: true, version, publishedVersion: version, hasUnpublishedChanges: false, updatedAt: new Date() })
-    .where(and(eq(automations.id, id), eq(automations.companyId, user.companyId)));
   await logAudit(audit(user), { action: "automation.activate", targetType: "automation", targetId: id, targetLabel: row.name, detail: `Ativou "${row.name}" (v${version})` });
   revalidatePath("/automacoes");
   revalidatePath(`/automacoes/${id}`);
@@ -380,35 +421,53 @@ export async function rollbackAutomation(formData: FormData): Promise<void> {
     .limit(1);
   if (!snap) return;
   const s = snap.snapshot;
-  const version = row.version + 1;
-  await db.insert(automationVersions).values({
-    companyId: user.companyId,
-    automationId: id,
-    version,
-    snapshot: s,
-    note: `Rollback para a v${toVersion}`,
-    publishedBy: user.id,
-    publishedByName: user.name,
+  // Reverter publica e ATIVA esta versão, então ela precisa passar na mesma
+  // validação que activateAutomation exige (sem passo, sem saída num fluxo que
+  // fala com o paciente, laço de reinscrição, passo acima do plano). Sem esta
+  // guarda, reverter para uma versão antiga -- publicada antes destas travas
+  // existirem, ou sob um plano que depois caiu -- reativava um fluxo que o
+  // produto se recusa a ativar (ex.: mensagens ao paciente sem fim). A página
+  // já esconde o botão nesses casos; esta é a guarda de servidor.
+  const plan = await companyPlan(user.companyId);
+  const issues = validateAutomation({ actions: s.actions, exitOn: s.exitOn, reEnroll: s.reEnroll }, plan);
+  if (issues.length > 0) return;
+
+  // Mesma serialização do activateAutomation: advisory lock por automação, relê
+  // version sob a trava, insere a versão + atualiza a automação juntos.
+  const version = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`automation-version:${id}`}, 0))`);
+    const [cur] = await tx.select({ version: automations.version }).from(automations).where(and(eq(automations.id, id), eq(automations.companyId, user.companyId))).limit(1);
+    const v = (cur?.version ?? row.version) + 1;
+    await tx.insert(automationVersions).values({
+      companyId: user.companyId,
+      automationId: id,
+      version: v,
+      snapshot: s,
+      note: `Rollback para a v${toVersion}`,
+      publishedBy: user.id,
+      publishedByName: user.name,
+    });
+    await tx
+      .update(automations)
+      .set({
+        trigger: s.trigger as (typeof automationTriggerEnum.enumValues)[number],
+        description: s.description,
+        conditions: s.conditions,
+        actions: s.actions,
+        exitOn: s.exitOn,
+        frequencyCapHours: s.frequencyCapHours,
+        quietHours: s.quietHours,
+        reEnroll: s.reEnroll,
+        version: v,
+        publishedVersion: v,
+        status: "active",
+        active: true,
+        hasUnpublishedChanges: false,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(automations.id, id), eq(automations.companyId, user.companyId)));
+    return v;
   });
-  await db
-    .update(automations)
-    .set({
-      trigger: s.trigger as (typeof automationTriggerEnum.enumValues)[number],
-      description: s.description,
-      conditions: s.conditions,
-      actions: s.actions,
-      exitOn: s.exitOn,
-      frequencyCapHours: s.frequencyCapHours,
-      quietHours: s.quietHours,
-      reEnroll: s.reEnroll,
-      version,
-      publishedVersion: version,
-      status: "active",
-      active: true,
-      hasUnpublishedChanges: false,
-      updatedAt: new Date(),
-    })
-    .where(and(eq(automations.id, id), eq(automations.companyId, user.companyId)));
   await logAudit(audit(user), { action: "automation.rollback", targetType: "automation", targetId: id, targetLabel: row.name, detail: `Reverteu "${row.name}" para a v${toVersion} (nova v${version})` });
   revalidatePath(`/automacoes/${id}`);
 }
@@ -430,7 +489,20 @@ export async function toggleAutomation(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const row = await loadAutomation(user, id);
   if (!row) return;
+  // Mesmas guardas de servidor que setAutomationStatus aplica — este toggle antigo
+  // não pode ser uma porta dos fundos que as contorne. (1) Arquivar é terminal: um
+  // toggle numa automação ARQUIVADA caía em "active" (row.status != "active") e a
+  // religava com archivedAt setado — o runtime matricula contatos em TODA automação
+  // status="active" (sequences.ts), ressuscitando um fluxo que o gestor encerrou.
+  // (2) Nunca ativar um fluxo incompleto/acima do plano (validateAutomation), como
+  // activateAutomation e setAutomationStatus exigem.
+  if (row.archivedAt || row.status === "archived") return;
   const next: AutomationStatus = row.status === "active" ? "paused" : "active";
+  if (next === "active") {
+    const plan = await companyPlan(user.companyId);
+    const issues = validateAutomation({ actions: row.actions, exitOn: row.exitOn, reEnroll: row.reEnroll }, plan);
+    if (issues.length > 0) return;
+  }
   await db
     .update(automations)
     .set({ status: next, active: next === "active", updatedAt: new Date() })

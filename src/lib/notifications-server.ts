@@ -52,11 +52,23 @@ export async function countUnreadNotifications(user: CurrentUser): Promise<numbe
   return row?.n ?? 0;
 }
 
-export async function listNotifications(user: CurrentUser, limit = 50) {
+export async function listNotifications(user: CurrentUser, limit = 50, opts: { unreadOnly?: boolean } = {}) {
+  const conds = [eq(notifications.companyId, user.companyId), eq(notifications.userId, user.id)];
+  if (opts.unreadOnly) conds.push(isNull(notifications.readAt));
   return db
     .select()
     .from(notifications)
-    .where(and(eq(notifications.companyId, user.companyId), eq(notifications.userId, user.id)))
+    .where(and(...conds))
     .orderBy(desc(notifications.createdAt))
     .limit(limit);
+}
+
+// Total de avisos não lidos de quem está logado, sem o teto de paginação — para
+// que o contador da aba continue honesto mesmo além dos 100 mais recentes.
+export async function unreadNotificationCount(user: CurrentUser): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(notifications)
+    .where(and(eq(notifications.companyId, user.companyId), eq(notifications.userId, user.id), isNull(notifications.readAt)));
+  return row?.n ?? 0;
 }

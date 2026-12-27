@@ -4,13 +4,19 @@ import { ALL_CAPABILITIES, CAPABILITY_LABELS } from "@/lib/rbac";
 
 // Grade de permissões reutilizada na criação e na edição de papéis. Emite um
 // checkbox name="cap" por capacidade; o servidor lê formData.getAll("cap").
-export default function CapabilityPicker({ selected }: { selected: string[] }) {
+// `allowed` limita quais permissões aparecem às que o ator pode conceder (teto de
+// privilégio, espelhando grantableCapabilities no servidor). Permissões já marcadas
+// que o ator não pode conceder (ex.: herdadas de um papel do dono) continuam
+// visíveis para não desaparecerem na edição. Ausente = todas (compatibilidade).
+export default function CapabilityPicker({ selected, allowed }: { selected: string[]; allowed?: string[] }) {
   const set = new Set(selected);
+  const grant = allowed ? new Set([...allowed, ...selected]) : null;
+  const visible = grant ? ALL_CAPABILITIES.filter((c) => grant.has(c)) : ALL_CAPABILITIES;
   return (
     <fieldset className="space-y-2">
       <legend className="label">Permissões do papel</legend>
       <div className="grid gap-2 sm:grid-cols-2">
-        {ALL_CAPABILITIES.map((c) => (
+        {visible.map((c) => (
           <label
             key={c}
             className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line p-3 hover:bg-surface-2"

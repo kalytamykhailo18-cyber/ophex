@@ -9,7 +9,7 @@ export default function OnboardingLayout({ children }: { children: React.ReactNo
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white">
             <IconActivity className="h-4 w-4" />
           </span>
-          <span className="font-display text-base font-extrabold tracking-tight text-ink">MedFlow</span>
+          <span className="font-display text-base font-extrabold tracking-tight text-ink">Ophex</span>
         </div>
         <form action={logoutAction}>
           <button type="submit" className="btn btn-ghost btn-sm">Sair</button>

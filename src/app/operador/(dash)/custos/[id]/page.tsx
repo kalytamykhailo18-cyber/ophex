@@ -1,4 +1,4 @@
-import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound, redirect } from "next/navigation";
 import { requireOperator } from "@/lib/platform/auth";
 import { canOp } from "@/lib/platform/rbac";
@@ -26,7 +26,7 @@ export default async function TenantCostPage({ params }: { params: Promise<{ id:
 
   return (
     <div className="mx-auto max-w-xl">
-      <Link href="/operador/custos" className="text-sm font-medium text-muted hover:text-brand">← Uso e custo</Link>
+      <BackButton fallbackHref="/operador/custos" label="Uso e custo" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
 
       <div className="mt-3 flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -36,7 +36,7 @@ export default async function TenantCostPage({ params }: { params: Promise<{ id:
         <span className={`badge ${MARGIN_FLAG_BADGE[t.flag]}`} data-flag={t.flag}>{MARGIN_FLAG_LABEL[t.flag]}</span>
       </div>
 
-      <div className="mt-4 grid grid-cols-3 gap-3">
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Tile label="Receita" value={brl(t.revenueCents)} />
         <Tile label="Custo" value={brl(t.cost.totalCents)} />
         <Tile label="Margem" value={brl(t.marginCents)} danger={t.marginCents < 0} />

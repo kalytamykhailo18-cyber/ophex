@@ -21,6 +21,8 @@ import {
   deleteReminderOverride,
 } from "@/lib/actions/reminders";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import { IconClock } from "@/components/icons";
 import type { ReminderType } from "@/db/schema";
 
@@ -58,7 +60,7 @@ export default async function LembretesPage() {
         segurados até liberar, nunca descartados.
       </div>
 
-      <div className="space-y-5">
+      <div className="stagger-cards space-y-5">
         {REMINDER_TYPES.map((t) => {
           const def = rules.find((r) => r.type === t.key && r.isDefault);
           const overrides = rules.filter((r) => r.type === t.key && !r.isDefault);
@@ -72,9 +74,12 @@ export default async function LembretesPage() {
                 </div>
                 <form action={toggleReminderType}>
                   <input type="hidden" name="id" value={def.id} />
-                  <button type="submit" className={`btn btn-sm ${def.enabled ? "btn-outline" : "btn-primary"}`}>
+                  <SubmitButton
+                    className={`btn btn-sm ${def.enabled ? "btn-outline" : "btn-primary"}`}
+                    pendingLabel={def.enabled ? "Desativando..." : "Ativando..."}
+                  >
                     {def.enabled ? "Desativar" : "Ativar"}
-                  </button>
+                  </SubmitButton>
                 </form>
               </div>
               <span className={`mt-2 inline-block rounded-full px-2 py-0.5 text-xs ${def.enabled ? "bg-emerald-100 text-emerald-800" : "bg-zinc-100 text-zinc-600"}`}>
@@ -96,10 +101,17 @@ export default async function LembretesPage() {
                           <li key={o.id} className="rounded-lg border border-black/10 p-3">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-sm font-medium">{o.serviceScope.map(svcName).join(", ") || "sem serviço"}</span>
-                              <form action={deleteReminderOverride}>
-                                <input type="hidden" name="id" value={o.id} />
-                                <button type="submit" className="btn btn-xs btn-ghost">remover ajuste</button>
-                              </form>
+                              <ConfirmSubmitButton
+                                action={deleteReminderOverride}
+                                fields={{ id: o.id }}
+                                triggerLabel="remover ajuste"
+                                triggerClassName="btn btn-xs btn-ghost text-danger"
+                                triggerProps={{ "data-remove-override": o.id }}
+                                title="Remover este ajuste por serviço?"
+                                description="O horário e o modelo personalizados deste ajuste serão descartados. O serviço volta a seguir a regra geral do lembrete."
+                                confirmLabel="Remover ajuste"
+                                successMessage="Ajuste por serviço removido."
+                              />
                             </div>
                             <p className="mt-1 text-xs opacity-60">{offsetsLabel(o.offsetsHours)} · {channelLabel[o.channel]}</p>
                             <RuleEditor rule={o} />
@@ -113,7 +125,7 @@ export default async function LembretesPage() {
                         <select name="service" className="input input-sm w-56" aria-label="Serviço do ajuste">
                           {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                         </select>
-                        <button type="submit" className="btn btn-sm btn-ghost">Adicionar ajuste por serviço</button>
+                        <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Adicionando...">Adicionar ajuste por serviço</SubmitButton>
                       </form>
                     )}
                   </div>
@@ -156,7 +168,7 @@ function RuleEditor({ rule }: { rule: Rule }) {
         <textarea name="template" rows={2} defaultValue={rule.template} className="input w-full text-sm" />
       </label>
       <p className="text-xs opacity-55">Campos disponíveis: {PLACEHOLDERS.map((p) => `{${p.token}}`).join(" ")}</p>
-      <button type="submit" className="btn btn-sm btn-primary">Salvar</button>
+      <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar</SubmitButton>
     </form>
   );
 }

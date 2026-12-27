@@ -1,8 +1,11 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { integrations, payments, paymentEvents, appointments, settlements } from "@/db/schema";
 import { enqueueCapiEvent } from "@/lib/marketing/capi";
+import { emitNotificationByCap } from "@/lib/notify";
+import { logAudit } from "@/lib/audit";
+import { brl } from "@/lib/format";
 
 /**
  * Entrada do webhook do Asaas (Fase 4 §3). O Asaas chama
@@ -34,20 +37,32 @@ type AsaasPayment = { id?: string; externalReference?: string; value?: number; s
 type AsaasTransfer = { reference?: string; value?: number; settledAt?: string; payments?: string[] };
 type AsaasPayload = { event?: string; payment?: AsaasPayment; transfer?: AsaasTransfer };
 
+// Forma de UUID — usado para só comparar externalReference contra payments.id
+// (coluna uuid) quando o valor é de fato um UUID (ver findPayment).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Localiza o nosso pagamento pelo id da cobrança no Asaas ou pela referência
 // externa (nosso payments.id), sempre dentro do inquilino.
 async function findPayment(companyId: string, p: AsaasPayment) {
   if (p.id) {
     const [byCharge] = await db
-      .select({ id: payments.id, status: payments.status, amountCents: payments.amountCents, appointmentId: payments.appointmentId, patientId: payments.patientId })
+      .select({ id: payments.id, status: payments.status, amountCents: payments.amountCents, appointmentId: payments.appointmentId, patientId: payments.patientId, clinicId: payments.clinicId })
       .from(payments)
       .where(and(eq(payments.companyId, companyId), eq(payments.asaasChargeId, p.id)))
       .limit(1);
     if (byCharge) return byCharge;
   }
-  if (p.externalReference) {
+  // externalReference casa com o id (UUID) do NOSSO pagamento. Só consulta quando
+  // o valor tem forma de UUID: payments.id é coluna uuid, então comparar contra um
+  // externalReference não-UUID (cobrança criada direto no painel do Asaas, ou de
+  // outra integração na mesma conta) fazia o Postgres lançar "invalid input syntax
+  // for type uuid" e a REQUISIÇÃO INTEIRA do webhook virava 500 — e o Asaas, que
+  // reentrega em 5xx (at-least-once), ficava retentando para sempre um evento que
+  // nunca é nosso. Com o guard, um ref não-UUID cai no "não é nosso" (200 limpo),
+  // sem storm de retentativa.
+  if (p.externalReference && UUID_RE.test(p.externalReference)) {
     const [byRef] = await db
-      .select({ id: payments.id, status: payments.status, amountCents: payments.amountCents, appointmentId: payments.appointmentId, patientId: payments.patientId })
+      .select({ id: payments.id, status: payments.status, amountCents: payments.amountCents, appointmentId: payments.appointmentId, patientId: payments.patientId, clinicId: payments.clinicId })
       .from(payments)
       .where(and(eq(payments.companyId, companyId), eq(payments.id, p.externalReference)))
       .limit(1);
@@ -56,7 +71,14 @@ async function findPayment(companyId: string, p: AsaasPayment) {
   return null;
 }
 
-const OPEN = new Set(["pending", "sent", "awaiting", "partially_paid", "failed"]);
+const OPEN_STATUSES = ["pending", "sent", "awaiting", "partially_paid", "failed"] as const;
+const OPEN = new Set<string>(OPEN_STATUSES);
+// Status a partir dos quais um estorno pode ser confirmado (origem da virada
+// atômica de PAYMENT_REFUNDED, espelho do OPEN_STATUSES para PAYMENT_RECEIVED).
+const REFUNDABLE_STATUSES = ["paid", "partially_refunded"] as const;
+// Estados a partir dos quais um chargeback pode ser aberto: dinheiro já capturado
+// (o titular do cartão contesta uma cobrança recebida). Espelho atômico dos demais.
+const DISPUTABLE_STATUSES = ["paid", "partially_paid", "partially_refunded"] as const;
 
 async function sysEvent(companyId: string, paymentId: string, type: string, label: string, detail: string | null, amountCents: number | null) {
   await db.insert(paymentEvents).values({
@@ -86,10 +108,10 @@ export async function handleAsaasEvent(company: AsaasWebhookCompany, payload: As
     const t = payload.transfer ?? {};
     const chargeIds = Array.isArray(t.payments) ? t.payments.filter((x) => typeof x === "string") : [];
     // Resolve cada cobrança paga do lote (por asaasChargeId), dentro do inquilino.
-    const byCharge: { id: string; clinicId: string }[] = [];
+    const byCharge: { id: string; clinicId: string; settlementId: string | null }[] = [];
     for (const cid of chargeIds) {
       const [row] = await db
-        .select({ id: payments.id, clinicId: payments.clinicId })
+        .select({ id: payments.id, clinicId: payments.clinicId, settlementId: payments.settlementId })
         .from(payments)
         .where(and(eq(payments.companyId, company.companyId), eq(payments.asaasChargeId, cid), eq(payments.status, "paid")))
         .limit(1);
@@ -97,6 +119,14 @@ export async function handleAsaasEvent(company: AsaasWebhookCompany, payload: As
     }
     const clinicId = byCharge[0]?.clinicId;
     if (!clinicId) return { handled: true, action: "transfer-empty" };
+    // Idempotência: o webhook do Asaas é at-least-once (reentrega em timeout/5xx).
+    // Se as cobranças deste lote já têm um repasse vinculado, esta é uma
+    // reentrega do mesmo TRANSFER — não cria um segundo settlement (que dobraria
+    // o total conciliado nos relatórios) nem repontua. Os eventos de status de
+    // pagamento (CONFIRMED/REFUNDED) já são idempotentes por status; só o repasse
+    // não era.
+    const already = byCharge.find((r) => r.settlementId);
+    if (already) return { handled: true, action: "transfer-duplicate", settlementId: already.settlementId! };
     const valueCents = typeof t.value === "number" ? Math.round(t.value * 100) : 0;
     const [settlement] = await db
       .insert(settlements)
@@ -110,10 +140,23 @@ export async function handleAsaasEvent(company: AsaasWebhookCompany, payload: As
         createdBy: null,
       })
       .returning({ id: settlements.id });
-    for (const row of byCharge) {
-      await db.update(payments).set({ settlementId: settlement.id }).where(eq(payments.id, row.id));
+    // A checagem de "already" acima blinda só a reentrega SEQUENCIAL; numa
+    // reentrega CONCORRENTE do mesmo TRANSFER os dois leem settlementId nulo e
+    // cada um insere um settlement — dobrando o total conciliado nos relatórios.
+    // Espelho do INC280/INC290: a vinculação vira um claim atômico — só reivindica
+    // as cobranças pagas AINDA sem repasse; se nenhuma linha voltar, outra entrega
+    // concorrente já vinculou o lote, então este settlement é desfeito.
+    const claimed = await db
+      .update(payments)
+      .set({ settlementId: settlement.id })
+      .where(and(eq(payments.companyId, company.companyId), inArray(payments.id, byCharge.map((r) => r.id)), isNull(payments.settlementId)))
+      .returning({ id: payments.id });
+    if (claimed.length === 0) {
+      await db.delete(settlements).where(eq(settlements.id, settlement.id));
+      const [winner] = await db.select({ settlementId: payments.settlementId }).from(payments).where(eq(payments.id, byCharge[0].id)).limit(1);
+      return { handled: true, action: "transfer-duplicate", settlementId: winner?.settlementId ?? undefined };
     }
-    return { handled: true, action: "transfer", settlementId: settlement.id, reconciled: byCharge.length } as AsaasEventResult;
+    return { handled: true, action: "transfer", settlementId: settlement.id, reconciled: claimed.length } as AsaasEventResult;
   }
 
   const p = payload.payment ?? {};
@@ -124,29 +167,152 @@ export async function handleAsaasEvent(company: AsaasWebhookCompany, payload: As
     case "PAYMENT_RECEIVED":
     case "PAYMENT_CONFIRMED": {
       if (!OPEN.has(charge.status)) return { handled: true, action: "ignored", paymentId: charge.id };
-      await db.update(payments).set({ status: "paid", paidAt: new Date(), amountPaidCents: charge.amountCents, statusReason: "Confirmado pelo webhook do Asaas" }).where(eq(payments.id, charge.id));
+      // A idempotência por status (comentário acima) protege só a REENTREGA
+      // sequencial — numa reentrega concorrente (ou num markPaid manual que corre
+      // junto com o webhook) os dois leem status aberto e ambos disparam o Purchase
+      // da CAPI (conversão contada em dobro). A transição OPEN→paid vira atômica:
+      // o UPDATE é condicionado ao status aberto e só quem de fato virou (RETURNING
+      // com linha) segue para os efeitos colaterais; o perdedor sai como ignored.
+      const flipped = await db
+        .update(payments)
+        .set({ status: "paid", paidAt: new Date(), amountPaidCents: charge.amountCents, statusReason: "Confirmado pelo webhook do Asaas" })
+        .where(and(eq(payments.id, charge.id), inArray(payments.status, OPEN_STATUSES)))
+        .returning({ id: payments.id });
+      if (flipped.length === 0) return { handled: true, action: "ignored", paymentId: charge.id };
       // Fonte da verdade: só o webhook confirma a consulta pendente de pagamento.
+      // RETURNING para saber se a virada venceu e se era reserva ONLINE: o Schedule
+      // da CAPI foi adiado no publicBook para este momento (ver abaixo).
+      let onlineApptForSchedule: { id: string; patientId: string | null } | null = null;
       if (charge.appointmentId) {
-        await db
+        const apptFlip = await db
           .update(appointments)
           .set({ status: "confirmed" })
-          .where(and(eq(appointments.id, charge.appointmentId), eq(appointments.companyId, company.companyId), eq(appointments.status, "pending_payment")));
+          .where(and(eq(appointments.id, charge.appointmentId), eq(appointments.companyId, company.companyId), eq(appointments.status, "pending_payment")))
+          .returning({ id: appointments.id, patientId: appointments.patientId, bookedOnline: appointments.bookedOnline });
+        if (apptFlip[0]?.bookedOnline) onlineApptForSchedule = { id: apptFlip[0].id, patientId: apptFlip[0].patientId };
+      }
+      // Fase 7 §1.5: conversão Schedule da reserva ONLINE pré-paga. O publicBook ADIA
+      // o Schedule enquanto a consulta está retida (pending_payment) para não inflar a
+      // conversão com reserva não paga; dispara agora, na confirmação pelo pagamento.
+      // Só para reserva online e só quando a virada de status venceu (a criação manual
+      // já dispara o Schedule no ato) — mantém o funil Lead->Schedule->Purchase íntegro.
+      if (onlineApptForSchedule) {
+        await enqueueCapiEvent(company.companyId, { eventName: "Schedule", patientId: onlineApptForSchedule.patientId, sourceType: "appointment", sourceId: onlineApptForSchedule.id });
       }
       // Fase 7 §1.5: conversão Purchase para a Meta CAPI (respeita consentimento).
       await enqueueCapiEvent(company.companyId, { eventName: "Purchase", patientId: charge.patientId, valueCents: charge.amountCents, sourceType: "payment", sourceId: charge.id });
       await sysEvent(company.companyId, charge.id, "paid", "Pagamento confirmado (webhook Asaas)", "Consulta vinculada confirmada automaticamente.", charge.amountCents);
+      // Trilha de auditoria: a confirmação automática também é registrada (ator de
+      // sistema, sem usuário), para o pagamento confirmado pelo webhook ficar na
+      // auditoria como qualquer ação manual — exigência do portão da Fase 8 §4.
+      await logAudit({ id: null, name: "Webhook Asaas", companyId: company.companyId }, { action: "payment.paid_webhook", targetType: "payment", targetId: charge.id, detail: `Webhook do Asaas confirmou ${brl(charge.amountCents)}${charge.appointmentId ? " e confirmou a consulta vinculada" : ""}.` });
+      // Aviso "payment_received": leque por capability (finance.view) para a equipe
+      // financeira, só na virada vencedora (um aviso por confirmação). dedupeKey
+      // por pagamento garante idempotência sob reentrega.
+      await emitNotificationByCap({
+        companyId: company.companyId,
+        clinicId: charge.clinicId,
+        event: "payment_received",
+        title: "Pagamento recebido",
+        body: `${brl(charge.amountCents)} confirmado pelo Asaas.`,
+        href: "/financeiro",
+        entityType: "payment",
+        entityId: charge.id,
+        dedupeKey: `payment_received:${charge.id}`,
+      });
       return { handled: true, action: "paid", paymentId: charge.id };
     }
     case "PAYMENT_REFUNDED": {
       if (charge.status !== "paid" && charge.status !== "partially_refunded") return { handled: true, action: "ignored", paymentId: charge.id };
-      await db.update(payments).set({ status: "refunded", refundedAt: new Date(), amountRefundedCents: charge.amountCents, statusReason: "Estorno confirmado pelo webhook do Asaas" }).where(eq(payments.id, charge.id));
+      // O Asaas manda o status ATUAL da cobrança no payload: "REFUNDED" (total) ou
+      // "PARTIALLY_REFUNDED" (parcial). Estornar pela API do app (refundCharge)
+      // DISPARA este webhook de volta como eco — então tratar todo REFUNDED como
+      // total (status "refunded" + amountRefundedCents = valor cheio) CORROMPIA um
+      // estorno parcial do próprio app: o refundCharge gravava 3000/10000 parcial e
+      // o eco do webhook sobrescrevia para 10000/total. Só o status do provedor
+      // decide. Ausência de status (payload antigo) assume total = comportamento
+      // anterior (sem regressão).
+      const asaasPartial = String(p.status ?? "").toUpperCase() === "PARTIALLY_REFUNDED";
+      if (asaasPartial) {
+        // Estorno PARCIAL confirmado pelo provedor. O valor exato do delta não vem
+        // no payload modelado (só em refunds[], não mapeado) e o caminho manual já
+        // registra o valor cumulativo real — então NÃO sobrescrevemos
+        // amountRefundedCents (não inventamos um valor nem apagamos o parcial já
+        // gravado); só garantimos o status "partially_refunded". Se já estava
+        // parcial (eco do próprio refundCharge), é no-op idempotente.
+        if (charge.status === "partially_refunded") return { handled: true, action: "ignored", paymentId: charge.id };
+        const flippedPartial = await db
+          .update(payments)
+          .set({ status: "partially_refunded", refundedAt: new Date(), statusReason: "Estorno parcial confirmado pelo webhook do Asaas" })
+          .where(and(eq(payments.id, charge.id), eq(payments.status, "paid")))
+          .returning({ id: payments.id });
+        if (flippedPartial.length === 0) return { handled: true, action: "ignored", paymentId: charge.id };
+        await sysEvent(company.companyId, charge.id, "partial_refunded", "Estorno parcial confirmado (webhook Asaas)", "Valor do estorno parcial disponível no painel do provedor.", null);
+        await logAudit({ id: null, name: "Webhook Asaas", companyId: company.companyId }, { action: "payment.refunded_webhook", targetType: "payment", targetId: charge.id, detail: "Webhook do Asaas confirmou um estorno parcial." });
+        return { handled: true, action: "partially_refunded", paymentId: charge.id };
+      }
+      // Estorno TOTAL. A checagem de status acima blinda só a reentrega SEQUENCIAL;
+      // numa reentrega concorrente (webhook at-least-once) ou num refundCharge
+      // manual correndo junto, os dois leem estornável e ambos inserem o evento +
+      // auditoria (linha do tempo duplicada). Espelho do PAYMENT_RECEIVED (INC280):
+      // a virada é atômica — UPDATE condicionado ao status estornável, e só quem de
+      // fato mudou (RETURNING com linha) registra os efeitos; o perdedor sai ignored.
+      const flipped = await db
+        .update(payments)
+        .set({ status: "refunded", refundedAt: new Date(), amountRefundedCents: charge.amountCents, statusReason: "Estorno confirmado pelo webhook do Asaas" })
+        .where(and(eq(payments.id, charge.id), inArray(payments.status, REFUNDABLE_STATUSES)))
+        .returning({ id: payments.id });
+      if (flipped.length === 0) return { handled: true, action: "ignored", paymentId: charge.id };
       await sysEvent(company.companyId, charge.id, "refunded", "Estorno confirmado (webhook Asaas)", null, charge.amountCents);
+      await logAudit({ id: null, name: "Webhook Asaas", companyId: company.companyId }, { action: "payment.refunded_webhook", targetType: "payment", targetId: charge.id, detail: `Webhook do Asaas confirmou o estorno de ${brl(charge.amountCents)}.` });
       return { handled: true, action: "refunded", paymentId: charge.id };
     }
     case "PAYMENT_OVERDUE": {
       if (!OPEN.has(charge.status)) return { handled: true, action: "ignored", paymentId: charge.id };
+      // Idempotência: PAYMENT_OVERDUE não muda o status da cobrança (ela segue em
+      // aberto), então — diferente de CONFIRMED/REFUNDED, que se autoprotegem pela
+      // virada de status — uma reentrega (webhook at-least-once) inseriria um 2o
+      // evento "Cobrança vencida" na linha do tempo do pagamento. Registra o
+      // vencimento uma única vez por cobrança.
+      const [priorOverdue] = await db
+        .select({ id: paymentEvents.id })
+        .from(paymentEvents)
+        .where(and(eq(paymentEvents.companyId, company.companyId), eq(paymentEvents.paymentId, charge.id), eq(paymentEvents.type, "overdue")))
+        .limit(1);
+      if (priorOverdue) return { handled: true, action: "ignored", paymentId: charge.id };
       await sysEvent(company.companyId, charge.id, "overdue", "Cobrança vencida (webhook Asaas)", "Pagamento não recebido até o vencimento.", null);
       return { handled: true, action: "overdue", paymentId: charge.id };
+    }
+    case "PAYMENT_CHARGEBACK_REQUESTED":
+    case "PAYMENT_CHARGEBACK_DISPUTE": {
+      // Contestação (chargeback): o adquirente pode reter os valores já recebidos.
+      // Crítico para o dono (evento "dispute" é critical:owner), mas antes deste
+      // caso o webhook caía no default e o chargeback sumia — o pagamento nunca ia
+      // a in_dispute, disputedAt ficava nulo e ninguém era avisado. A virada é
+      // atômica (espelho do refund): condicionada a um estado contestável e idem-
+      // potente — uma reentrega (ou o 2o evento de disputa) encontra in_dispute e
+      // sai ignored, sem duplicar a linha do tempo nem o aviso.
+      if (charge.status === "in_dispute") return { handled: true, action: "ignored", paymentId: charge.id };
+      const flipped = await db
+        .update(payments)
+        .set({ status: "in_dispute", disputedAt: new Date(), statusReason: "Contestação (chargeback) aberta via webhook do Asaas" })
+        .where(and(eq(payments.id, charge.id), inArray(payments.status, DISPUTABLE_STATUSES)))
+        .returning({ id: payments.id });
+      if (flipped.length === 0) return { handled: true, action: "ignored", paymentId: charge.id };
+      await sysEvent(company.companyId, charge.id, "disputed", "Contestação aberta (chargeback)", "O titular do cartão contestou a cobrança; os valores podem ser retidos pelo adquirente.", charge.amountCents);
+      await logAudit({ id: null, name: "Webhook Asaas", companyId: company.companyId }, { action: "payment.chargeback_webhook", targetType: "payment", targetId: charge.id, detail: `Webhook do Asaas abriu uma contestação de ${brl(charge.amountCents)}.` });
+      await emitNotificationByCap({
+        companyId: company.companyId,
+        clinicId: charge.clinicId,
+        event: "dispute",
+        title: "Contestação de pagamento",
+        body: `${brl(charge.amountCents)} em contestação (chargeback). Pode ser necessário apresentar documentos ao adquirente.`,
+        href: "/financeiro",
+        entityType: "payment",
+        entityId: charge.id,
+        dedupeKey: `dispute:${charge.id}`,
+      });
+      return { handled: true, action: "disputed", paymentId: charge.id };
     }
     default:
       return { handled: false };

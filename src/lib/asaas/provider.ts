@@ -1,4 +1,5 @@
 import "server-only";
+import { fetchWithTimeout } from "@/lib/fetch-timeout";
 
 /**
  * Abstração do provedor de pagamentos (Asaas). Uma única interface atende os dois
@@ -19,6 +20,15 @@ export type AsaasMode = "sandbox" | "live";
 // para produção (quando trocamos para https://api.asaas.com/v3). Só vale com
 // chave real; no DEV usamos sempre o ramo sandbox determinístico acima.
 const LIVE_SANDBOX_BASE = "https://sandbox.asaas.com/api/v3";
+
+// O fetch do Node não tem timeout padrão. As chamadas ao Asaas abaixo rodam no
+// caminho de cobrança (ex.: booking pré-pago da assistente, cobrança manual); sem
+// timeout, um Asaas lento/pendurado prenderia o handler. Aborta após o limite; o
+// try/catch de cada função devolve erro limpo (não derruba a criação da consulta).
+const ASAAS_TIMEOUT_MS = Number(process.env.ASAAS_TIMEOUT_MS) || 20_000;
+
+const asaasFetch = (url: string, init: RequestInit = {}): Promise<Response> =>
+  fetchWithTimeout(url, init, ASAAS_TIMEOUT_MS, "Asaas");
 
 export type ChargeInput = {
   mode: AsaasMode;
@@ -45,7 +55,7 @@ export async function providerPing(input: { mode: AsaasMode; apiKey?: string | n
   }
   if (!input.apiKey) return { ok: false, detail: "Sem chave de API para o modo live." };
   try {
-    const res = await fetch(`${LIVE_SANDBOX_BASE}/myAccount`, { headers: { access_token: input.apiKey } });
+    const res = await asaasFetch(`${LIVE_SANDBOX_BASE}/myAccount`, { headers: { access_token: input.apiKey } });
     if (!res.ok) return { ok: false, detail: `Asaas respondeu ${res.status}.` };
     return { ok: true, detail: "Conta Asaas acessível." };
   } catch (e) {
@@ -73,7 +83,7 @@ export async function providerCreateCharge(input: ChargeInput): Promise<ChargeRe
       description: input.description,
       externalReference: input.externalRef,
     };
-    const res = await fetch(`${LIVE_SANDBOX_BASE}/payments`, {
+    const res = await asaasFetch(`${LIVE_SANDBOX_BASE}/payments`, {
       method: "POST",
       headers: { "Content-Type": "application/json", access_token: input.apiKey },
       body: JSON.stringify(body),
@@ -97,7 +107,7 @@ export async function providerRefundCharge(input: { mode: AsaasMode; apiKey?: st
   if (input.mode !== "live") return { ok: true };
   if (!input.apiKey) return { ok: false, error: "Sem chave de API (modo live)." };
   try {
-    const res = await fetch(`${LIVE_SANDBOX_BASE}/payments/${input.chargeId}/refund`, {
+    const res = await asaasFetch(`${LIVE_SANDBOX_BASE}/payments/${input.chargeId}/refund`, {
       method: "POST",
       headers: { "Content-Type": "application/json", access_token: input.apiKey },
       body: JSON.stringify(input.amountCents ? { value: input.amountCents / 100 } : {}),
@@ -113,7 +123,7 @@ export async function providerCancelCharge(input: { mode: AsaasMode; apiKey?: st
   if (input.mode !== "live") return { ok: true };
   if (!input.apiKey) return { ok: false, error: "Sem chave de API (modo live)." };
   try {
-    const res = await fetch(`${LIVE_SANDBOX_BASE}/payments/${input.chargeId}`, {
+    const res = await asaasFetch(`${LIVE_SANDBOX_BASE}/payments/${input.chargeId}`, {
       method: "DELETE",
       headers: { access_token: input.apiKey },
     });

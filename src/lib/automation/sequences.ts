@@ -8,6 +8,8 @@ import {
   appointments,
   encounters,
   patients,
+  pipelines,
+  pipelineStages,
   payments,
   clinics,
   tasks,
@@ -21,8 +23,10 @@ import {
 import type { AutomationStep, AutomationCondition, RunStep } from "@/db/schema";
 import { providerSend } from "@/lib/whatsapp/provider";
 import { connectedChannel, ensureConversation, renderTemplate } from "@/lib/automation/engine";
+import { clinicBookingUrl } from "@/lib/app-url";
 import { stageLabel, type Stage } from "@/lib/stages";
 import { emitNotification } from "@/lib/notify";
+import { saoPauloWallNow } from "@/lib/tz";
 
 /**
  * Fase 5 §1/§3 — Runtime de sequências de follow-up ao vivo. Reusa o modelo de
@@ -53,11 +57,19 @@ async function findTriggerMatches(a: typeof automations.$inferSelect, now: Date)
   const out: Match[] = [];
 
   if (a.trigger === "no_show_recovery") {
-    const sevenAgo = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
+    // appointments.startsAt é FLUTUANTE (parede SP gravada como UTC). A janela
+    // "faltou nos últimos 7 dias" tem de ser calculada no MESMO referencial, senão
+    // (com now/sevenAgo em UTC real num servidor UTC) a borda de 7 dias atrás fica
+    // ~3h deslocada e perde as faltas da faixa da manhã daquele dia. Usa o "agora"
+    // de parede de Brasília (saoPauloWallNow) para ambos os limites. Mesma classe
+    // dos INC511/INC512; os demais gatilhos aqui comparam colunas de timestamp
+    // REAIS (signedAt/createdAt/paidAt) contra now, que continuam corretas.
+    const nowFloat = saoPauloWallNow(now);
+    const sevenAgo = new Date(nowFloat.getTime() - 7 * 24 * 3600 * 1000);
     const rows = await db
       .select({ id: appointments.id, patientId: appointments.patientId, clinicId: appointments.clinicId })
       .from(appointments)
-      .where(and(eq(appointments.companyId, a.companyId), eq(appointments.status, "no_show"), gte(appointments.startsAt, sevenAgo), lte(appointments.startsAt, now), isNotNull(appointments.patientId)));
+      .where(and(eq(appointments.companyId, a.companyId), eq(appointments.status, "no_show"), gte(appointments.startsAt, sevenAgo), lte(appointments.startsAt, nowFloat), isNotNull(appointments.patientId)));
     for (const r of rows) if (r.patientId) out.push({ patientId: r.patientId, contactLabel: "", clinicId: r.clinicId, sourceKey: `appt:${r.id}` });
   } else if (a.trigger === "post_visit_followup") {
     const rows = await db
@@ -74,8 +86,17 @@ async function findTriggerMatches(a: typeof automations.$inferSelect, now: Date)
     for (const r of rows) out.push({ patientId: r.id, contactLabel: "", clinicId: r.clinicId, sourceKey: `bday:${r.id}:${year}` });
   } else if (a.trigger === "payment_overdue") {
     // "Vencida" = cobrança ainda em aberto cujo vencimento já passou (recente).
-    const today = now.toISOString().slice(0, 10);
-    const thirtyAgo = new Date(now.getTime() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    // dueDate é uma data CIVIL (dia comercial da clínica, fuso SP); "hoje" precisa
+    // ser o dia civil em SP, não o dia UTC. Com now.toISOString() (UTC), à noite em
+    // SP (após 21h = 00h UTC do dia seguinte) uma cobrança com vencimento AMANHÃ em
+    // SP já seria tratada como vencida — a clínica dispararia a régua de cobrança um
+    // dia cedo. Usa o mesmo dia-civil-SP que o gatilho de aniversário já usa.
+    const sp = spTodayParts(now);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const today = `${sp.year}-${pad(sp.month)}-${pad(sp.day)}`;
+    // 30 dias antes do dia civil SP: ancora o dia SP como meia-noite UTC e subtrai em
+    // unidades de dia (civil exato; SP sem DST), mantendo a janela consistente.
+    const thirtyAgo = new Date(Date.UTC(sp.year, sp.month - 1, sp.day) - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
     const rows = await db
       .select({ id: payments.id, patientId: payments.patientId, clinicId: payments.clinicId })
       .from(payments)
@@ -157,7 +178,12 @@ async function enroll(a: typeof automations.$inferSelect, m: Match, now: Date): 
     payload: { runId: run.id, stepIndex: 0 },
   }).onConflictDoNothing({ target: [automationJobs.companyId, automationJobs.dedupeKey] });
 
-  await db.update(automations).set({ enrolledCount: (a.enrolledCount ?? 0) + 1, lastRunAt: now, updatedAt: now }).where(eq(automations.id, a.id));
+  // Incremento relativo em SQL, não a partir do snapshot em memória: um mesmo
+  // `a` inscreve vários matches no mesmo tick (laço em enqueueAutomationEnrollments),
+  // e a.enrolledCount nunca é relido — somar `snapshot + 1` a cada inscrição
+  // gravava sempre o mesmo valor, perdendo todas as inscrições do tick menos uma
+  // (subcontagem determinística do "Inscritos"). Também fica seguro entre ticks concorrentes.
+  await db.update(automations).set({ enrolledCount: sql`${automations.enrolledCount} + 1`, lastRunAt: now, updatedAt: now }).where(eq(automations.id, a.id));
   return true;
 }
 
@@ -233,13 +259,20 @@ export async function enqueueAutomationEnrollments(now: Date): Promise<{ enrolle
 // A condição de saída foi atingida? (o objetivo do follow-up). Checado antes de
 // cada passo: assim que o paciente remarca/responde/paga/sai, a sequência para.
 async function exitMet(run: typeof automationRuns.$inferSelect, exitOn: string[], _now: Date): Promise<string | null> {
-  if (!run.contactId || !Array.isArray(exitOn) || exitOn.length === 0) return null;
+  if (!run.contactId) return null;
+
+  // Opt-out é consentimento (LGPD), não um gatilho opcional: um contato que pediu
+  // para sair encerra a sequência SEMPRE, mesmo que 'opted_out' não esteja no
+  // exitOn configurado — a mesma garantia que o descadastro de campanha aplica aos
+  // destinatários em fila (campaign-inbound). O envio de mensagem já é barrado passo
+  // a passo (runStep), mas sem encerrar o run ele seguia executando efeitos não-mensagem
+  // (mover etapa, aplicar tag, criar tarefa) e ficava pendurado após a saída.
+  const [p] = await db.select({ consent: patients.consentStatus }).from(patients).where(eq(patients.id, run.contactId)).limit(1);
+  if (p?.consent === "withdrawn") return "o contato pediu para sair";
+
+  if (!Array.isArray(exitOn) || exitOn.length === 0) return null;
   const since = run.createdAt;
 
-  if (exitOn.includes("opted_out")) {
-    const [p] = await db.select({ consent: patients.consentStatus }).from(patients).where(eq(patients.id, run.contactId)).limit(1);
-    if (p?.consent === "withdrawn") return "o contato pediu para sair";
-  }
   if (exitOn.includes("booked")) {
     const [appt] = await db.select({ id: appointments.id }).from(appointments).where(and(eq(appointments.companyId, run.companyId), eq(appointments.patientId, run.contactId), inArray(appointments.status, [...ACTIVE_APPT]), gte(appointments.createdAt, since))).limit(1);
     if (appt) return "o paciente agendou";
@@ -267,7 +300,7 @@ async function runStep(run: typeof automationRuns.$inferSelect, a: typeof automa
   const label = step.label || step.kind;
   if (!run.contactId) return { kind: step.kind, label, result: "skipped", reason: "sem contato", at };
 
-  const [patient] = await db.select({ id: patients.id, name: patients.name, phone: patients.phone, clinicId: patients.clinicId, consent: patients.consentStatus, stage: patients.stage }).from(patients).where(eq(patients.id, run.contactId)).limit(1);
+  const [patient] = await db.select({ id: patients.id, name: patients.name, phone: patients.phone, clinicId: patients.clinicId, consent: patients.consentStatus, stage: patients.stage, pipelineId: patients.pipelineId, lossReason: patients.lossReason }).from(patients).where(eq(patients.id, run.contactId)).limit(1);
   if (!patient) return { kind: step.kind, label, result: "skipped", reason: "contato sumiu", at };
 
   switch (step.kind) {
@@ -280,10 +313,23 @@ async function runStep(run: typeof automationRuns.$inferSelect, a: typeof automa
       const channel = await connectedChannel(a.companyId);
       if (!channel) return { kind: "message", label, result: "held", failCode: "window_closed", reason: "sem canal conectado", at };
       if (!patient.clinicId) return { kind: "message", label, result: "skipped", reason: "sem clínica", at };
-      const [clinic] = await db.select({ name: clinics.name }).from(clinics).where(eq(clinics.id, patient.clinicId)).limit(1);
-      const body = renderTemplate(step.detail || a.message || "Olá {paciente}!", { paciente: patient.name, clinica: clinic?.name ?? "", profissional: "", servico: "", data: "", hora: "" });
+      const [clinic] = await db.select({ name: clinics.name, publicSlug: clinics.publicSlug, publicBooking: clinics.publicBooking }).from(clinics).where(eq(clinics.id, patient.clinicId)).limit(1);
+      const body = renderTemplate(step.detail || a.message || "Olá {paciente}!", { paciente: patient.name, clinica: clinic?.name ?? "", profissional: "", servico: "", data: "", hora: "", agendamento: clinicBookingUrl(clinic?.publicSlug, !!clinic?.publicBooking) });
       const convId = await ensureConversation(a.companyId, patient.clinicId, channel.id, { id: patient.id, name: patient.name, phone: patient.phone });
       if (!convId) return { kind: "message", label, result: "held", reason: "sem conversa", at };
+      // Janela de 24h do WhatsApp (§1.5): fora dela a Meta rejeita texto livre — só
+      // um modelo aprovado reabre a conversa. A nutrição por sequência atinge
+      // justamente contatos frios (janela fechada), então, igual ao disparo
+      // agendado (engine.runScheduledMessage), segura o passo em vez de mandar um
+      // texto que não seria entregue. "held" não reprocessa o passo (o run avança),
+      // então registra honestamente que não saiu, sem fingir envio.
+      const [conv] = await db
+        .select({ windowExpiresAt: waConversations.windowExpiresAt, platform: waConversations.platform })
+        .from(waConversations)
+        .where(eq(waConversations.id, convId))
+        .limit(1);
+      const windowClosed = !conv || (conv.platform === "whatsapp" && !(conv.windowExpiresAt != null && conv.windowExpiresAt.getTime() > now.getTime()));
+      if (windowClosed) return { kind: "message", label, result: "held", failCode: "window_closed", reason: "fora da janela de 24h do WhatsApp", at };
       const res = await providerSend({ mode: channel.mode, phoneNumberId: channel.phoneNumberId, toPhone: patient.phone, kind: "text", body });
       await db.insert(waMessages).values({ companyId: a.companyId, conversationId: convId, channelId: channel.id, direction: "out", kind: "text", body, providerMessageId: res.ok ? res.providerMessageId : null, status: res.ok ? "sent" : "failed", statusDetail: res.ok ? `Automação: ${a.name}` : res.error });
       await db.update(waConversations).set({ lastMessageAt: now, channelId: channel.id }).where(eq(waConversations.id, convId));
@@ -340,7 +386,28 @@ async function runStep(run: typeof automationRuns.$inferSelect, a: typeof automa
       ];
       const target = stages.find((s) => s.words.some((w) => want.includes(w)));
       if (!target) return { kind: "move_stage", label, result: "held", reason: "etapa não reconhecida", at };
-      await db.update(patients).set({ stage: target.key }).where(eq(patients.id, patient.id));
+      // Mantém o motivo da perda em sincronia com a etapa (§6.2), igual aos demais
+      // mutadores de patients.stage (setPatientStage/reorderPatients/doMoveStage):
+      // ao mover para uma etapa que NÃO é de perda, limpa o motivo para não
+      // contaminar o relatório de perdas e o 360 — um lead antes "perdido" e
+      // reativado pela nutrição não pode carregar o motivo antigo. Resolve o tipo
+      // da etapa de destino no funil do contato (ou no funil padrão da empresa).
+      let pipelineId = patient.pipelineId;
+      if (!pipelineId) {
+        const [dp] = await db.select({ id: pipelines.id }).from(pipelines).where(and(eq(pipelines.companyId, a.companyId), eq(pipelines.isDefault, true))).limit(1);
+        if (dp) pipelineId = dp.id;
+        else {
+          const [first] = await db.select({ id: pipelines.id }).from(pipelines).where(eq(pipelines.companyId, a.companyId)).orderBy(pipelines.sortOrder).limit(1);
+          pipelineId = first?.id ?? null;
+        }
+      }
+      let targetKind: string | null = null;
+      if (pipelineId) {
+        const [tgt] = await db.select({ kind: pipelineStages.kind }).from(pipelineStages).where(and(eq(pipelineStages.companyId, a.companyId), eq(pipelineStages.pipelineId, pipelineId), eq(pipelineStages.key, target.key))).limit(1);
+        targetKind = tgt?.kind ?? null;
+      }
+      const lossReason = targetKind === "lost" ? (patient.stage === target.key ? patient.lossReason ?? null : null) : null;
+      await db.update(patients).set({ stage: target.key, lossReason }).where(eq(patients.id, patient.id));
       return { kind: "move_stage", label, result: "moved", reason: String(target.key), at };
     }
 
@@ -355,6 +422,19 @@ async function runStep(run: typeof automationRuns.$inferSelect, a: typeof automa
         .where(and(eq(automations.companyId, a.companyId), eq(automations.status, "active"), sql`lower(${automations.name}) = ${name.toLowerCase()}`))
         .limit(1);
       if (!target) return { kind: "start_sequence", label, result: "held", reason: "sequência alvo não encontrada", at };
+      // Não encadeia a si mesma. O sourceKey por run (chain:${run.id}) impede uma
+      // MESMA execução de inscrever o alvo duas vezes, mas NÃO impede o alvo de
+      // iniciar a si próprio de novo: run1 inscreve run2, que inscreve run3... um
+      // loop sem fim de inscrições. Recusa o auto-encadeamento (o caso de loop óbvio).
+      if (target.id === a.id) return { kind: "start_sequence", label, result: "held", reason: "uma sequência não pode iniciar a si mesma", at };
+      // Evita inscrição duplicada e reduz ciclos A->B->A: se o contato já está numa
+      // execução em andamento do alvo, não cria outra em paralelo.
+      const [activeRun] = await db
+        .select({ id: automationRuns.id })
+        .from(automationRuns)
+        .where(and(eq(automationRuns.companyId, a.companyId), eq(automationRuns.automationId, target.id), eq(automationRuns.contactId, patient.id), eq(automationRuns.status, "running")))
+        .limit(1);
+      if (activeRun) return { kind: "start_sequence", label, result: "skipped", reason: "já em andamento no alvo", at };
       const created = await enroll(target, { patientId: patient.id, contactLabel: patient.name, clinicId: patient.clinicId, sourceKey: `chain:${run.id}` }, now);
       return { kind: "start_sequence", label, result: created ? "created" : "skipped", reason: created ? String(target.id) : "já iniciada", at };
     }
@@ -379,6 +459,40 @@ export async function processSequenceStep(job: typeof automationJobs.$inferSelec
   const [a] = await db.select().from(automations).where(eq(automations.id, run.automationId)).limit(1);
   if (!a) {
     await db.update(automationRuns).set({ status: "skipped", reason: "automação removida", updatedAt: now }).where(eq(automationRuns.id, run.id));
+    return "skipped";
+  }
+
+  // A automação parou enquanto o contato estava em andamento? Pausar/arquivar DEVE
+  // interromper as inscrições em curso — senão o motor seguiria enviando/avançando
+  // passos de uma automação que o usuário desligou (a UI promete que para). Só é
+  // verificada a EXISTÊNCIA antes; aqui também o estado.
+  if (a.status === "archived") {
+    // Arquivada = encerrada de vez: finaliza a inscrição, sem enviar nem avançar.
+    await db.update(automationRuns).set({ status: "skipped", reason: "automação arquivada", updatedAt: now }).where(eq(automationRuns.id, run.id));
+    return "skipped";
+  }
+  if (a.status !== "active") {
+    // Pausada = segura no passo atual (não envia, não avança) e reagenda uma
+    // reverificação periódica, para retomar sozinha de onde parou quando voltar a
+    // ativa. A chave por "balde" de hora garante uma reverificação por hora/por
+    // inscrição (não colide com a chave normal do passo `:${stepIndex}`).
+    const RECHECK_MS = 60 * 60 * 1000;
+    const bucket = Math.floor((now.getTime() + RECHECK_MS) / RECHECK_MS);
+    await db
+      .insert(automationJobs)
+      .values({
+        companyId: a.companyId,
+        clinicId: job.clinicId,
+        kind: "sequence.step",
+        runAt: new Date(bucket * RECHECK_MS),
+        dedupeKey: `sequence.step:${run.id}:${run.stepIndex}:hold:${bucket}`,
+        refType: "automation_run",
+        refId: run.id,
+        automationId: a.id,
+        payload: { runId: run.id, stepIndex: run.stepIndex },
+      })
+      .onConflictDoNothing({ target: [automationJobs.companyId, automationJobs.dedupeKey] });
+    await db.update(automationRuns).set({ position: "Pausada (aguardando reativar)", updatedAt: now }).where(eq(automationRuns.id, run.id));
     return "skipped";
   }
 

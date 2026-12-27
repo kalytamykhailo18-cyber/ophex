@@ -1,8 +1,10 @@
 import "server-only";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { teams, teamMembers, users, clinics } from "@/db/schema";
+import { teams, teamMembers, users, clinics, whatsappChannels, waConversations } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth";
+
+export type TeamUsage = { numbers: number; conversations: number };
 
 export type TeamMemberLite = { id: string; name: string; role: string };
 export type TeamListItem = {
@@ -69,6 +71,36 @@ export async function listTeams(user: CurrentUser): Promise<TeamListItem[]> {
     forDistribution: t.forDistribution,
     members: byTeam.get(t.id) ?? [],
   }));
+}
+
+// O que depende de cada equipe, para que excluir não quebre roteamento em
+// silêncio: quantos números de WhatsApp roteiam para ela (horário comercial ou
+// fora dele) e quantas conversas estão atribuídas a ela. Mapa teamId -> uso.
+export async function teamUsage(user: CurrentUser): Promise<Map<string, TeamUsage>> {
+  const nums = await db
+    .select({ b: whatsappChannels.businessTeamId, a: whatsappChannels.afterTeamId })
+    .from(whatsappChannels)
+    .where(eq(whatsappChannels.companyId, user.companyId));
+  const convs = await db
+    .select({ t: waConversations.assignedTeamId, n: sql<number>`count(*)::int` })
+    .from(waConversations)
+    .where(and(eq(waConversations.companyId, user.companyId), isNotNull(waConversations.assignedTeamId)))
+    .groupBy(waConversations.assignedTeamId);
+
+  const m = new Map<string, TeamUsage>();
+  const cell = (id: string | null): TeamUsage | null => {
+    if (!id) return null;
+    let cur = m.get(id);
+    if (!cur) { cur = { numbers: 0, conversations: 0 }; m.set(id, cur); }
+    return cur;
+  };
+  for (const r of nums) {
+    const cb = cell(r.b);
+    if (cb) cb.numbers += 1;
+    if (r.a && r.a !== r.b) { const ca = cell(r.a); if (ca) ca.numbers += 1; } // mesmo número não conta duas vezes
+  }
+  for (const r of convs) { const c = cell(r.t); if (c) c.conversations += r.n; }
+  return m;
 }
 
 // Pessoas ativas da empresa que podem compor uma equipe (o pool do editor).

@@ -1,8 +1,9 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useId, useRef, useState } from "react";
 import { mergePatients, type PatientState } from "@/lib/actions/patients";
-import { IconCheck } from "@/components/icons";
+import { useToast } from "@/components/ui/Toast";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 // Merge a duplicate contact into this one (the survivor). The duplicate's whole
 // history moves here and the duplicate record is removed. Management only.
@@ -10,14 +11,36 @@ export default function MergePanel({
   survivorId,
   survivorName,
   candidates,
+  intro,
+  preselectFirst = false,
 }: {
   survivorId: string;
   survivorName: string;
   candidates: { id: string; name: string }[];
+  // Rótulo do seletor (o indicador de duplicados usa um texto próprio).
+  intro?: string;
+  // Já seleciona o primeiro candidato (usado pelo indicador de possíveis
+  // duplicados, onde a lista já é a sugestão de quem parece ser a mesma pessoa).
+  preselectFirst?: boolean;
 }) {
   const [state, action, pending] = useActionState<PatientState, FormData>(mergePatients, undefined);
   const [confirming, setConfirming] = useState(false);
-  const [dupId, setDupId] = useState("");
+  const [dupId, setDupId] = useState(preselectFirst && candidates[0] ? candidates[0].id : "");
+  const selectId = useId();
+  const toast = useToast();
+  const lastShown = useRef<PatientState>(undefined);
+
+  useEffect(() => {
+    if (!state || state === lastShown.current) return;
+    lastShown.current = state;
+    if (state.ok) {
+      toast.success("Contatos mesclados.");
+      setConfirming(false);
+      setDupId("");
+    } else if (state.error) {
+      toast.error(state.error);
+    }
+  }, [state, toast]);
 
   const dupName = candidates.find((c) => c.id === dupId)?.name ?? "";
 
@@ -30,9 +53,9 @@ export default function MergePanel({
       <input type="hidden" name="survivorId" value={survivorId} />
       <input type="hidden" name="duplicateId" value={dupId} />
       <div>
-        <label htmlFor="merge-dup" className="label">Mesclar um duplicado neste contato</label>
+        <label htmlFor={selectId} className="label">{intro ?? "Mesclar um duplicado neste contato"}</label>
         <select
-          id="merge-dup"
+          id={selectId}
           value={dupId}
           onChange={(e) => {
             setDupId(e.target.value);
@@ -47,13 +70,6 @@ export default function MergePanel({
         </select>
       </div>
 
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
-      {state?.ok ? (
-        <p className="flex items-center gap-1.5 rounded-lg bg-success-50 px-3 py-2 text-sm text-success">
-          <IconCheck className="h-4 w-4" /> Contatos mesclados.
-        </p>
-      ) : null}
-
       {dupId && !confirming ? (
         <button type="button" onClick={() => setConfirming(true)} className="btn btn-sm btn-outline">
           Mesclar...
@@ -67,9 +83,7 @@ export default function MergePanel({
             para este contato e o registro de {dupName} é removido. Esta ação não pode ser desfeita.
           </p>
           <div className="mt-2 flex gap-2">
-            <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
-              {pending ? "Mesclando..." : "Confirmar mesclagem"}
-            </button>
+            <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Mesclando...">Confirmar mesclagem</SubmitButton>
             <button type="button" onClick={() => setConfirming(false)} disabled={pending} className="btn btn-sm btn-outline">
               Cancelar
             </button>

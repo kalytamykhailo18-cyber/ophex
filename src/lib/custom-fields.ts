@@ -56,9 +56,21 @@ export function validateValue(field: CustomField, raw: string): { ok: true; valu
       // Guarda em centavos para casar com o resto do sistema.
       return { ok: true, value: String(Math.round(parseFloat(n) * 100)) };
     }
-    case "date":
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(new Date(v).getTime())) return { ok: false, error: `"${field.label}" precisa ser uma data válida.` };
+    case "date": {
+      // O shape YYYY-MM-DD não basta: new Date("2026-02-30") NÃO é NaN — rola para
+      // 02/03 e o valor impossível seria aceito e guardado literalmente, divergindo
+      // do que formatValue mostra (new Date rola de novo na exibição). Valida o
+      // calendário com round-trip em UTC (mesmo critério de import.ts normDate):
+      // rejeita 31/04, 29/02 em ano não bissexto, mês 00/13, etc.
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+      if (!m) return { ok: false, error: `"${field.label}" precisa ser uma data válida.` };
+      const y = +m[1], mo = +m[2], d = +m[3];
+      const dt = new Date(Date.UTC(y, mo - 1, d));
+      if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
+        return { ok: false, error: `"${field.label}" precisa ser uma data válida.` };
+      }
       return { ok: true, value: v };
+    }
     case "phone":
       if (v.replace(/\D/g, "").length < 8) return { ok: false, error: `"${field.label}" precisa ser um telefone válido.` };
       return { ok: true, value: v };

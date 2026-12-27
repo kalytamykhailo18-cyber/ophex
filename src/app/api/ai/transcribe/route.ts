@@ -3,6 +3,30 @@ import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
 import { transcribe, aiConfigured, AiNotConfigured } from "@/lib/ai";
+import { rateLimit } from "@/lib/rate-limit";
+
+// Teto de tamanho do áudio enviado para transcrição. Sem isto, o arquivo é lido
+// inteiro em memória (file.arrayBuffer) e repassado para a API paga de IA: um
+// usuário autenticado poderia subir um arquivo enorme e pressionar a memória do
+// servidor e/ou gerar custo de IA sem limite. 25 MB é o teto típico de serviços
+// de transcrição (ex. Whisper) e cobre com folga uma consulta gravada.
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+
+// Nome de arquivo com extensão de áudio válida para a STT (aceita flac/m4a/mp3/mp4/
+// mpeg/ogg/wav/webm). Usa a extensão do arquivo enviado quando conhecida; senão a
+// deriva do content-type; por fim cai em webm.
+function transcribeFilename(name: string | null, type: string): string {
+  const fromName = name && /\.(webm|ogg|oga|mp3|mpeg|mpga|mp4|m4a|wav|flac)$/i.exec(name)?.[1];
+  const t = type.toLowerCase();
+  const ext = (fromName && fromName.toLowerCase())
+    || (t.includes("mp4") || t.includes("m4a") || t.includes("aac") ? "mp4"
+      : t.includes("ogg") ? "ogg"
+      : t.includes("mpeg") || t.includes("mp3") ? "mp3"
+      : t.includes("wav") ? "wav"
+      : t.includes("flac") ? "flac"
+      : "webm");
+  return `consulta.${ext}`;
+}
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
@@ -18,14 +42,49 @@ export async function POST(req: Request) {
   }
   if (!aiConfigured()) return NextResponse.json({ configured: false }, { status: 200 });
 
+  // Teto por usuário: cada transcrição bufferiza até 25 MB e chama uma API de IA
+  // PAGA. O limite de tamanho barra um arquivo gigante, mas não o volume de
+  // chamadas — um laço de retry no cliente ou uma conta abusiva geraria custo de
+  // IA sem teto. 20 por 5 min por usuário é folgado para uma consulta real (o
+  // médico grava uns poucos trechos) e corta disparada de custo. Keyed por user.id
+  // (autenticado), depois do auth/cap para só contar usuários legítimos.
+  const rl = rateLimit(`transcribe:${user.id}`, 20, 5 * 60_000);
+  if (!rl.ok) {
+    return NextResponse.json(
+      { error: "Muitas transcrições em pouco tempo. Aguarde um instante e tente novamente." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } },
+    );
+  }
+
+  // Rejeição barata antes de bufferizar o corpo, quando o cliente informa o tamanho.
+  const declaredLen = Number(req.headers.get("content-length") ?? 0);
+  if (declaredLen > MAX_AUDIO_BYTES) {
+    return NextResponse.json({ error: "Áudio muito grande (máx. 25 MB)." }, { status: 413 });
+  }
+
   const form = await req.formData().catch(() => null);
   const file = form?.get("audio");
   if (!(file instanceof Blob)) {
     return NextResponse.json({ error: "Áudio ausente." }, { status: 400 });
   }
+  // Checagem confiável (o content-length pode faltar ou mentir): o tamanho real
+  // do arquivo recebido manda, inclusive para rejeitar áudio vazio.
+  if (file.size === 0) {
+    return NextResponse.json({ error: "Áudio ausente." }, { status: 400 });
+  }
+  if (file.size > MAX_AUDIO_BYTES) {
+    return NextResponse.json({ error: "Áudio muito grande (máx. 25 MB)." }, { status: 413 });
+  }
   const buf = Buffer.from(await file.arrayBuffer());
+  // A API de transcrição detecta o formato pela extensão/conteúdo. Honra o nome e o
+  // tipo REAIS do arquivo enviado (o cliente agora manda o container certo, mp4 no
+  // Safari) em vez de fixar .webm — rotular bytes mp4 como webm faz a STT falhar.
+  const filename = transcribeFilename(
+    file instanceof File ? file.name : null,
+    file.type || "",
+  );
   try {
-    const text = await transcribe(buf, "consulta.webm");
+    const text = await transcribe(buf, filename);
     return NextResponse.json({ configured: true, text });
   } catch (e) {
     if (e instanceof AiNotConfigured) return NextResponse.json({ configured: false });

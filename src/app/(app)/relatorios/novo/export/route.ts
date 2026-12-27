@@ -1,4 +1,5 @@
 import { getCurrentUser } from "@/lib/auth";
+import { csvCell } from "@/lib/csv";
 import { logAudit } from "@/lib/audit";
 import { canBuild, normalizeConfig, subjectByKey } from "@/lib/report-builder";
 import { runReport } from "@/lib/report-builder-server";
@@ -37,7 +38,6 @@ export async function GET(req: Request) {
   if (!result.ok) return new Response("Não foi possível montar o relatório.", { status: 400 });
 
   const fmt = (n: number) => (result.currency ? brl(n) : String(n));
-  const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [];
   lines.push([`${subject.label} — ${result.metricLabel}`, rangeLabel(config.range)].map(csvCell).join(";"));
   lines.push([result.groupLabel ?? "Total", result.metricLabel].map(csvCell).join(";"));
@@ -51,6 +51,6 @@ export async function GET(req: Request) {
   const csv = "﻿" + lines.join("\r\n");
   return new Response(csv, {
     status: 200,
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="relatorio.csv"' },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="relatorio.csv"' },
   });
 }

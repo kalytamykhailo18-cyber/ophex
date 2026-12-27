@@ -1,4 +1,5 @@
 import { getCurrentUser } from "@/lib/auth";
+import { csvCell } from "@/lib/csv";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
 import { rangeToDates, rangeLabel, isRange } from "@/lib/reports";
@@ -45,7 +46,6 @@ export async function GET(req: Request) {
     customFieldKey: cfField?.key ?? null,
   });
 
-  const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [];
   lines.push(["Seção", "Item", "Valor"].map(csvCell).join(";"));
   lines.push(["Funil", selected.name, ""].map(csvCell).join(";"));
@@ -63,6 +63,6 @@ export async function GET(req: Request) {
   const csv = "﻿" + lines.join("\r\n");
   return new Response(csv, {
     status: 200,
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="funil-comercial.csv"' },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="funil-comercial.csv"' },
   });
 }

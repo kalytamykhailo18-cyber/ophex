@@ -7,6 +7,7 @@ import { aiConversations, knowledgeCollections, knowledgeSources } from "@/db/sc
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { scanSensitive } from "@/lib/knowledge";
+import { atKnowledgeSourceCap } from "@/lib/entitlements";
 import type { CurrentUser } from "@/lib/auth";
 
 const AI = "ai.view" as const;
@@ -35,10 +36,17 @@ export async function flagConversation(formData: FormData): Promise<void> {
   const conv = await loadConversation(user, id);
   if (!conv) return;
 
-  await db
+  // Só sinaliza na transição real false->true (and + eq(flagged,false) + RETURNING).
+  // Sem o gate, o duplo-clique/POST repetido reescrevia flaggedBy/flaggedByName/
+  // flaggedAt com um novo carimbo (perdendo quem/quando sinalizou de verdade) e
+  // gravava um 2o evento "sinalizou para revisão" na auditoria. O perdedor casa 0
+  // linhas e sai sem auditar.
+  const flagged = await db
     .update(aiConversations)
     .set({ flagged: true, flagNote: note || null, flaggedBy: user.id, flaggedByName: user.name, flaggedAt: new Date() })
-    .where(eq(aiConversations.id, id));
+    .where(and(eq(aiConversations.id, id), tenantFilter(user, aiConversations.companyId, aiConversations.clinicId), eq(aiConversations.flagged, false)))
+    .returning({ id: aiConversations.id });
+  if (!flagged[0]) return;
   await logAudit(audit(user), {
     action: "ai.conversation.flag",
     targetType: "ai_conversation",
@@ -57,10 +65,16 @@ export async function unflagConversation(formData: FormData): Promise<void> {
   const conv = await loadConversation(user, id);
   if (!conv) return;
 
-  await db
+  // Só remove a sinalização na transição real true->false (eq(flagged,true) +
+  // RETURNING). Sem o gate, remover a sinalização de uma conversa que já não estava
+  // sinalizada gravava um "removeu a sinalização" falso na auditoria. Perdedor sai
+  // sem auditar.
+  const unflagged = await db
     .update(aiConversations)
     .set({ flagged: false, flagNote: null, flaggedBy: null, flaggedByName: null, flaggedAt: null })
-    .where(eq(aiConversations.id, id));
+    .where(and(eq(aiConversations.id, id), tenantFilter(user, aiConversations.companyId, aiConversations.clinicId), eq(aiConversations.flagged, true)))
+    .returning({ id: aiConversations.id });
+  if (!unflagged[0]) return;
   await logAudit(audit(user), {
     action: "ai.conversation.unflag",
     targetType: "ai_conversation",
@@ -92,27 +106,51 @@ export async function createFaqFromConversation(formData: FormData): Promise<voi
     .limit(1);
   if (!col) return;
 
+  // Mesmo teto de fontes do plano que o construtor da base aplica (addFaqSource et
+  // al.): criar uma FAQ a partir de uma conversa não pode burlar o limite — sem
+  // isto, o atalho "pergunta sem resposta → FAQ" era um caminho sem gate. Checa
+  // ANTES do claim atômico para não marcar a conversa como resolvida ao recusar.
+  if (await atKnowledgeSourceCap(user.companyId)) return;
+
   const question = conv.unansweredQuestion;
   const content = `${question}\n${answer}`;
   const scan = scanSensitive(content);
-  const [created] = await db
-    .insert(knowledgeSources)
-    .values({
-      companyId: user.companyId,
-      collectionId,
-      type: "faq",
-      title: question,
-      question,
-      answer,
-      content,
-      status: "processing",
-      sensitiveFlagged: scan.flagged,
-      createdBy: user.id,
-    })
-    .returning({ id: knowledgeSources.id });
 
-  await db.update(aiConversations).set({ resolvedToKnowledge: true }).where(eq(aiConversations.id, id));
+  // Reivindica a conversa como "resolvida em conhecimento" + insere a FAQ na MESMA
+  // transação. O claim atômico (resolvedToKnowledge false->true + RETURNING) impede o
+  // duplo-clique de criar DUAS FAQs idênticas (o perdedor casa 0 linhas). Mas o claim
+  // e o insert precisam ser atômicos: se ficassem em statements separados e o insert
+  // falhasse, a conversa ficaria marcada como resolvida (sumindo da lista de to-do)
+  // SEM nenhuma FAQ criada — a pergunta sem resposta se perderia do laço medir->melhorar.
+  // Na transação, um insert que falha desfaz o claim e a conversa volta a ser retentável.
+  let createdId: string | null = null;
+  await db.transaction(async (tx) => {
+    const claimed = await tx
+      .update(aiConversations)
+      .set({ resolvedToKnowledge: true })
+      .where(and(eq(aiConversations.id, id), eq(aiConversations.resolvedToKnowledge, false)))
+      .returning({ id: aiConversations.id });
+    if (!claimed[0]) return; // perdedor do duplo-clique (ou já resolvida): não insere
+    const [created] = await tx
+      .insert(knowledgeSources)
+      .values({
+        companyId: user.companyId,
+        collectionId,
+        type: "faq",
+        title: question,
+        question,
+        answer,
+        content,
+        status: "processing",
+        sensitiveFlagged: scan.flagged,
+        createdBy: user.id,
+      })
+      .returning({ id: knowledgeSources.id });
+    createdId = created.id;
+  });
+  if (!createdId) return; // nada reivindicado/criado
 
+  const created = { id: createdId };
   await logAudit(audit(user), {
     action: "ai.conversation.to_knowledge",
     targetType: "kb_source",

@@ -12,6 +12,8 @@ import {
   waMessages,
 } from "@/db/schema";
 import { tenantFilter, type TenantScope } from "@/lib/guard";
+import { likeContains } from "@/lib/sql-like";
+import { spOffsetMinutes } from "@/lib/tz";
 import { pickFlow, has, CLINICAL, COMPLAINT, URGENCY } from "@/lib/ai/agent-plan";
 
 /**
@@ -81,9 +83,9 @@ export async function copilotSearch(
     conds.push(ilike(patients.document, `%${digits}%`));
   }
   // Cada termo pode casar no nome.
-  for (const t of terms) conds.push(ilike(patients.name, `%${t}%`));
+  for (const t of terms) conds.push(ilike(patients.name, likeContains(t)));
   // Fallback: a consulta inteira como nome (ex.: "maria silva").
-  if (conds.length === 0) conds.push(ilike(patients.name, `%${query}%`));
+  if (conds.length === 0) conds.push(ilike(patients.name, likeContains(query)));
 
   const where = and(
     tenantFilter(scope, patients.companyId, patients.clinicId),
@@ -161,9 +163,19 @@ export type CopilotNextAction = {
   dueHint?: string | null;
 };
 
+// Para INSTANTES reais (createdAt/dueAt/happenedAt — o processo roda em UTC):
+// renderiza no fuso da clínica (Brasília).
 function fmtDate(d: Date): string {
   return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }).format(d);
 }
+// Para o startsAt de consulta, que é FLUTUANTE (parede SP guardada como UTC): mostra
+// os dígitos UTC crus, igual à agenda e aos lembretes. Aplicar o fuso SP aqui (como
+// fmtDate) adiantava o horário em 3h (09:00 aparecia 06:00 na sugestão ao atendente).
+function fmtDateFloating(d: Date): string {
+  return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }).format(d);
+}
+// Instante UTC real de um startsAt flutuante, para cálculos de prazo contra o now real.
+const toRealUtc = (floating: Date) => new Date(floating.getTime() - spOffsetMinutes(floating) * 60000);
 
 export async function copilotNextAction(scope: TenantScope, patientId: string): Promise<CopilotNextAction | null> {
   const pat = await db
@@ -177,6 +189,10 @@ export async function copilotNextAction(scope: TenantScope, patientId: string): 
   }
 
   const now = new Date();
+  // "now" no espaço flutuante (= now - 3h) para comparar com o startsAt flutuante:
+  // uma consulta é futura quando seu instante REAL >= now. Sem isto, uma consulta
+  // que começa nas próximas ~3h reais era descartada da sugestão.
+  const nowFloat = new Date(now.getTime() + spOffsetMinutes(now) * 60000);
   // Próxima consulta futura não cancelada.
   const upcoming = await db
     .select({ id: appointments.id, startsAt: appointments.startsAt, status: appointments.status })
@@ -184,7 +200,7 @@ export async function copilotNextAction(scope: TenantScope, patientId: string): 
     .where(and(
       eq(appointments.patientId, patientId),
       tenantFilter(scope, appointments.companyId, appointments.clinicId),
-      gte(appointments.startsAt, now),
+      gte(appointments.startsAt, nowFloat),
       sql`${appointments.status} not in ('canceled','no_show')`,
     ))
     .orderBy(appointments.startsAt)
@@ -205,18 +221,18 @@ export async function copilotNextAction(scope: TenantScope, patientId: string): 
   // Regras determinísticas, em ordem de prioridade.
   if (upcoming[0]) {
     const appt = upcoming[0];
-    const hoursTo = (appt.startsAt.getTime() - now.getTime()) / 3600000;
+    const hoursTo = (toRealUtc(appt.startsAt).getTime() - now.getTime()) / 3600000;
     if (appt.status === "scheduled" && hoursTo <= 48) {
       return {
-        action: `Confirmar a consulta de ${fmtDate(appt.startsAt)}`,
+        action: `Confirmar a consulta de ${fmtDateFloating(appt.startsAt)}`,
         rationale: "Há uma consulta agendada ainda não confirmada nas próximas 48h.",
-        dueHint: fmtDate(appt.startsAt),
+        dueHint: fmtDateFloating(appt.startsAt),
       };
     }
     return {
-      action: `Preparar a consulta de ${fmtDate(appt.startsAt)}`,
+      action: `Preparar a consulta de ${fmtDateFloating(appt.startsAt)}`,
       rationale: `Consulta ${appt.status === "confirmed" ? "confirmada" : "agendada"} à frente; nada urgente agora.`,
-      dueHint: fmtDate(appt.startsAt),
+      dueHint: fmtDateFloating(appt.startsAt),
     };
   }
 
@@ -322,10 +338,14 @@ export async function copilotSuggestReplyFromConversation(
   scope: TenantScope,
   conversationId: string,
 ): Promise<CopilotSuggestion | null> {
+  // Escopo por empresa além do conversationId: a função recebe `scope` e, como
+  // todas as outras leituras deste arquivo, isola o inquilino — assim nunca lê
+  // mensagens de outra empresa mesmo se um chamador passar um id não validado
+  // (defesa em profundidade; hoje o único chamador já confere a posse).
   const msgs = await db
     .select({ direction: waMessages.direction, body: waMessages.body })
     .from(waMessages)
-    .where(eq(waMessages.conversationId, conversationId))
+    .where(and(eq(waMessages.conversationId, conversationId), eq(waMessages.companyId, scope.companyId)))
     .orderBy(desc(waMessages.createdAt))
     .limit(20);
   if (msgs.length === 0) return null;

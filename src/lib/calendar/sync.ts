@@ -2,6 +2,17 @@ import "server-only";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { integrations, appointments, timeBlocks, users } from "@/db/schema";
+import { spOffsetMinutes } from "@/lib/tz";
+
+// O Google entrega instantes absolutos (ISO com offset/Z). Já os bloqueios e as
+// consultas do Ophex guardam o horário de PAREDE da clínica como se fosse UTC
+// (floating): um bloqueio manual "09:00" é gravado 09:00Z e a agenda o mostra às
+// 09:00 (render sem timeZone, processo UTC). Sem converter, um evento do Google às
+// 09:00 (SP) = 12:00Z entraria como bloqueio às 12:00 na agenda — 3h errado,
+// bloqueando a vaga errada. Converte o instante para o horário de parede SP-como-UTC
+// (= o mesmo valor que spOffsetMinutes usa internamente), alinhando com a convenção
+// dos bloqueios manuais e das consultas.
+const toClinicFloating = (d: Date) => new Date(d.getTime() + spOffsetMinutes(d) * 60000);
 
 // Fase 7 §1.4 — sincronização de agenda com o Google Agenda do profissional, nos
 // dois sentidos. Saída: uma consulta criada/remarcada no Ophex vira um evento na
@@ -39,6 +50,31 @@ export async function syncAppointmentToCalendar(companyId: string, appointmentId
         .set({ externalEventId: `ophex-${appt.id}` })
         .where(eq(appointments.id, appt.id));
     }
+  } catch {
+    // silencioso: a sincronização é um extra; a agenda interna continua a fonte da verdade.
+  }
+}
+
+// Remove o espelho da consulta na agenda do profissional quando ela é CANCELADA
+// (o horário volta a ficar livre). Idempotente e best-effort: desfaz o vínculo
+// externalEventId (no push real, emitiria um DELETE do evento na Calendar API).
+// Sem isto, uma consulta cancelada continuaria espelhada e ocupando o horário na
+// agenda do Google — paridade de efeito colateral com a criação/remarcação, que
+// já espelham. A agenda interna segue a fonte da verdade; por isso é silencioso.
+export async function removeAppointmentFromCalendar(companyId: string, appointmentId: string): Promise<void> {
+  try {
+    if (!(await calendarConnected(companyId))) return;
+    const rows = await db
+      .select({ id: appointments.id, externalEventId: appointments.externalEventId })
+      .from(appointments)
+      .where(and(eq(appointments.id, appointmentId), eq(appointments.companyId, companyId)))
+      .limit(1);
+    const appt = rows[0];
+    if (!appt || !appt.externalEventId) return;
+    await db
+      .update(appointments)
+      .set({ externalEventId: null })
+      .where(eq(appointments.id, appt.id));
   } catch {
     // silencioso: a sincronização é um extra; a agenda interna continua a fonte da verdade.
   }
@@ -90,9 +126,11 @@ export async function handleCalendarPayload(
       continue;
     }
 
-    const start = ev.startsAt ? new Date(ev.startsAt) : null;
-    const end = ev.endsAt ? new Date(ev.endsAt) : null;
-    if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
+    const startInstant = ev.startsAt ? new Date(ev.startsAt) : null;
+    const endInstant = ev.endsAt ? new Date(ev.endsAt) : null;
+    if (!startInstant || !endInstant || Number.isNaN(startInstant.getTime()) || Number.isNaN(endInstant.getTime())) continue;
+    const start = toClinicFloating(startInstant);
+    const end = toClinicFloating(endInstant);
 
     const values = {
       companyId,

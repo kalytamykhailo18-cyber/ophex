@@ -98,7 +98,17 @@ export async function captureRecordingConsent(formData: FormData): Promise<void>
   const { user, enc } = await requireAuthorDraft(String(formData.get("encounterId") ?? ""));
   if (enc.status !== "draft") return;
   const draft = await getOrCreateDraft(user, enc);
-  await db.update(encounterAiDrafts).set({ consentCaptured: true, updatedAt: new Date() }).where(eq(encounterAiDrafts.id, draft.id));
+  // So registra (e audita) na transicao real false->true (eq consentCaptured false +
+  // RETURNING): consentimento de gravacao/transcricao e um evento de conformidade. Sem
+  // o gate, um re-clique/POST repetido gravava uma SEGUNDA trilha "Registrou o
+  // consentimento..." sobre um consentimento ja capturado - um registro LGPD falso/
+  // duplicado. Espelha confirmSensitive (knowledge) e sendExternalReferral.
+  const captured = await db
+    .update(encounterAiDrafts)
+    .set({ consentCaptured: true, updatedAt: new Date() })
+    .where(and(eq(encounterAiDrafts.id, draft.id), eq(encounterAiDrafts.consentCaptured, false)))
+    .returning({ id: encounterAiDrafts.id });
+  if (!captured[0]) { revalidate(enc.patientId, enc.id); return; }
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "ai.assist.consent", targetType: "patient", targetId: enc.patientId, targetLabel: enc.id.slice(0, 8), detail: "Registrou o consentimento do paciente para gravação/transcrição" },
@@ -158,17 +168,58 @@ export async function acceptAiDraft(formData: FormData): Promise<void> {
     if (!b) return existing;
     return a ? `${a}\n${b}` : b;
   };
-  await db
-    .update(encounters)
-    .set({
-      subjective: merge(enc.subjective, draft.draftSubjective),
-      objective: merge(enc.objective, draft.draftObjective),
-      assessment: merge(enc.assessment, draft.draftAssessment),
-      plan: merge(enc.plan, draft.draftPlan),
-      updatedAt: new Date(),
-    })
-    .where(eq(encounters.id, enc.id));
-  await db.update(encounterAiDrafts).set({ status: "accepted", acceptedAt: new Date(), updatedAt: new Date() }).where(eq(encounterAiDrafts.id, draft.id));
+  // Mescla na MESMA transação, sob a trava da linha do atendimento (FOR UPDATE),
+  // relendo o texto ATUAL das seções. A ORDEM importa: trava + relê o status do
+  // atendimento ANTES de reivindicar o rascunho, para nunca precisar "reverter" um
+  // claim. Antes o código reivindicava o rascunho (ready->accepted) e, se o
+  // atendimento tivesse saído de "draft" na janela, dava um `return` cru dentro da
+  // transação achando que revertia — mas em Drizzle/pg um return NORMAL COMITA
+  // (só um throw dá rollback), então o rascunho ficava "accepted" sem o conteúdo
+  // entrar no prontuário: conteúdo clínico silenciosamente perdido e rascunho preso
+  // (não é mais "ready", não dá para re-aceitar). Reordenado, as três proteções
+  // seguem valendo:
+  //  - assinatura em paralelo: se o atendimento não está mais em "draft" quando
+  //    pegamos a trava, saímos ANTES de reivindicar — o rascunho continua "ready"
+  //    (honesto e re-tentável);
+  //  - duplo-clique: o claim segue condicional (status "ready"); o 2o aceite, já sob
+  //    a trava do atendimento, casa 0 linhas e sai — o texto da IA nunca é apendado
+  //    duas vezes;
+  //  - autosave manual concorrente (saveEncounterDraft grava as mesmas colunas SOAP):
+  //    a trava + releitura garantem apêndice ao texto atual do médico, nunca sobre
+  //    uma base obsoleta.
+  let merged = false;
+  await db.transaction(async (tx) => {
+    const [cur] = await tx
+      .select({
+        status: encounters.status,
+        subjective: encounters.subjective,
+        objective: encounters.objective,
+        assessment: encounters.assessment,
+        plan: encounters.plan,
+      })
+      .from(encounters)
+      .where(eq(encounters.id, enc.id))
+      .for("update");
+    if (!cur || cur.status !== "draft") return; // nada reivindicado ainda: sair é no-op
+    const claimed = await tx
+      .update(encounterAiDrafts)
+      .set({ status: "accepted", acceptedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(encounterAiDrafts.id, draft.id), eq(encounterAiDrafts.status, "ready")))
+      .returning({ id: encounterAiDrafts.id });
+    if (!claimed[0]) return; // outro aceite já reivindicou: no-op (sem mudar o atendimento)
+    await tx
+      .update(encounters)
+      .set({
+        subjective: merge(cur.subjective, draft.draftSubjective),
+        objective: merge(cur.objective, draft.draftObjective),
+        assessment: merge(cur.assessment, draft.draftAssessment),
+        plan: merge(cur.plan, draft.draftPlan),
+        updatedAt: new Date(),
+      })
+      .where(eq(encounters.id, enc.id));
+    merged = true;
+  });
+  if (!merged) return;
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "ai.assist.accept", targetType: "patient", targetId: enc.patientId, targetLabel: enc.id.slice(0, 8), detail: "Aceitou o rascunho de IA no atendimento (assinatura segue manual, atribuída ao médico)" },
@@ -271,19 +322,28 @@ export async function sendDocumentToPatientAction(documentId: string, patientId:
 
   // Portão passou: envia pelo mesmo caminho do inbox, se houver uma conversa.
   let sent = false;
+  // Motivo honesto quando o portão passou mas a entrega NÃO aconteceu. A trilha de
+  // auditoria não pode afirmar "liberado ao paciente" se nada saiu: sem conversa de
+  // WhatsApp ativa, sem telefone, canal indisponível ou falha do provedor, o
+  // documento foi AUTORIZADO (permissão+consentimento conferidos) mas não entregue.
+  let notSentReason: string | null = "sem conversa de WhatsApp ativa com o paciente";
   const [conv] = await db
     .select({ id: waConversations.id, channelId: waConversations.channelId })
     .from(waConversations)
     .where(and(eq(waConversations.patientId, pat.id), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
     .orderBy(desc(waConversations.lastMessageAt))
     .limit(1);
+  if (!pat.phone) notSentReason = "o contato não tem telefone cadastrado";
+  else if (!conv) notSentReason = "sem conversa de WhatsApp ativa com o paciente";
   if (conv && pat.phone) {
     const [ch] = await db
       .select({ id: whatsappChannels.id, mode: whatsappChannels.mode, phoneNumberId: whatsappChannels.phoneNumberId })
       .from(whatsappChannels)
       .where(and(eq(whatsappChannels.id, conv.channelId ?? ""), tenantFilter(user, whatsappChannels.companyId, whatsappChannels.clinicId)))
       .limit(1);
-    if (ch) {
+    if (!ch) {
+      notSentReason = "canal de WhatsApp indisponível";
+    } else {
       const r = await providerSend({ mode: ch.mode, phoneNumberId: ch.phoneNumberId, toPhone: pat.phone, kind: "media", body: doc.fileName, fileName: doc.fileName, mediaType: doc.kind });
       await db.insert(waMessages).values({
         companyId: user.companyId,
@@ -298,13 +358,18 @@ export async function sendDocumentToPatientAction(documentId: string, patientId:
         statusDetail: r.ok ? null : r.error,
       });
       sent = r.ok;
+      notSentReason = r.ok ? null : `falha no envio pelo WhatsApp: ${r.error}`;
       await db.update(waConversations).set({ lastMessageAt: new Date() }).where(eq(waConversations.id, conv.id));
     }
   }
 
+  // Auditoria honesta: só registra entrega quando o documento realmente saiu; caso
+  // contrário registra a liberação (autorização) com o motivo de não ter sido enviado.
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
-    { action: "ai.document.send", targetType: "patient", targetId: pat.id, targetLabel: doc.fileName, detail: "Documento liberado ao paciente (permissão e consentimento conferidos)" },
+    sent
+      ? { action: "ai.document.send", targetType: "patient", targetId: pat.id, targetLabel: doc.fileName, detail: "Documento enviado ao paciente (permissão e consentimento conferidos)" }
+      : { action: "ai.document.send", targetType: "patient", targetId: pat.id, targetLabel: doc.fileName, detail: `Documento liberado (permissão e consentimento conferidos), mas não enviado: ${notSentReason}` },
   );
   return { ok: true, sent };
 }

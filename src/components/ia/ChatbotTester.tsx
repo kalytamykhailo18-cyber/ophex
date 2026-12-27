@@ -78,7 +78,7 @@ export default function ChatbotTester({ nodes, startNodeId, fallback }: { nodes:
         <span className="text-xs font-semibold text-ink">Testar fluxo (sem efeito real)</span>
         <button type="button" onClick={reset} className="text-xs text-faint hover:text-ink">Reiniciar</button>
       </div>
-      <div className="min-h-40 flex-1 space-y-2 overflow-y-auto rounded-lg border border-line bg-surface-2 p-3">
+      <div aria-live="polite" className="min-h-40 flex-1 space-y-2 overflow-y-auto rounded-lg border border-line bg-surface-2 p-3">
         {steps.map((s, i) => (
           <div key={i} className={s.from === "patient" ? "text-right" : "text-left"}>
             <div className={`inline-block max-w-[85%] whitespace-pre-wrap rounded-xl px-3 py-2 text-sm ${s.from === "patient" ? "bg-brand-600 text-white" : "border border-line bg-white text-ink"}`}>{s.text}</div>
@@ -95,7 +95,7 @@ export default function ChatbotTester({ nodes, startNodeId, fallback }: { nodes:
         {ended ? <p className="pt-1 text-center text-xs text-faint">Fim do caminho. Reinicie para testar outro.</p> : null}
       </div>
       <div className="mt-2 flex items-center gap-2">
-        <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") sendFree(); }} placeholder="Digitar algo fora do menu…" className="input input-sm flex-1" />
+        <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") sendFree(); }} placeholder="Digitar algo fora do menu…" aria-label="Mensagem fora do menu para testar o fallback" className="input input-sm flex-1" />
         <button type="button" onClick={sendFree} className="btn btn-sm btn-outline">Enviar</button>
       </div>
     </div>

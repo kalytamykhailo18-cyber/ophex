@@ -1,13 +1,14 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { uploadDocument, replaceDocument, recordDownload, attachFromInbox, type DocState } from "@/lib/actions/documents";
 import { DOC_CATEGORIES } from "@/lib/documents";
 import { IconPlus } from "@/components/icons";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
 
 function Feedback({ state }: { state: DocState }) {
-  if (state?.error) return <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>;
-  if (state?.info) return <p className="rounded-lg bg-success-50 px-3 py-2 text-sm text-success">{state.info}</p>;
+  if (state?.error) return <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>;
+  if (state?.info) return <p className="anim-field rounded-lg bg-success-50 px-3 py-2 text-sm text-success">{state.info}</p>;
   return null;
 }
 
@@ -19,20 +20,20 @@ function categoryOptions(administrativeOnly: boolean) {
 export function UploadForm({ patientId, administrativeOnly }: { patientId: string; administrativeOnly: boolean }) {
   const [state, action, pending] = useActionState(uploadDocument, undefined);
   const [open, setOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open);
   useEffect(() => {
-    if (state?.ok) formRef.current?.reset();
-  }, [state]);
+    if (state?.ok) panelRef.current?.reset();
+  }, [state, panelRef]);
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
         <IconPlus className="h-4 w-4" /> Enviar documento
       </button>
     );
   }
   return (
-    <form ref={formRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="patientId" value={patientId} />
       <div className="flex items-end gap-2">
         <div className="flex-1">
@@ -71,14 +72,14 @@ export function UploadForm({ patientId, administrativeOnly }: { patientId: strin
 export function ReplaceForm({ documentId }: { documentId: string }) {
   const [state, action, pending] = useActionState(replaceDocument, undefined);
   const [open, setOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open);
   useEffect(() => {
-    if (state?.ok) { formRef.current?.reset(); setOpen(false); }
-  }, [state]);
+    if (state?.ok) { panelRef.current?.reset(); setOpen(false); }
+  }, [state, panelRef]);
 
-  if (!open) return <button onClick={() => setOpen(true)} className="btn btn-sm btn-ghost">Substituir</button>;
+  if (!open) return <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-ghost">Substituir</button>;
   return (
-    <form ref={formRef} action={action} className="mt-2 space-y-2 rounded-lg border border-line bg-surface-2 p-2">
+    <form ref={panelRef} action={action} className="mt-2 space-y-2 rounded-lg border border-line bg-surface-2 p-2">
       <input type="hidden" name="id" value={documentId} />
       <div className="flex items-end gap-2">
         <div className="flex-1">
@@ -116,14 +117,14 @@ export function DownloadButton({ documentId }: { documentId: string }) {
 export function AttachInboxForm({ patientId }: { patientId: string }) {
   const [state, action, pending] = useActionState(attachFromInbox, undefined);
   const [open, setOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open);
   useEffect(() => {
-    if (state?.ok) formRef.current?.reset();
-  }, [state]);
+    if (state?.ok) panelRef.current?.reset();
+  }, [state, panelRef]);
 
-  if (!open) return <button onClick={() => setOpen(true)} className="btn btn-sm btn-outline">Anexar arquivo recebido</button>;
+  if (!open) return <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-outline">Anexar arquivo recebido</button>;
   return (
-    <form ref={formRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="patientId" value={patientId} />
       <div>
         <label className="label">Arquivo recebido no inbox</label>

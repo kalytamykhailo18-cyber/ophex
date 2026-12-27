@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { simulateAgentTurn } from "@/lib/actions/ai-agents";
 import type { SandboxTurn } from "@/lib/ai-sandbox";
 
-type Msg = { who: "user" | "agent"; text: string; turn?: SandboxTurn };
+type Msg = { who: "user" | "agent"; text: string; turn?: SandboxTurn; error?: boolean };
 
 const PRESETS = [
   "Oi, quero marcar uma consulta",
@@ -26,8 +26,17 @@ export default function SandboxChat({ agentId }: { agentId: string }) {
     setMsgs((prev) => [...prev, { who: "user", text: m }]);
     setText("");
     startTransition(async () => {
-      const turn = await simulateAgentTurn(agentId, m);
-      if (turn) setMsgs((prev) => [...prev, { who: "agent", text: turn.reply, turn }]);
+      // Nunca deixar a mensagem do paciente num beco sem saída: se a simulação
+      // falhar (erro transitório do servidor) ou voltar nula (agente removido em
+      // outra aba), mostramos um aviso em vez de só sumir com o "pensando…" e não
+      // responder nada — a mesma disciplina de "nada some em silêncio" do resto do app.
+      try {
+        const turn = await simulateAgentTurn(agentId, m);
+        if (turn) setMsgs((prev) => [...prev, { who: "agent", text: turn.reply, turn }]);
+        else setMsgs((prev) => [...prev, { who: "agent", text: "Não foi possível simular esta mensagem. O agente pode ter sido removido ou despublicado. Recarregue a página e tente de novo.", error: true }]);
+      } catch {
+        setMsgs((prev) => [...prev, { who: "agent", text: "Não foi possível simular esta mensagem agora. Tente de novo.", error: true }]);
+      }
     });
   }
 
@@ -44,15 +53,19 @@ export default function SandboxChat({ agentId }: { agentId: string }) {
         ))}
       </div>
 
-      <div className="min-h-40 flex-1 space-y-3 overflow-y-auto rounded-lg border border-line bg-surface-2 p-3">
+      <div aria-live="polite" className="min-h-40 flex-1 space-y-3 overflow-y-auto rounded-lg border border-line bg-surface-2 p-3">
         {msgs.length === 0 ? (
           <p className="py-6 text-center text-xs text-faint">Escreva uma mensagem de paciente ou toque num cenário. Nada aqui cria consulta, cobrança ou mensagem real.</p>
-        ) : msgs.map((m, i) => (
-          <div key={i} className={m.who === "user" ? "text-right" : "text-left"}>
-            <div className={`inline-block max-w-[85%] whitespace-pre-wrap rounded-xl px-3 py-2 text-sm ${m.who === "user" ? "bg-brand-600 text-white" : "bg-white text-ink border border-line"}`}>{m.text}</div>
-            {m.turn ? <Inspector turn={m.turn} /> : null}
-          </div>
-        ))}
+        ) : msgs.map((m, i) =>
+          m.error ? (
+            <p key={i} role="alert" className="anim-field text-center text-xs text-danger" data-sandbox-error>{m.text}</p>
+          ) : (
+            <div key={i} className={m.who === "user" ? "text-right" : "text-left"}>
+              <div className={`inline-block max-w-[85%] whitespace-pre-wrap rounded-xl px-3 py-2 text-sm ${m.who === "user" ? "bg-brand-600 text-white" : "bg-white text-ink border border-line"}`}>{m.text}</div>
+              {m.turn ? <Inspector turn={m.turn} /> : null}
+            </div>
+          ),
+        )}
         {pending ? <p className="text-left text-xs text-faint">O agente está pensando…</p> : null}
       </div>
 

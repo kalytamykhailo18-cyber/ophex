@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -52,8 +52,22 @@ export async function setDocTemplateActive(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const active = String(formData.get("active") ?? "") === "true";
   if (!id) return;
-  await db.update(documentTemplates).set({ active }).where(and(eq(documentTemplates.id, id), eq(documentTemplates.companyId, user.companyId)));
-  revalidatePath(CFG);
+  // Só atualiza e audita numa MUDANÇA real de estado (ne(active)) + RETURNING, como
+  // os demais toggles de configuração (services.ts setServiceActive, insurers.ts,
+  // custom-fields.ts archiveField). Antes era UPDATE incondicional e SEM auditoria:
+  // arquivar/reativar um modelo era a única ação de ciclo de vida deste módulo sem
+  // trilha (create/update já auditam), e um re-clique ou id de outra empresa (0
+  // linhas) não deixava rastro. Arquivar um modelo o tira da emissão de atestados/
+  // declarações/relatórios, então a mudança merece registro.
+  const changed = await db
+    .update(documentTemplates)
+    .set({ active })
+    .where(and(eq(documentTemplates.id, id), eq(documentTemplates.companyId, user.companyId), ne(documentTemplates.active, active)))
+    .returning({ id: documentTemplates.id, title: documentTemplates.title });
+  if (changed[0]) {
+    await logAudit(user, { action: active ? "doc_template.activate" : "doc_template.archive", targetType: "doc_template", targetId: changed[0].id, targetLabel: changed[0].title, detail: active ? `Reativou o modelo "${changed[0].title}".` : `Arquivou o modelo "${changed[0].title}" (sai da emissão de novos documentos).` });
+    revalidatePath(CFG);
+  }
   redirect(CFG);
 }
 
@@ -114,9 +128,17 @@ export async function requestDocSignature(formData: FormData): Promise<void> {
   if (!doc) return;
   if (user.role !== "doctor" || doc.issuedBy !== user.id) return redirect(`${docsPath(doc.patientId)}?err=perfil`);
   if (doc.status !== "issued" && doc.status !== "signature_failed") return redirect(`${docsPath(doc.patientId)}?doc=${id}`);
-  await db.update(clinicalDocuments).set({ status: "signature_pending", signatureProvider: "memed", signatureError: null }).where(and(eq(clinicalDocuments.id, id), eq(clinicalDocuments.companyId, user.companyId)));
-  await logAudit(user, { action: "clinical_doc.sign_request", targetType: "patient", targetId: doc.patientId, detail: `Enviou "${doc.title}" para assinatura.` });
-  revalidatePath(docsPath(doc.patientId));
+  // Transição condicionada ao estado lido (RETURNING): não reabre para assinatura
+  // um documento que foi cancelado entre a leitura e a escrita.
+  const sent = await db
+    .update(clinicalDocuments)
+    .set({ status: "signature_pending", signatureProvider: "memed", signatureError: null })
+    .where(and(eq(clinicalDocuments.id, id), eq(clinicalDocuments.companyId, user.companyId), inArray(clinicalDocuments.status, ["issued", "signature_failed"])))
+    .returning({ id: clinicalDocuments.id });
+  if (sent[0]) {
+    await logAudit(user, { action: "clinical_doc.sign_request", targetType: "patient", targetId: doc.patientId, detail: `Enviou "${doc.title}" para assinatura.` });
+    revalidatePath(docsPath(doc.patientId));
+  }
   redirect(`${docsPath(doc.patientId)}?doc=${id}`);
 }
 
@@ -130,11 +152,23 @@ export async function simulateDocSignature(formData: FormData): Promise<void> {
   const doc = await loadDoc(user, id);
   if (!doc || doc.status !== "signature_pending") return;
   if (user.role !== "doctor" || doc.issuedBy !== user.id) return redirect(`${docsPath(doc.patientId)}?err=perfil`);
+  // Só aplica o retorno do provedor se o documento AINDA está pendente (RETURNING):
+  // um documento cancelado/assinado entre a leitura e a escrita não é sobrescrito
+  // (um documento clínico cancelado virando "assinado" é um artefato grave).
   if (outcome === "fail") {
-    await db.update(clinicalDocuments).set({ status: "signature_failed", signatureError: "Certificado indisponível no provedor. Tente novamente." }).where(and(eq(clinicalDocuments.id, id), eq(clinicalDocuments.companyId, user.companyId)));
+    await db
+      .update(clinicalDocuments)
+      .set({ status: "signature_failed", signatureError: "Certificado indisponível no provedor. Tente novamente." })
+      .where(and(eq(clinicalDocuments.id, id), eq(clinicalDocuments.companyId, user.companyId), eq(clinicalDocuments.status, "signature_pending")));
   } else {
-    await db.update(clinicalDocuments).set({ status: "signed", signatureRef: `MEMED-${Date.now().toString(36).toUpperCase()}`, signedAt: new Date() }).where(and(eq(clinicalDocuments.id, id), eq(clinicalDocuments.companyId, user.companyId)));
-    await logAudit(user, { action: "clinical_doc.signed", targetType: "patient", targetId: doc.patientId, detail: `Documento "${doc.title}" assinado pelo provedor.` });
+    const signed = await db
+      .update(clinicalDocuments)
+      .set({ status: "signed", signatureRef: `MEMED-${Date.now().toString(36).toUpperCase()}`, signedAt: new Date() })
+      .where(and(eq(clinicalDocuments.id, id), eq(clinicalDocuments.companyId, user.companyId), eq(clinicalDocuments.status, "signature_pending")))
+      .returning({ id: clinicalDocuments.id });
+    if (signed[0]) {
+      await logAudit(user, { action: "clinical_doc.signed", targetType: "patient", targetId: doc.patientId, detail: `Documento "${doc.title}" assinado pelo provedor.` });
+    }
   }
   revalidatePath(docsPath(doc.patientId));
   redirect(`${docsPath(doc.patientId)}?doc=${id}`);
@@ -146,10 +180,23 @@ export async function markDocSent(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const doc = await loadDoc(user, id);
   if (!doc) return;
+  // Mesma guarda das demais mutações do documento (assinar/cancelar): só o médico
+  // que o emitiu gere o ciclo de vida do documento. A tela já mostra o botão só a
+  // médicos (canAuthor), mas o servidor precisa barrar um médico NÃO-emissor (a tela
+  // mostra o botão a todos os médicos) e um request forjado por qualquer papel com
+  // patients.view — paridade com requestDocSignature/simulateDocSignature/cancel.
+  if (user.role !== "doctor" || doc.issuedBy !== user.id) return redirect(`${docsPath(doc.patientId)}?err=perfil`);
   if (doc.status === "cancelled") return redirect(`${docsPath(doc.patientId)}?doc=${id}`);
-  await db.update(clinicalDocuments).set({ sentAt: new Date() }).where(and(eq(clinicalDocuments.id, id), eq(clinicalDocuments.companyId, user.companyId)));
-  await logAudit(user, { action: "clinical_doc.sent", targetType: "patient", targetId: doc.patientId, detail: `Registrou envio de "${doc.title}".` });
-  revalidatePath(docsPath(doc.patientId));
+  // Não marca como enviado um documento cancelado em paralelo (condiciona a escrita).
+  const marked = await db
+    .update(clinicalDocuments)
+    .set({ sentAt: new Date() })
+    .where(and(eq(clinicalDocuments.id, id), eq(clinicalDocuments.companyId, user.companyId), ne(clinicalDocuments.status, "cancelled")))
+    .returning({ id: clinicalDocuments.id });
+  if (marked[0]) {
+    await logAudit(user, { action: "clinical_doc.sent", targetType: "patient", targetId: doc.patientId, detail: `Registrou envio de "${doc.title}".` });
+    revalidatePath(docsPath(doc.patientId));
+  }
   redirect(`${docsPath(doc.patientId)}?doc=${id}`);
 }
 
@@ -160,8 +207,16 @@ export async function cancelClinicalDocument(formData: FormData): Promise<void> 
   const doc = await loadDoc(user, id);
   if (!doc) return;
   if (user.role !== "doctor" || doc.issuedBy !== user.id) return redirect(`${docsPath(doc.patientId)}?err=perfil`);
-  await db.update(clinicalDocuments).set({ status: "cancelled" }).where(and(eq(clinicalDocuments.id, id), eq(clinicalDocuments.companyId, user.companyId)));
+  if (doc.status === "cancelled") return;
+  // Cancelamento atômico (RETURNING): só o primeiro cancelamento registra a auditoria.
+  const cancelled = await db
+    .update(clinicalDocuments)
+    .set({ status: "cancelled" })
+    .where(and(eq(clinicalDocuments.id, id), eq(clinicalDocuments.companyId, user.companyId), ne(clinicalDocuments.status, "cancelled")))
+    .returning({ id: clinicalDocuments.id });
+  if (!cancelled[0]) return;
   await logAudit(user, { action: "clinical_doc.cancel", targetType: "patient", targetId: doc.patientId, detail: `Cancelou o documento "${doc.title}".` });
+  // Sem redirect: o botão cliente dá o aviso e atualiza a página no lugar, deixando
+  // o documento visível já como "Cancelado" (o cancelamento é destrutivo e registrado).
   revalidatePath(docsPath(doc.patientId));
-  redirect(docsPath(doc.patientId));
 }

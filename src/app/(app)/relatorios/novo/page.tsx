@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { clinics as clinicsTable } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { requireUser } from "@/lib/guard";
-import { rangeLabel, RANGES } from "@/lib/reports";
+import { rangeLabel, RANGES, rangeToDates } from "@/lib/reports";
 import {
   subjectsFor, subjectByKey, metricsFor, dimByKey, canBuild, VIZ, normalizeConfig,
 } from "@/lib/report-builder";
@@ -11,8 +11,12 @@ import { runReport, listSavedReports, getSavedReport } from "@/lib/report-builde
 import { saveReport, duplicateReport, deleteReport } from "@/lib/actions/report-builder";
 import { brl } from "@/lib/format";
 import PageHeader from "@/components/PageHeader";
+import ConfirmFormButton from "@/components/ui/ConfirmFormButton";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { IconArrowRight } from "@/components/icons";
 import type { SavedReportConfig } from "@/db/schema";
+import FilterLink from "@/components/relatorios/FilterLink";
+import ReportPreviewForm from "@/components/relatorios/ReportPreviewForm";
 
 export const metadata = { title: "Construir relatório" };
 
@@ -39,12 +43,18 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
 
   // Base da configuração: um relatório salvo (se aberto) ou a URL.
   let editId: string | null = null;
+  let editName = "";
+  let editVisibility = "private";
   let base: Partial<SavedReportConfig> = {};
   if (sp.saved) {
     const saved = await getSavedReport(user, sp.saved);
     if (saved) {
       base = saved.config;
-      if (saved.ownerId === user.id) editId = saved.id;
+      if (saved.ownerId === user.id) {
+        editId = saved.id;
+        editName = saved.name;
+        editVisibility = saved.visibility;
+      }
     }
   } else {
     const [ff, fv] = (sp.filter ?? "").includes(":") ? sp.filter!.split(":") : [null, null];
@@ -62,6 +72,10 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
   // Prévia.
   const result = config ? await runReport(user, config) : null;
   const maxVal = result && result.rows.length ? Math.max(...result.rows.map((r) => r.value)) : 0;
+  // Período em curso (mês/ano atual): o total ainda não fechou. Rotulamos como
+  // parcial igual aos relatórios padrão (princípio 13.0), para um número no meio
+  // do mês não passar por final.
+  const partialPeriod = config ? rangeToDates(config.range).partial : false;
   const fmt = (n: number) => (result?.currency ? brl(n) : String(n));
 
   // Opções de filtro: pares campo:valor de todas as dimensões enum do assunto.
@@ -82,7 +96,7 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
         <span className="opacity-50">Assunto:</span>
         {subjects.map((s) => (
-          <Link key={s.key} href={`/relatorios/novo?subject=${s.key}`} className={`rounded px-2 py-0.5 ${config?.subject === s.key ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{s.label}</Link>
+          <FilterLink key={s.key} href={`/relatorios/novo?subject=${s.key}`} active={config?.subject === s.key}>{s.label}</FilterLink>
         ))}
       </div>
 
@@ -92,7 +106,7 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
         <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
           {/* Construtor */}
           <div className="space-y-4">
-            <form method="get" action="/relatorios/novo" className="card space-y-3 p-4">
+            <ReportPreviewForm action="/relatorios/novo" className="card space-y-3 p-4">
               <input type="hidden" name="subject" value={subject.key} />
               <p className="text-xs opacity-60">{subject.hint}</p>
 
@@ -134,23 +148,22 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
                 </label>
               </div>
 
-              <button type="submit" className="btn btn-sm btn-primary w-full">Atualizar prévia</button>
-            </form>
+            </ReportPreviewForm>
 
             {/* Salvar */}
             <form action={saveReport} className="card space-y-3 p-4">
               <input type="hidden" name="config" value={configJson} />
               {editId && <input type="hidden" name="id" value={editId} />}
               <p className="text-xs font-medium opacity-60">{editId ? "Salvar alterações" : "Salvar este relatório"}</p>
-              <input name="name" required maxLength={120} placeholder="Nome do relatório" className="input input-sm w-full" />
+              <input name="name" required maxLength={120} defaultValue={editName} placeholder="Nome do relatório" className="input input-sm w-full" data-report-name />
               <label className="block text-sm">
                 <span className="mb-1 block text-xs font-medium opacity-60">Quem vê</span>
-                <select name="visibility" defaultValue="private" className="input input-sm w-full">
+                <select name="visibility" defaultValue={editVisibility} className="input input-sm w-full" data-report-visibility>
                   <option value="private">Só eu</option>
                   <option value="company">A empresa (cada um vê a própria fatia)</option>
                 </select>
               </label>
-              <button type="submit" className="btn btn-sm btn-outline w-full">{editId ? "Salvar alterações" : "Salvar"}</button>
+              <SubmitButton className="btn btn-sm btn-outline w-full" pendingLabel="Salvando...">{editId ? "Salvar alterações" : "Salvar"}</SubmitButton>
               <p className="text-[11px] opacity-50">Um relatório da empresa roda sempre no acesso de quem abre: cada pessoa vê só a fatia que pode ver.</p>
             </form>
           </div>
@@ -161,13 +174,16 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-sm font-medium">Prévia</h2>
-                  <p className="text-xs opacity-60">{subject.label} · {result.metricLabel}{result.groupLabel ? ` por ${result.groupLabel.toLowerCase()}` : ""} · {rangeLabel(config.range)}</p>
+                  <p className="text-xs opacity-60">
+                    {subject.label} · {result.metricLabel}{result.groupLabel ? ` por ${result.groupLabel.toLowerCase()}` : ""} · {rangeLabel(config.range)}
+                    {partialPeriod ? <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800" data-partial-badge>período em curso (parcial)</span> : null}
+                  </p>
                 </div>
                 <a href={`/relatorios/novo/export${exportQs}`} className="btn btn-xs btn-outline">Exportar CSV</a>
               </div>
 
               <div className="mt-3 rounded-lg bg-brand-50/60 p-3">
-                <p className="text-xs opacity-60">Total no período</p>
+                <p className="text-xs opacity-60">Total no período{partialPeriod ? " (parcial, ainda em curso)" : ""}</p>
                 <p className="text-2xl font-semibold tabular-nums">{fmt(result.total)}</p>
               </div>
 
@@ -184,7 +200,7 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
                 ) : (
                   <table className="mt-4 w-full text-sm">
                     <thead><tr className="text-left text-xs opacity-60"><th className="pb-1 font-medium">{result.groupLabel}</th><th className="pb-1 text-right font-medium">{result.metricLabel}</th></tr></thead>
-                    <tbody>
+                    <tbody className="stagger">
                       {result.rows.map((r) => (
                         <tr key={r.key} className="border-t border-black/5"><td className="py-1.5">{r.label}</td><td className="py-1.5 text-right tabular-nums">{fmt(r.value)}</td></tr>
                       ))}
@@ -221,8 +237,18 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
                   </div>
                   <div className="mt-auto flex flex-wrap items-center gap-2">
                     <Link href={`/relatorios/novo?saved=${r.id}`} className="btn btn-xs btn-outline">Abrir <IconArrowRight className="h-3.5 w-3.5" /></Link>
-                    <form action={duplicateReport}><input type="hidden" name="id" value={r.id} /><button type="submit" className="btn btn-xs btn-ghost">Duplicar</button></form>
-                    {mine && <form action={deleteReport}><input type="hidden" name="id" value={r.id} /><button type="submit" className="btn btn-xs btn-ghost text-red-700">Apagar</button></form>}
+                    <form action={duplicateReport}><input type="hidden" name="id" value={r.id} /><SubmitButton className="btn btn-xs btn-ghost" pendingLabel="Duplicando...">Duplicar</SubmitButton></form>
+                    {mine && (
+                      <ConfirmFormButton
+                        action={deleteReport}
+                        fields={{ id: r.id }}
+                        triggerLabel="Apagar"
+                        triggerClassName="btn btn-xs btn-ghost text-red-700"
+                        title="Apagar este relatório salvo?"
+                        description={<>O relatório <strong>{r.name}</strong> será removido. Esta ação não pode ser desfeita.</>}
+                        confirmLabel="Apagar relatório"
+                      />
+                    )}
                   </div>
                 </div>
               );

@@ -2,17 +2,30 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { eq } from "drizzle-orm";
+import { headers } from "next/headers";
+import { and, eq, ne, or, isNotNull } from "drizzle-orm";
 import { db } from "@/db";
 import { companies, subscriptions, platformOperators } from "@/db/schema";
 import { verifyOperatorPassword, createOperatorSession, destroyOperatorSession, getCurrentOperator, requireOperator } from "@/lib/platform/auth";
 import { canOp, type OperatorCapability } from "@/lib/platform/rbac";
 import { logPlatformAudit } from "@/lib/platform/audit";
+import { rateLimit, clientIp } from "@/lib/rate-limit";
 import { PLANS, isPlan } from "@/lib/billing";
 
 // --- Login / logout do operador --------------------------------------------
 
 export async function operatorLoginAction(formData: FormData): Promise<void> {
+  // Teto de volume por IP ANTES do lookup/bcrypt. Este é o login mais privilegiado
+  // do sistema (acesso de plataforma, a todos os inquilinos) e rodava verifyOperator-
+  // Password (bcrypt) em cada tentativa sem limite nenhum — aberto a credential-
+  // stuffing e a gasto de CPU. 30 tentativas / 5 min por IP é folgado para o uso
+  // legítimo (operadores são poucos) e corta o abuso. (Mesma primitiva do login de
+  // inquilino, INC487; limite menor porque a base de operadores é pequena.)
+  const ip = clientIp(await headers());
+  if (!rateLimit(`operator-login:${ip}`, 30, 5 * 60_000).ok) {
+    redirect("/operador/login?err=rate");
+  }
+
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
   if (!email || !password) redirect("/operador/login?err=1");
@@ -77,9 +90,19 @@ export async function suspendTenant(formData: FormData): Promise<void> {
   if (!reason) redirect(`/operador/tenants/${id}?err=motivo`);
 
   await ensureSubscription(id);
-  await db.update(subscriptions).set({ status: "suspended", updatedAt: new Date() }).where(eq(subscriptions.companyId, id));
+  // Transição condicionada a NÃO estar já suspenso (ne + RETURNING): sem o gate, um
+  // duplo clique/POST repetido em "Suspender" gravava DUAS entradas "Suspendeu o
+  // inquilino X" na trilha do back-office (um artefato de compliance) para uma única
+  // suspensão real. Só o vencedor audita; o estado final é idempotente de qualquer forma.
+  const changed = await db
+    .update(subscriptions)
+    .set({ status: "suspended", updatedAt: new Date() })
+    .where(and(eq(subscriptions.companyId, id), ne(subscriptions.status, "suspended")))
+    .returning({ id: subscriptions.id });
 
-  await logPlatformAudit(op, { action: "tenant.suspend", targetType: "tenant", targetCompanyId: id, targetLabel: name, reason, detail: `Suspendeu o inquilino ${name}.` });
+  if (changed.length > 0) {
+    await logPlatformAudit(op, { action: "tenant.suspend", targetType: "tenant", targetCompanyId: id, targetLabel: name, reason, detail: `Suspendeu o inquilino ${name}.` });
+  }
   revalidatePath(`/operador/tenants/${id}`);
   revalidatePath("/operador");
   redirect(`/operador/tenants/${id}?saved=suspend`);
@@ -93,9 +116,25 @@ export async function reactivateTenant(formData: FormData): Promise<void> {
   if (!name) redirect("/operador");
 
   await ensureSubscription(id);
-  await db.update(subscriptions).set({ status: "active", updatedAt: new Date() }).where(eq(subscriptions.companyId, id));
+  // Reativar devolve o acesso E zera a escada de cobrança (dunningStage/pastDueSince).
+  // Sem isso, um inquilino reativado que estava no último aviso (stage 3) seria
+  // suspenso de novo na PRIMEIRA falha de pagamento seguinte (dunningShouldSuspend
+  // lê o estágio antigo), pulando os avisos — o retorno não daria carência nenhuma.
+  // (Não quita faturas: isso é da resolveDunning, "o inquilino pagou". Aqui é só o
+  // controle de ciclo de vida, que pode reativar uma suspensão feita por engano.)
+  // Condicionada a haver algo REAL a reativar: status não-ativo, OU uma escada de
+  // cobrança ainda armada (dunningStage>0 / pastDueSince) num inquilino já ativo.
+  // Sem o gate, reativar um inquilino já plenamente ativo gravava um "Reativou o
+  // inquilino X" falso na trilha do back-office. Só o vencedor audita.
+  const changed = await db
+    .update(subscriptions)
+    .set({ status: "active", dunningStage: 0, pastDueSince: null, updatedAt: new Date() })
+    .where(and(eq(subscriptions.companyId, id), or(ne(subscriptions.status, "active"), ne(subscriptions.dunningStage, 0), isNotNull(subscriptions.pastDueSince))))
+    .returning({ id: subscriptions.id });
 
-  await logPlatformAudit(op, { action: "tenant.reactivate", targetType: "tenant", targetCompanyId: id, targetLabel: name, detail: `Reativou o inquilino ${name}.` });
+  if (changed.length > 0) {
+    await logPlatformAudit(op, { action: "tenant.reactivate", targetType: "tenant", targetCompanyId: id, targetLabel: name, detail: `Reativou o inquilino ${name}.` });
+  }
   revalidatePath(`/operador/tenants/${id}`);
   revalidatePath("/operador");
   redirect(`/operador/tenants/${id}?saved=reactivate`);
@@ -116,7 +155,7 @@ export async function extendTrial(formData: FormData): Promise<void> {
   const next = new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
   await db.update(subscriptions).set({ trialEndsAt: next, status: "trialing", updatedAt: new Date() }).where(eq(subscriptions.companyId, id));
 
-  await logPlatformAudit(op, { action: "tenant.trial_extend", targetType: "tenant", targetCompanyId: id, targetLabel: name, detail: `Estendeu o teste de ${name} em ${days} dia(s), até ${next.toLocaleDateString("pt-BR")}.` });
+  await logPlatformAudit(op, { action: "tenant.trial_extend", targetType: "tenant", targetCompanyId: id, targetLabel: name, detail: `Estendeu o teste de ${name} em ${days} dia(s), até ${next.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.` });
   revalidatePath(`/operador/tenants/${id}`);
   redirect(`/operador/tenants/${id}?saved=trial`);
 }
@@ -132,9 +171,18 @@ export async function changePlan(formData: FormData): Promise<void> {
 
   await ensureSubscription(id);
   const prev = (await db.select({ plan: subscriptions.plan }).from(subscriptions).where(eq(subscriptions.companyId, id)).limit(1))[0];
-  await db.update(subscriptions).set({ plan, priceCents: PLANS[plan].priceCents, updatedAt: new Date() }).where(eq(subscriptions.companyId, id));
+  // Só grava a troca (e a trilha) quando o plano realmente muda. Sem o gate, um
+  // POST repetido/duplo-clique no mesmo plano registrava um "Mudou o plano" falso,
+  // de X para o próprio X. Compare-and-set no plano observado; só o vencedor audita.
+  const changed = await db
+    .update(subscriptions)
+    .set({ plan, priceCents: PLANS[plan].priceCents, updatedAt: new Date() })
+    .where(and(eq(subscriptions.companyId, id), ne(subscriptions.plan, plan)))
+    .returning({ id: subscriptions.id });
 
-  await logPlatformAudit(op, { action: "tenant.plan_change", targetType: "tenant", targetCompanyId: id, targetLabel: name, detail: `Mudou o plano de ${name} de ${prev?.plan ?? "nenhum"} para ${PLANS[plan].name}.` });
+  if (changed.length > 0) {
+    await logPlatformAudit(op, { action: "tenant.plan_change", targetType: "tenant", targetCompanyId: id, targetLabel: name, detail: `Mudou o plano de ${name} de ${prev?.plan ?? "nenhum"} para ${PLANS[plan].name}.` });
+  }
   revalidatePath(`/operador/tenants/${id}`);
   revalidatePath("/operador");
   redirect(`/operador/tenants/${id}?saved=plan`);

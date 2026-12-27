@@ -1,4 +1,5 @@
 import Link from "next/link";
+import FilterLink from "@/components/relatorios/FilterLink";
 import { redirect } from "next/navigation";
 import { and, eq, gte, lte } from "drizzle-orm";
 import { db } from "@/db";
@@ -145,7 +146,7 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
 
   return (
     <div>
-      <PageHeader title="Indicadores clínicos" subtitle={isDoctor ? "Seus indicadores operacionais: contagens e taxas, nunca o conteúdo das notas." : "Indicadores operacionais da clínica: contagens e taxas, nunca o conteúdo das notas."}>
+      <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Indicadores clínicos" subtitle={isDoctor ? "Seus indicadores operacionais: contagens e taxas, nunca o conteúdo das notas." : "Indicadores operacionais da clínica: contagens e taxas, nunca o conteúdo das notas."}>
         <div className="flex items-center gap-2">
           {clinical && <a href={`/relatorios/clinico/export${qs({})}`} className="btn btn-sm btn-outline">Exportar CSV</a>}
           <Link href="/relatorios" className="btn btn-sm btn-ghost">Relatórios</Link>
@@ -156,23 +157,23 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="opacity-50">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
-          <Link key={k} href={`/relatorios/clinico${qs({ range: k })}`} className={`rounded px-2 py-0.5 ${range === k ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{rangeLabel(k)}</Link>
+          <FilterLink key={k} href={`/relatorios/clinico${qs({ range: k })}`} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
         {!user.clinicId && clinicList.length > 0 && (
           <>
             <span className="ml-2 opacity-50">Clínica:</span>
-            <Link href={`/relatorios/clinico${qs({ clinic: undefined })}`} className={`rounded px-2 py-0.5 ${!clinicFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+            <FilterLink href={`/relatorios/clinico${qs({ clinic: undefined })}`} active={!clinicFilter}>Todas</FilterLink>
             {clinicList.map((c) => (
-              <Link key={c.id} href={`/relatorios/clinico${qs({ clinic: c.id })}`} className={`rounded px-2 py-0.5 ${clinicFilter === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+              <FilterLink key={c.id} href={`/relatorios/clinico${qs({ clinic: c.id })}`} active={clinicFilter === c.id}>{c.name}</FilterLink>
             ))}
           </>
         )}
         {!isDoctor && professionals.length > 0 && (
           <>
             <span className="ml-2 opacity-50">Profissional:</span>
-            <Link href={`/relatorios/clinico${qs({ prof: undefined })}`} className={`rounded px-2 py-0.5 ${!profFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todos</Link>
+            <FilterLink href={`/relatorios/clinico${qs({ prof: undefined })}`} active={!profFilter}>Todos</FilterLink>
             {professionals.map((p) => (
-              <Link key={p.id} href={`/relatorios/clinico${qs({ prof: p.id })}`} className={`rounded px-2 py-0.5 ${profFilter === p.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{p.name}</Link>
+              <FilterLink key={p.id} href={`/relatorios/clinico${qs({ prof: p.id })}`} active={profFilter === p.id}>{p.name}</FilterLink>
             ))}
           </>
         )}
@@ -247,7 +248,7 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
                 <th className="pb-1 text-right font-medium">Procedimentos</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="stagger">
               {profRows.map((d) => (
                 <tr key={d.id} className="border-t border-black/5">
                   <td className="py-1.5">{d.name}</td>

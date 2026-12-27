@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -146,11 +146,21 @@ export async function sendExternalReferral(_prev: ReferralState, formData: FormD
     return { error: "O paciente não autorizou o compartilhamento. Registre o consentimento antes de enviar o documento." };
   }
 
-  await db.update(referrals).set({ consentConfirmed: true, updatedAt: new Date() }).where(eq(referrals.id, ref.id));
-  await logAudit(
-    { id: user.id, name: user.name, companyId: user.companyId },
-    { action: "referral.external.send", targetType: "patient", targetId: ref.patientId, targetLabel: ref.toExternalName ?? "externo", detail: "Liberou o documento de encaminhamento externo (consentimento confirmado)" },
-  );
+  // Só confirma (e audita) quando o documento ainda NÃO estava liberado: o gate
+  // (eq consentConfirmed false + RETURNING) impede que um segundo clique em "liberar"
+  // grave de novo a trilha "Liberou o documento de encaminhamento externo" sem nada
+  // mudar. O documento segue liberado nos dois casos; só o primeiro registra a trilha.
+  const released = await db
+    .update(referrals)
+    .set({ consentConfirmed: true, updatedAt: new Date() })
+    .where(and(eq(referrals.id, ref.id), eq(referrals.consentConfirmed, false)))
+    .returning({ id: referrals.id });
+  if (released[0]) {
+    await logAudit(
+      { id: user.id, name: user.name, companyId: user.companyId },
+      { action: "referral.external.send", targetType: "patient", targetId: ref.patientId, targetLabel: ref.toExternalName ?? "externo", detail: "Liberou o documento de encaminhamento externo (consentimento confirmado)" },
+    );
+  }
   revalidateReferral(ref.patientId, ref.id);
   return { ok: true, info: "Documento liberado para impressão/envio." };
 }
@@ -162,7 +172,15 @@ export async function acceptReferral(formData: FormData): Promise<void> {
   if (!ref || ref.type !== "internal") return;
   if (ref.toDoctorId !== user.id) throw new Error("Apenas o profissional de destino aceita o encaminhamento.");
   if (ref.status !== "sent") return;
-  await db.update(referrals).set({ status: "accepted", respondedAt: new Date(), respondedBy: user.id, updatedAt: new Date() }).where(eq(referrals.id, ref.id));
+  // Transição condicionada ao estado lido: se outra aba/ator já tirou o
+  // encaminhamento de "sent" (cancelado por quem encaminhou, recusado, etc.) entre
+  // o load e aqui, o UPDATE não casa e saímos sem reescrever status nem auditar.
+  const upd = await db
+    .update(referrals)
+    .set({ status: "accepted", respondedAt: new Date(), respondedBy: user.id, updatedAt: new Date() })
+    .where(and(eq(referrals.id, ref.id), eq(referrals.status, "sent")))
+    .returning({ id: referrals.id });
+  if (!upd[0]) return;
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "referral.accept", targetType: "patient", targetId: ref.patientId, targetLabel: ref.id.slice(0, 8), detail: "Aceitou o encaminhamento interno" },
@@ -184,11 +202,54 @@ export async function completeReferral(formData: FormData): Promise<void> {
     if (ref.fromDoctorId !== user.id) throw new Error("Apenas quem encaminhou conclui o encaminhamento externo.");
     if (ref.status !== "sent") return;
   }
-  await db.update(referrals).set({ status: "completed", completedAt: new Date(), updatedAt: new Date() }).where(eq(referrals.id, ref.id));
+  // Interno conclui a partir de "accepted"; externo a partir de "sent". Condiciona
+  // a transição a esse estado para que um cancelamento concorrente (quem encaminhou)
+  // não seja sobrescrito por "completed" — e vice-versa — deixando o status coerente
+  // com a trilha de auditoria de acesso escopado.
+  const expected = ref.type === "internal" ? "accepted" : "sent";
+  const upd = await db
+    .update(referrals)
+    .set({ status: "completed", completedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(referrals.id, ref.id), eq(referrals.status, expected)))
+    .returning({ id: referrals.id });
+  if (!upd[0]) return;
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "referral.complete", targetType: "patient", targetId: ref.patientId, targetLabel: ref.id.slice(0, 8), detail: "Concluiu o encaminhamento" },
   );
+  revalidateReferral(ref.patientId, ref.id);
+}
+
+// ---- Cancelar / retirar (quem encaminhou) -----------------------------------
+// Encaminhamento criado por engano (destino errado, etc.). Só quem encaminhou
+// cancela, e só enquanto ainda está em aberto (enviado/aceito). No interno, o
+// cancelamento retira o acesso escopado concedido ao profissional de destino e
+// registra essa retirada na trilha de auditoria (fecha o ciclo da LGPD).
+export async function cancelReferral(formData: FormData): Promise<void> {
+  const user = await requireClinical();
+  const ref = await loadReferral(user, String(formData.get("referralId") ?? ""));
+  if (!ref) return;
+  if (ref.fromDoctorId !== user.id) throw new Error("Apenas quem encaminhou pode cancelar o encaminhamento.");
+  if (ref.status !== "sent" && ref.status !== "accepted") return;
+  // Só cancela (e só registra a retirada do acesso escopado) se o encaminhamento
+  // ainda estiver em aberto. Se o alvo concluiu/recusou em paralelo, o UPDATE não
+  // casa e não auditamos uma revogação que não aconteceu.
+  const upd = await db
+    .update(referrals)
+    .set({ status: "cancelled", updatedAt: new Date() })
+    .where(and(eq(referrals.id, ref.id), inArray(referrals.status, ["sent", "accepted"])))
+    .returning({ id: referrals.id });
+  if (!upd[0]) return;
+  await logAudit(
+    { id: user.id, name: user.name, companyId: user.companyId },
+    { action: "referral.cancel", targetType: "patient", targetId: ref.patientId, targetLabel: ref.id.slice(0, 8), detail: "Cancelou o encaminhamento" },
+  );
+  if (ref.type === "internal" && ref.toDoctorId) {
+    await logAudit(
+      { id: user.id, name: user.name, companyId: user.companyId },
+      { action: "referral.revoke_access", targetType: "patient", targetId: ref.patientId, targetLabel: ref.id.slice(0, 8), detail: "Retirou o acesso escopado do profissional de destino (encaminhamento cancelado)" },
+    );
+  }
   revalidateReferral(ref.patientId, ref.id);
 }
 
@@ -201,10 +262,14 @@ export async function declineReferral(formData: FormData): Promise<void> {
   if (ref.status !== "sent" && ref.status !== "accepted") return;
   const returning = String(formData.get("mode") ?? "") === "return";
   const declineReason = String(formData.get("declineReason") ?? "").trim() || null;
-  await db
+  // Condiciona a recusa/devolução ao estado aberto lido; um cancelamento concorrente
+  // de quem encaminhou vence e esta chamada sai sem reescrever o status final.
+  const upd = await db
     .update(referrals)
     .set({ status: returning ? "returned" : "declined", declineReason, respondedAt: new Date(), respondedBy: user.id, updatedAt: new Date() })
-    .where(eq(referrals.id, ref.id));
+    .where(and(eq(referrals.id, ref.id), inArray(referrals.status, ["sent", "accepted"])))
+    .returning({ id: referrals.id });
+  if (!upd[0]) return;
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     {

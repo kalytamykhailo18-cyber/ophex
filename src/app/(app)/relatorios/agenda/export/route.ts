@@ -1,4 +1,5 @@
 import { and, eq, gte, lte } from "drizzle-orm";
+import { csvCell } from "@/lib/csv";
 import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
@@ -6,6 +7,7 @@ import { tenantFilter } from "@/lib/guard";
 import { db } from "@/db";
 import { appointments, users as usersTable } from "@/db/schema";
 import { rangeToDates, rangeLabel, isRange } from "@/lib/reports";
+import { saoPauloWallNow } from "@/lib/tz";
 import { apptStatusLabel } from "@/lib/stages";
 import type { ApptStatus } from "@/db/schema";
 
@@ -26,12 +28,18 @@ export async function GET(req: Request) {
   const clinicP = url.searchParams.get("clinic") ?? undefined;
   const range = isRange(rangeP) ? rangeP! : "30d";
   const { start, end } = rangeToDates(range);
+  // appointments.startsAt é FLUTUANTE (parede SP como UTC); os limites de
+  // rangeToDates são instantes UTC reais. Converte para o referencial de parede
+  // antes de comparar, senão o período sai ~3h deslocado (mesma correção da página
+  // do relatório de agenda). Os limites reais seguem corretos para colunas reais.
+  const startF = start ? saoPauloWallNow(start) : null;
+  const endF = saoPauloWallNow(end);
 
   const clinicFilter = user.clinicId ? null : clinicP || null;
   const conds = [tenantFilter(user, appointments.companyId, appointments.clinicId)];
   if (clinicFilter) conds.push(eq(appointments.clinicId, clinicFilter));
-  if (start) conds.push(gte(appointments.startsAt, start));
-  conds.push(lte(appointments.startsAt, end));
+  if (startF) conds.push(gte(appointments.startsAt, startF));
+  conds.push(lte(appointments.startsAt, endF));
   if (user.role === "doctor") conds.push(eq(appointments.doctorId, user.id));
 
   const rows = await db
@@ -53,7 +61,6 @@ export async function GET(req: Request) {
     perDoc.set(key, (perDoc.get(key) ?? 0) + 1);
   }
 
-  const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [["Seção", "Item", "Valor"].map(csvCell).join(";")];
   lines.push(["Período", rangeLabel(range), ""].map(csvCell).join(";"));
   lines.push(["Resumo", "Total de consultas", total].map(csvCell).join(";"));
@@ -66,6 +73,6 @@ export async function GET(req: Request) {
   const csv = "﻿" + lines.join("\r\n");
   return new Response(csv, {
     status: 200,
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="agenda.csv"' },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="agenda.csv"' },
   });
 }

@@ -1,21 +1,22 @@
-import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, clinics, referrals, users } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
-import { acceptReferral, completeReferral } from "@/lib/actions/referrals";
-import { referralStatusLabel, referralStatusBadge, referralTypeLabel } from "@/lib/referrals";
+import { acceptReferral, completeReferral, cancelReferral } from "@/lib/actions/referrals";
+import { referralStatusLabel, referralStatusBadge, referralTypeLabel, isOpenReferral } from "@/lib/referrals";
 import SafetyHeader from "@/components/pacientes/SafetyHeader";
 import { PrintButton } from "@/components/pacientes/RxForms";
 import { SendExternalForm, DeclineReferralForm } from "@/components/pacientes/ReferralForms";
-import { IconChevron } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 
 export const metadata = { title: "Encaminhamento" };
 
 const dtime = (d: Date) =>
-  d.toLocaleString("pt-BR", { day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  d.toLocaleString("pt-BR", { day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 
 export default async function ReferralPage({ params }: { params: Promise<{ id: string; referralId: string }> }) {
   const { id, referralId } = await params;
@@ -46,9 +47,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
   const canViewClinical = user.role === "doctor" || user.role === "admin" || user.role === "owner";
 
   const backLink = (
-    <Link href={`/pacientes/${id}/prontuario`} className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-      <IconChevron className="h-4 w-4 rotate-180" /> Voltar ao prontuário
-    </Link>
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
   );
 
   // Papéis não-clínicos nunca enxergam o conteúdo clínico do encaminhamento (spec 8.10).
@@ -105,8 +104,25 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
           <div className="card card-pad">
             <div className="flex items-center justify-between gap-2">
               <h2 className="section-title">Encaminhamento {referralTypeLabel(ref.type).toLowerCase()}</h2>
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
                 {ref.type === "external" && ref.consentConfirmed ? <PrintButton /> : null}
+                {isReferrer && isOpenReferral(ref.status) ? (
+                  <ConfirmSubmitButton
+                    action={cancelReferral}
+                    fields={{ referralId: ref.id }}
+                    triggerLabel="Cancelar encaminhamento"
+                    triggerProps={{ "data-cancel-referral": "yes" }}
+                    title="Cancelar este encaminhamento?"
+                    description={
+                      ref.type === "internal"
+                        ? `O encaminhamento a ${destino} é encerrado e o acesso escopado a este paciente é retirado do profissional de destino. A retirada fica registrada na trilha de auditoria. Esta ação não pode ser desfeita.`
+                        : `O encaminhamento para ${destino} é encerrado e sai das pendências. Esta ação não pode ser desfeita.`
+                    }
+                    confirmLabel="Cancelar encaminhamento"
+                    cancelLabel="Voltar"
+                    successMessage="Encaminhamento cancelado."
+                  />
+                ) : null}
               </div>
             </div>
             <div className="mt-2 border-b border-line pb-2 text-xs text-faint">
@@ -144,6 +160,12 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
               <div className="mt-3 rounded-lg border border-danger-50 bg-danger-50 px-3 py-2 text-xs text-danger">
                 {ref.status === "declined" ? "Recusado" : "Devolvido"} pelo profissional de destino
                 {ref.declineReason ? `: ${ref.declineReason}` : "."}
+              </div>
+            ) : null}
+            {ref.status === "cancelled" ? (
+              <div className="mt-3 rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs text-muted">
+                Encaminhamento cancelado por quem encaminhou.
+                {ref.type === "internal" ? " O acesso escopado do profissional de destino foi retirado." : ""}
               </div>
             ) : null}
             {ref.completedAt ? (
@@ -187,7 +209,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
                 <div className="flex flex-wrap items-center gap-2">
                   <form action={acceptReferral}>
                     <input type="hidden" name="referralId" value={ref.id} />
-                    <button type="submit" className="btn btn-sm btn-primary">Aceitar encaminhamento</button>
+                    <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Aceitando...">Aceitar encaminhamento</SubmitButton>
                   </form>
                   <DeclineReferralForm referralId={ref.id} />
                 </div>
@@ -195,7 +217,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
                 <div className="flex flex-wrap items-center gap-2">
                   <form action={completeReferral}>
                     <input type="hidden" name="referralId" value={ref.id} />
-                    <button type="submit" className="btn btn-sm btn-primary">Marcar como concluído</button>
+                    <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Concluindo...">Marcar como concluído</SubmitButton>
                   </form>
                   <DeclineReferralForm referralId={ref.id} />
                 </div>
@@ -211,7 +233,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
               <input type="hidden" name="referralId" value={ref.id} />
               <h3 className="text-sm font-semibold text-ink">Acompanhamento</h3>
               <p className="mt-1 mb-2 text-xs text-muted">Confirme quando o paciente tiver retornado do serviço externo.</p>
-              <button type="submit" className="btn btn-sm btn-outline">Marcar como concluído</button>
+              <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Concluindo...">Marcar como concluído</SubmitButton>
             </form>
           ) : null}
         </div>
@@ -219,12 +241,12 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
         {/* Trilho lateral: quem encaminhou e linha do tempo. */}
         <div className="space-y-4">
           <div className="card card-pad">
-            <h3 className="text-sm font-semibold text-ink">Encaminhado por</h3>
+            <h2 className="text-sm font-semibold text-ink">Encaminhado por</h2>
             <p className="mt-2 text-sm text-ink">{fromDoctor?.name ?? "—"}</p>
             {fromDoctor?.specialty ? <p className="text-xs text-faint">{fromDoctor.specialty}</p> : null}
           </div>
           <div className="card card-pad">
-            <h3 className="text-sm font-semibold text-ink">Situação</h3>
+            <h2 className="text-sm font-semibold text-ink">Situação</h2>
             <dl className="mt-2 space-y-1.5 text-sm">
               <div className="flex justify-between gap-2">
                 <dt className="text-faint">Estado</dt>
@@ -232,12 +254,12 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
               </div>
               <div className="flex justify-between gap-2">
                 <dt className="text-faint">Criado</dt>
-                <dd className="text-ink">{ref.createdAt.toLocaleDateString("pt-BR")}</dd>
+                <dd className="text-ink">{ref.createdAt.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</dd>
               </div>
               {ref.respondedAt ? (
                 <div className="flex justify-between gap-2">
                   <dt className="text-faint">Respondido</dt>
-                  <dd className="text-ink">{ref.respondedAt.toLocaleDateString("pt-BR")}</dd>
+                  <dd className="text-ink">{ref.respondedAt.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</dd>
                 </div>
               ) : null}
             </dl>

@@ -1,7 +1,7 @@
 "use server";
 
 import bcrypt from "bcryptjs";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -9,6 +9,7 @@ import { integrations } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { canManageIntegrations, last4 } from "@/lib/integrations";
+import { encryptSecret, decryptSecret } from "@/lib/secrets";
 import { providerPing, type AsaasMode } from "@/lib/asaas/provider";
 
 /**
@@ -58,6 +59,8 @@ export async function connectAsaas(formData: FormData): Promise<void> {
     status: "connected" as const,
     credentialLast4: secret ? last4(secret) : null,
     credentialHash: secret ? await bcrypt.hash(secret, 8) : null,
+    // §5: chave cifrada recuperável, para o modo live chamar o Asaas de verdade.
+    credentialEnc: secret ? encryptSecret(secret) : null,
     credentialSetAt: secret ? now : null,
     webhookToken,
     externalPending: false,
@@ -89,7 +92,8 @@ export async function setAsaasMode(formData: FormData): Promise<void> {
     .where(and(eq(integrations.companyId, user.companyId), eq(integrations.key, KEY)))
     .limit(1);
   if (!row) return ret("err=notconnected");
-  if (mode === "live" && !row.credentialHash) return ret("err=nokey");
+  // Para o live, a chave precisa ser RECUPERÁVEL (cofre), não só ter hash.
+  if (mode === "live" && !row.credentialEnc) return ret("err=nokey");
   await db
     .update(integrations)
     .set({ mode, statusDetail: mode === "live" ? "Modo produção (live)." : "Modo de teste (sandbox).", updatedAt: new Date() })
@@ -108,9 +112,9 @@ export async function testAsaasConnection(): Promise<void> {
     .where(and(eq(integrations.companyId, user.companyId), eq(integrations.key, KEY)))
     .limit(1);
   if (!row || row.status === "not_connected") return ret("err=notconnected");
-  // A credencial é hash (write-only); em live o provedor usaria a chave real. No
-  // ping passamos um marcador só para o ramo live saber que há credencial.
-  const ping = await providerPing({ mode: normMode(row.mode), apiKey: row.credentialHash ? "stored" : null });
+  // §5: em live, decifra a chave real do cofre e consulta a conta de verdade. No
+  // sandbox a chave é ignorada (o provedor aprova sem rede).
+  const ping = await providerPing({ mode: normMode(row.mode), apiKey: decryptSecret(row.credentialEnc) });
   await db
     .update(integrations)
     .set({ lastTestedAt: new Date(), status: ping.ok ? "connected" : "error", statusDetail: ping.detail, updatedAt: new Date() })
@@ -122,10 +126,16 @@ export async function testAsaasConnection(): Promise<void> {
 
 export async function disconnectAsaas(): Promise<void> {
   const user = await gate();
-  await db
+  // Só audita quando havia de fato uma conexão a desfazer: sem o gate ne()+RETURNING,
+  // um disconnect sobre uma conta já desconectada (ou inexistente) gravaria uma
+  // entrada falsa "Desconectou a conta Asaas" sem nada ter mudado (mesmo cluster
+  // de disconnectIntegration em integrations.ts).
+  const removed = await db
     .update(integrations)
-    .set({ status: "not_connected", credentialLast4: null, credentialHash: null, credentialSetAt: null, statusDetail: null, connectedAt: null, lastTestedAt: null, mode: "sandbox", updatedAt: new Date() })
-    .where(and(eq(integrations.companyId, user.companyId), eq(integrations.key, KEY)));
+    .set({ status: "not_connected", credentialLast4: null, credentialHash: null, credentialEnc: null, credentialSetAt: null, statusDetail: null, connectedAt: null, lastTestedAt: null, mode: "sandbox", updatedAt: new Date() })
+    .where(and(eq(integrations.companyId, user.companyId), eq(integrations.key, KEY), ne(integrations.status, "not_connected")))
+    .returning({ id: integrations.id });
+  if (!removed[0]) return ret("off=1");
   await logAudit(user, { action: "asaas.disconnect", targetType: "integration", targetLabel: "Asaas", detail: "Desconectou a conta Asaas." });
   revalidatePath(PAGE);
   ret("off=1");

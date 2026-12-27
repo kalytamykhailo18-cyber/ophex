@@ -1,5 +1,6 @@
 // Contas a pagar/receber e conciliação (spec 9.2). Helpers puros (sem imports
 // server-only) para rótulos, categorias e envelhecimento (aging).
+import { saoPauloCalendarDateUtc } from "@/lib/tz";
 
 // Recebíveis em aberto = ainda cobráveis (não pagos/cancelados/estornados/expirados).
 export const AR_OPEN_STATUSES = ["pending", "sent", "awaiting", "partially_paid", "failed"] as const;
@@ -34,11 +35,15 @@ export const AGING_LABEL: Record<AgingBucket, string> = {
 };
 
 // Dias em atraso a partir de uma data de vencimento (negativo/zero = em dia).
+// 'due' é uma data-calendário (coluna date), que chega como meia-noite UTC. "Hoje"
+// é a data-calendário no fuso da clínica (Brasília), também como meia-noite UTC —
+// senão, perto da meia-noite SP, uma conta vencendo "hoje" aparecia 1 dia atrasada
+// (o servidor roda UTC, já no dia seguinte). Compara duas datas-calendário.
 export function daysOverdue(due: Date | null, ref: Date = new Date()): number {
   if (!due) return 0;
-  const a = new Date(due); a.setHours(0, 0, 0, 0);
-  const b = new Date(ref); b.setHours(0, 0, 0, 0);
-  return Math.floor((b.getTime() - a.getTime()) / 86400000);
+  const a = Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), due.getUTCDate());
+  const b = saoPauloCalendarDateUtc(ref).getTime();
+  return Math.floor((b - a) / 86400000);
 }
 
 export function agingBucket(due: Date | null, ref: Date = new Date()): AgingBucket {
@@ -53,9 +58,23 @@ export function agingBucket(due: Date | null, ref: Date = new Date()): AgingBuck
 // Avança uma data pela recorrência (para gerar a próxima instância de uma conta).
 export function advanceByRecurrence(dateIso: string, recurrence: string): string {
   const d = new Date(`${dateIso}T00:00:00`);
-  if (recurrence === "weekly") d.setDate(d.getDate() + 7);
-  else if (recurrence === "monthly") d.setMonth(d.getMonth() + 1);
-  else return dateIso;
+  if (recurrence === "weekly") {
+    d.setDate(d.getDate() + 7);
+  } else if (recurrence === "monthly") {
+    // Avanço civil de 1 mês com clamp de fim de mês. O setMonth(+1) direto do JS
+    // transborda quando o dia não existe no mês alvo: 31/jan +1 vira 03/mar
+    // (fevereiro "estoura"), pulando fevereiro e caindo na data errada; 31/mar
+    // viraria 01/mai. Zera para o dia 1 antes de trocar o mês e depois fixa o
+    // dia no mínimo entre o original e o último dia do mês alvo. Mesmo clamp de
+    // fim de mês usado em computeNextRun (report-schedules) e tasks.advanceDueBy.
+    const origDay = d.getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth() + 1);
+    const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(origDay, lastDay));
+  } else {
+    return dateIso;
+  }
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");

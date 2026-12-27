@@ -1,11 +1,12 @@
 // §14.9 Respostas rápidas (servidor, NÃO "use server"): lista as respostas que a
 // pessoa enxerga (as compartilhadas da clínica + as próprias pessoais), busca por
 // atalho/texto e checa colisão de atalho dentro do escopo certo.
-import { and, asc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, ilike, or, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { quickReplies } from "@/db/schema";
 import type { QuickReply } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth";
+import { likeContains } from "@/lib/sql-like";
 
 // Visibilidade: compartilhadas (da empresa) + pessoais de quem está logado.
 function visibleCond(user: CurrentUser): SQL {
@@ -18,7 +19,10 @@ function visibleCond(user: CurrentUser): SQL {
 export async function listReplies(user: CurrentUser, opts: { q?: string } = {}): Promise<QuickReply[]> {
   const conds: SQL[] = [visibleCond(user)];
   const q = (opts.q ?? "").trim();
-  if (q) conds.push(or(ilike(quickReplies.shortcut, `%${q}%`), ilike(quickReplies.body, `%${q}%`), ilike(quickReplies.title, `%${q}%`))!);
+  if (q) {
+    const like = likeContains(q);
+    conds.push(or(ilike(quickReplies.shortcut, like), ilike(quickReplies.body, like), ilike(quickReplies.title, like))!);
+  }
   return db.select().from(quickReplies).where(and(...conds)).orderBy(asc(quickReplies.folder), asc(quickReplies.shortcut));
 }
 
@@ -27,17 +31,10 @@ export async function getReply(user: CurrentUser, id: string): Promise<QuickRepl
   return r ?? null;
 }
 
-// Colisão de atalho: compartilhadas colidem entre si; pessoais só com as do dono.
-export async function shortcutExists(user: CurrentUser, scope: "shared" | "personal", shortcut: string, excludeId?: string): Promise<boolean> {
-  const scopeCond =
-    scope === "shared"
-      ? eq(quickReplies.scope, "shared")
-      : and(eq(quickReplies.scope, "personal"), eq(quickReplies.ownerId, user.id))!;
-  const conds: SQL[] = [eq(quickReplies.companyId, user.companyId), scopeCond, eq(quickReplies.shortcut, shortcut)];
-  if (excludeId) conds.push(sql`${quickReplies.id} <> ${excludeId}`);
-  const [row] = await db.select({ id: quickReplies.id }).from(quickReplies).where(and(...conds)).limit(1);
-  return !!row;
-}
+// A colisão de atalho é checada sob advisory lock dentro das actions
+// create/updateQuickReply (ver src/lib/actions/quick-replies.ts): o check e a
+// gravação precisam ser atômicos, então a verificação vive junto da escrita e
+// não como helper separado (que reabriria a corrida check-then-act).
 
 // Helper para a lista agrupada por pasta (usado na tela de configuração).
 export function groupByFolder(rows: QuickReply[]): { folder: string; items: QuickReply[] }[] {

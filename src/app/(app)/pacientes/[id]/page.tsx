@@ -1,31 +1,38 @@
 import Link from "next/link";
+import { Suspense } from "react";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
-import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { patients, clinics, appointments, encounters, payments, waConversations } from "@/db/schema";
+import { patients, clinics, users } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { hasCap } from "@/lib/rbac";
 import { waLink } from "@/lib/whatsapp";
-import { apptStatusLabel, apptStatusBadge } from "@/lib/stages";
 import { getDefaultPipeline, listStages, stageLabelMap } from "@/lib/pipelines-server";
 import { colorBadge } from "@/lib/pipelines";
-import { setPatientStage, archivePatient, restorePatient } from "@/lib/actions/patients";
-import MergePanel from "@/components/MergePanel";
+import { setPatientStage, setContactOwner, restorePatient } from "@/lib/actions/patients";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import LinkPending from "@/components/ui/LinkPending";
 import TagEditor from "@/components/pacientes/TagEditor";
+import RecentPatientTracker from "@/components/pacientes/RecentPatientTracker";
 import { listTags, tagsForPatient } from "@/lib/tags";
-import { formatPhone, brl } from "@/lib/format";
+import { formatPhone } from "@/lib/format";
 import EncounterForm from "@/components/EncounterForm";
 import AiConsult from "@/components/AiConsult";
-import ContactTimeline from "@/components/ContactTimeline";
 import Tabs from "@/components/Tabs";
-import PatientDetailsForm from "@/components/PatientDetailsForm";
-import { listFieldDefs } from "@/lib/custom-fields-server";
-import { setPatientCustomValues } from "@/lib/actions/custom-fields";
-import { listInsurers, listPlans } from "@/lib/insurers-server";
-import { setPatientInsurance } from "@/lib/actions/insurers";
-import CustomFieldsCard from "@/components/CustomFieldsCard";
-import { buildTimeline } from "@/lib/timeline";
-import { IconChevron, IconPhone, IconActivity, IconCalendar, IconMessage, IconHeart, IconLock } from "@/components/icons";
+import { SkeletonCard, SkeletonText } from "@/components/Skeleton";
+import { SectionBoundary } from "@/components/pacientes/SectionBoundary";
+import {
+  QuickSummary,
+  DuplicatesIndicator,
+  OverviewPanel,
+  DetailsPanel,
+  ConversationsPanel,
+  AppointmentsPanel,
+  FinancialPanel,
+  ClinicalPanel,
+} from "@/components/pacientes/sections";
+import { IconPhone, IconActivity, IconCalendar, IconHeart, IconLock } from "@/components/icons";
 
 function initials(name: string) {
   const p = name.trim().split(/\s+/);
@@ -42,12 +49,38 @@ function ageFrom(birth: string | null): number | null {
   return age >= 0 && age < 150 ? age : null;
 }
 
-export default async function PatientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cfErr?: string }> }) {
+// Esqueleto padrão de uma aba enquanto a seção carrega (§134 "loading").
+function PanelSkeleton() {
+  return (
+    <div className="space-y-3" aria-busy="true">
+      <SkeletonCard />
+      <SkeletonCard />
+    </div>
+  );
+}
+// Esqueleto do resumo rápido (4 mini-cards).
+function SummarySkeleton() {
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-busy="true">
+      {Array.from({ length: 4 }).map((_, i) => (
+        <div key={i} className="card card-pad">
+          <SkeletonText lines={2} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default async function PatientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cfErr?: string; insErr?: string }> }) {
   const { id } = await params;
-  const { cfErr } = await searchParams;
+  const { cfErr, insErr } = await searchParams;
   const user = await requireUser();
   await requireCap(user, "patients.view");
 
+  // Núcleo do contato: uma consulta rápida indexada, suficiente para a casca
+  // (cabeçalho, etapa, responsável, etiquetas, avisos). As seções pesadas
+  // (linha do tempo, consultas, financeiro, clínico, duplicados) carregam depois,
+  // cada uma em seu próprio <Suspense> + fronteira de erro (spec §134).
   const rows = await db
     .select({
       id: patients.id,
@@ -61,10 +94,10 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
       stage: patients.stage,
       pipelineId: patients.pipelineId,
       source: patients.source,
+      ownerId: patients.ownerId,
       lossReason: patients.lossReason,
       payerType: patients.payerType,
       insuranceName: patients.insuranceName,
-      insurerId: patients.insurerId,
       insurancePlanId: patients.insurancePlanId,
       insuranceCardNumber: patients.insuranceCardNumber,
       insuranceCardValidThru: patients.insuranceCardValidThru,
@@ -75,7 +108,6 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
       lgpdStatus: patients.lgpdStatus,
       anonymizedAt: patients.anonymizedAt,
       archivedAt: patients.archivedAt,
-      createdAt: patients.createdAt,
       customValues: patients.customValues,
       clinicName: clinics.name,
     })
@@ -95,33 +127,6 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const stageLabels = await stageLabelMap(user);
   const currentStage = stageLabels.get(patient.stage);
 
-  const [appts, recs, pays] = await Promise.all([
-    db
-      .select({ id: appointments.id, startsAt: appointments.startsAt, status: appointments.status, reason: appointments.reason })
-      .from(appointments)
-      .where(and(eq(appointments.patientId, id), tenantFilter(user, appointments.companyId, appointments.clinicId)))
-      .orderBy(desc(appointments.startsAt)),
-    db
-      .select({ id: encounters.id, happenedAt: encounters.happenedAt, complaint: encounters.complaint, notes: encounters.notes, diagnosis: encounters.diagnosis })
-      .from(encounters)
-      .where(and(eq(encounters.patientId, id), tenantFilter(user, encounters.companyId, encounters.clinicId)))
-      .orderBy(desc(encounters.happenedAt)),
-    db
-      .select({
-        id: payments.id,
-        description: payments.description,
-        amountCents: payments.amountCents,
-        status: payments.status,
-        dueDate: payments.dueDate,
-        createdAt: payments.createdAt,
-      })
-      .from(payments)
-      .where(and(eq(payments.patientId, id), tenantFilter(user, payments.companyId, payments.clinicId)))
-      .orderBy(desc(payments.createdAt)),
-  ]);
-
-  const timeline = await buildTimeline(user, id);
-
   // Per-tab RBAC (spec 5.3): inbox and financial by capability; clinical by role.
   const showConversations = hasCap(user.capabilities, "inbox.view");
   const showFinancial = hasCap(user.capabilities, "finance.view");
@@ -129,312 +134,97 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const canViewClinical = canWriteRecord;
   const canEditDetails = user.role !== "doctor";
   const isManagement = user.role === "owner" || user.role === "admin" || user.role === "manager";
-  // Campos personalizados a exibir no 360 (spec 14.4).
-  const customFieldDefs = await listFieldDefs(user, { activeOnly: true, for360: true });
-  // Convênios ativos da empresa, para o cartão de convênio do paciente (Fase 7 §2.1).
-  const [insurerOpts, planOpts] = await Promise.all([listInsurers(user, { activeOnly: true }), listPlans(user, { activeOnly: true })]);
+  const canBook = hasCap(user.capabilities, "agenda.view") && !patient.archivedAt && patient.lgpdStatus !== "anonymized";
+  const canAssignOwner = hasCap(user.capabilities, "crm.view");
 
-  // Candidatos para mesclar: outros contatos ativos no escopo do usuário.
-  const mergeCandidates = isManagement
-    ? (
-        await db
-          .select({ id: patients.id, name: patients.name })
-          .from(patients)
-          .where(and(ne(patients.id, id), isNull(patients.archivedAt), tenantFilter(user, patients.companyId, patients.clinicId)))
-          .orderBy(asc(patients.name))
-      ).slice(0, 200)
-    : [];
-
-  const convs = showConversations
-    ? await db
-        .select({ id: waConversations.id, contactName: waConversations.contactName, phone: waConversations.phone, platform: waConversations.platform, externalId: waConversations.externalId, lastMessageAt: waConversations.lastMessageAt })
-        .from(waConversations)
-        .where(and(eq(waConversations.patientId, id), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
-        .orderBy(desc(waConversations.lastMessageAt))
-    : [];
+  // Equipe ativa da empresa para o seletor de responsável (nomes para exibição).
+  const staffOpts = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(and(eq(users.companyId, user.companyId), eq(users.active, true)))
+    .orderBy(asc(users.name));
+  const ownerName = patient.ownerId ? staffOpts.find((u) => u.id === patient.ownerId)?.name ?? null : null;
 
   const wa = waLink(patient.phone, `Olá ${patient.name.split(" ")[0]}, aqui é da ${patient.clinicName}.`);
-
-  // Resumo do paciente
   const age = ageFrom(patient.birthDate);
   const allergyList = (patient.allergies ?? "")
     .split(/[,;\n]/)
     .map((x) => x.trim())
     .filter(Boolean);
-  const now = new Date();
-  const upcoming = [...appts].reverse().find((a) => a.startsAt > now && (a.status === "scheduled" || a.status === "confirmed"));
-  const lastVisit = appts.find((a) => a.startsAt <= now && a.status === "done");
-  const openCents = pays.filter((p) => p.status === "pending").reduce((s, p) => s + p.amountCents, 0);
-  const paidCents = pays.filter((p) => p.status === "paid").reduce((s, p) => s + p.amountCents, 0);
-  const shortDate = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" });
 
-  const payBadge: Record<string, string> = { pending: "badge-warn", paid: "badge-success", canceled: "badge-danger" };
-  const payLabel: Record<string, string> = { pending: "Pendente", paid: "Pago", canceled: "Cancelado" };
-
-  // Assemble the Contact 360 tabs, each added only if the viewer is permitted.
+  // Monta as abas (apenas as permitidas); cada painel carrega sozinho.
   const tabs: { id: string; label: string }[] = [];
   const panels: React.ReactNode[] = [];
 
   tabs.push({ id: "overview", label: "Visão geral" });
   panels.push(
-    <ContactTimeline key="overview" patientId={patient.id} items={timeline.items} categories={timeline.categories} />,
+    <SectionBoundary key="overview" label="a visão geral">
+      <Suspense fallback={<PanelSkeleton />}>
+        <OverviewPanel user={user} patientId={patient.id} />
+      </Suspense>
+    </SectionBoundary>,
   );
 
   tabs.push({ id: "details", label: "Dados" });
   panels.push(
-    <div key="details" className="space-y-4">
-      <PatientDetailsForm
-        canEdit={canEditDetails}
-        patient={{
-          id: patient.id,
-          name: patient.name,
-          phone: patient.phone,
-          email: patient.email,
-          document: patient.document,
-          birthDate: patient.birthDate,
-          payerType: patient.payerType,
-          insuranceName: patient.insuranceName,
-          responsibleName: patient.responsibleName,
-          responsiblePhone: patient.responsiblePhone,
-          consentStatus: patient.consentStatus,
-        }}
-      />
-
-      {customFieldDefs.length > 0 ? (
-        <CustomFieldsCard defs={customFieldDefs} values={patient.customValues ?? {}} canEdit={canEditDetails} action={setPatientCustomValues} hidden={{ name: "patientId", value: patient.id }} err={cfErr} />
-      ) : null}
-
-      {/* Convênio (Fase 7 §2.1): operadora, plano e carteirinha do paciente. */}
-      <div className="card card-pad space-y-4" data-insurance-card>
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Convênio</div>
-        {canEditDetails ? (
-          <form action={setPatientInsurance} className="space-y-3" data-insurance-form>
-            <input type="hidden" name="patientId" value={patient.id} />
-            <label className="block text-xs">Tipo de pagador
-              <select name="payerType" defaultValue={patient.payerType} className="select select-sm w-full" data-payer-type>
-                <option value="private">Particular</option>
-                <option value="insurance">Convênio</option>
-              </select>
-            </label>
-            <label className="block text-xs">Plano
-              <select name="insurancePlanId" defaultValue={patient.insurancePlanId ?? ""} className="select select-sm w-full" data-insurance-plan>
-                <option value="">Sem plano específico</option>
-                {planOpts.map((pl) => {
-                  const ins = insurerOpts.find((i) => i.id === pl.insurerId);
-                  return <option key={pl.id} value={pl.id}>{(ins?.name ?? "") + " — " + pl.name}</option>;
-                })}
-              </select>
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block text-xs">Carteirinha
-                <input name="cardNumber" defaultValue={patient.insuranceCardNumber ?? ""} maxLength={60} className="input input-sm w-full" data-insurance-card-number />
-              </label>
-              <label className="block text-xs">Validade
-                <input name="cardValidThru" defaultValue={patient.insuranceCardValidThru ?? ""} maxLength={20} placeholder="MM/AAAA" className="input input-sm w-full" />
-              </label>
-            </div>
-            <label className="block text-xs">Titular (se diferente do paciente)
-              <input name="holderName" defaultValue={patient.insuranceHolderName ?? ""} maxLength={120} className="input input-sm w-full" />
-            </label>
-            {insurerOpts.length === 0 ? <p className="text-[11px] text-faint">Nenhuma operadora cadastrada. Cadastre em Configurações › Convênios.</p> : null}
-            <button type="submit" className="btn btn-sm btn-primary">Salvar convênio</button>
-          </form>
-        ) : (
-          <div className="text-sm text-muted" data-insurance-readonly>
-            {patient.payerType === "insurance"
-              ? `Convênio${patient.insuranceName ? `: ${patient.insuranceName}` : ""}${patient.insuranceCardNumber ? ` · carteirinha ${patient.insuranceCardNumber}` : ""}`
-              : "Particular"}
-          </div>
-        )}
-      </div>
-
-      {/* Pacotes de sessões (Fase 7 §4.2): pacotes contratados e saldo. */}
-      <Link href={`/pacientes/${patient.id}/pacotes`} className="card card-pad flex items-center justify-between gap-3 hover:border-brand-100" data-packages-link>
-        <div>
-          <div className="text-sm font-semibold text-ink">Pacotes de sessões</div>
-          <p className="text-xs text-muted">Sessões contratadas e usadas (ex.: fisioterapia): acompanhe o saldo.</p>
-        </div>
-        <IconChevron className="h-5 w-5 text-faint" />
-      </Link>
-
-      {canEditDetails ? (
-        <div className="card card-pad space-y-4">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Gerenciar contato</div>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-medium text-ink">{patient.archivedAt ? "Contato arquivado" : "Arquivar contato"}</div>
-              <p className="text-xs text-muted">Arquivar esconde o contato das listas ativas, mas mantém todo o histórico.</p>
-            </div>
-            {patient.archivedAt ? (
-              <form action={restorePatient}>
-                <input type="hidden" name="id" value={patient.id} />
-                <button type="submit" className="btn btn-sm btn-primary">Restaurar</button>
-              </form>
-            ) : (
-              <form action={archivePatient}>
-                <input type="hidden" name="id" value={patient.id} />
-                <button type="submit" className="btn btn-sm btn-outline">Arquivar</button>
-              </form>
-            )}
-          </div>
-
-          {isManagement ? (
-            <div className="border-t border-line pt-4">
-              <MergePanel survivorId={patient.id} survivorName={patient.name} candidates={mergeCandidates} />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-    </div>,
+    <SectionBoundary key="details" label="os dados do contato">
+      <Suspense fallback={<PanelSkeleton />}>
+        <DetailsPanel user={user} patient={patient} canEditDetails={canEditDetails} isManagement={isManagement} cfErr={cfErr} insErr={insErr} />
+      </Suspense>
+    </SectionBoundary>,
   );
 
   if (showConversations) {
     tabs.push({ id: "conversations", label: "Conversas" });
     panels.push(
-      <div key="conversations">
-        {convs.length === 0 ? (
-          <div className="empty">
-            <IconMessage className="mb-2 h-6 w-6 text-faint" />
-            <p className="text-sm font-medium text-ink">Nenhuma conversa vinculada</p>
-            <p className="text-xs text-muted">As conversas deste contato no inbox aparecem aqui.</p>
-          </div>
-        ) : (
-          <ul className="space-y-2">
-            {convs.map((c) => (
-              <li key={c.id}>
-                <Link href={`/mensagens?c=${c.id}`} data-conv-platform={c.platform} className="card card-pad flex items-center justify-between gap-3 hover:border-brand-100">
-                  <div className="flex items-center gap-3">
-                    <span className="avatar">{initials(c.contactName)}</span>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-ink">{c.contactName}</span>
-                        <span className="badge badge-muted text-[9px]">{c.platform === "instagram" ? "Instagram" : c.platform === "email" ? "E-mail" : "WhatsApp"}</span>
-                      </div>
-                      <div className="text-xs text-faint">{c.platform === "instagram" ? "Instagram Direct" : c.platform === "email" ? c.externalId : formatPhone(c.phone)}</div>
-                    </div>
-                  </div>
-                  <span className="text-[11px] text-faint">{c.lastMessageAt.toLocaleDateString("pt-BR")}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>,
+      <SectionBoundary key="conversations" label="as conversas">
+        <Suspense fallback={<PanelSkeleton />}>
+          <ConversationsPanel user={user} patientId={patient.id} />
+        </Suspense>
+      </SectionBoundary>,
     );
   }
 
   tabs.push({ id: "appointments", label: "Consultas" });
   panels.push(
-    <div key="appointments">
-      {appts.length === 0 ? (
-        <div className="empty">
-          <IconCalendar className="mb-2 h-6 w-6 text-faint" />
-          <p className="text-sm font-medium text-ink">Nenhuma consulta</p>
-        </div>
-      ) : (
-        <ul className="space-y-2">
-          {appts.map((a) => (
-            <li key={a.id} className="card card-pad flex items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-semibold text-ink">
-                  {a.startsAt.toLocaleDateString("pt-BR")} · {a.startsAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
-                </div>
-                {a.reason ? <div className="mt-0.5 text-xs text-muted">{a.reason}</div> : null}
-              </div>
-              <span className={`badge ${apptStatusBadge[a.status]}`}>{apptStatusLabel[a.status]}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>,
+    <SectionBoundary key="appointments" label="as consultas">
+      <Suspense fallback={<PanelSkeleton />}>
+        <AppointmentsPanel user={user} patientId={patient.id} />
+      </Suspense>
+    </SectionBoundary>,
   );
 
   if (showFinancial) {
     tabs.push({ id: "financial", label: "Financeiro" });
     panels.push(
-      <div key="financial">
-        <div className="mb-3 grid grid-cols-2 gap-3">
-          <div className="card card-pad">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Em aberto</div>
-            <div className={`mt-1 text-sm font-semibold ${openCents > 0 ? "text-warn" : "text-ink"}`}>{brl(openCents)}</div>
-          </div>
-          <div className="card card-pad">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Total pago</div>
-            <div className="mt-1 text-sm font-semibold text-success">{brl(paidCents)}</div>
-          </div>
-        </div>
-        {pays.length === 0 ? (
-          <div className="empty">
-            <p className="text-sm font-medium text-ink">Nenhuma cobrança</p>
-          </div>
-        ) : (
-          <ul className="space-y-2">
-            {pays.map((p) => (
-              <li key={p.id} className="card card-pad flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-semibold text-ink">{p.description}</div>
-                  <div className="text-xs text-faint">
-                    {brl(p.amountCents)}
-                    {p.dueDate ? ` · vence ${new Date(p.dueDate).toLocaleDateString("pt-BR")}` : ""}
-                  </div>
-                </div>
-                <span className={`badge ${payBadge[p.status]}`}>{payLabel[p.status]}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>,
+      <SectionBoundary key="financial" label="o financeiro">
+        <Suspense fallback={<PanelSkeleton />}>
+          <FinancialPanel user={user} patientId={patient.id} />
+        </Suspense>
+      </SectionBoundary>,
     );
   }
 
   if (canViewClinical) {
     tabs.push({ id: "clinical", label: "Clínico" });
     panels.push(
-      <div key="clinical">
-        <Link
-          href={`/pacientes/${patient.id}/prontuario`}
-          className="card card-pad mb-3 flex items-center justify-between gap-3 hover:border-brand-100"
-        >
-          <div>
-            <div className="text-sm font-semibold text-ink">Abrir prontuário completo</div>
-            <p className="text-xs text-muted">Cabeçalho de segurança, linha do tempo clínica, problemas e medicações.</p>
-          </div>
-          <IconChevron className="h-5 w-5 text-faint" />
-        </Link>
-        {canWriteRecord ? (
-          <div className="mb-3 flex flex-wrap gap-2">
-            <AiConsult patientId={patient.id} />
-            <EncounterForm patientId={patient.id} />
-          </div>
-        ) : null}
-        {recs.length === 0 ? (
-          <div className="empty">
-            <IconActivity className="mb-2 h-6 w-6 text-faint" />
-            <p className="text-sm font-medium text-ink">Nenhum atendimento registrado</p>
-          </div>
-        ) : (
-          <ul className="space-y-3">
-            {recs.map((r) => (
-              <li key={r.id} className="card card-pad">
-                <div className="text-xs font-medium text-faint">
-                  {r.happenedAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" })}
-                </div>
-                {r.complaint ? <div className="mt-1 text-sm font-semibold text-ink">{r.complaint}</div> : null}
-                {r.notes ? <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-muted">{r.notes}</p> : null}
-                {r.diagnosis ? <div className="mt-2"><span className="badge badge-muted">{r.diagnosis}</span></div> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>,
+      <SectionBoundary key="clinical" label="o clínico">
+        <Suspense fallback={<PanelSkeleton />}>
+          <ClinicalPanel
+            user={user}
+            patientId={patient.id}
+            canWriteRecord={canWriteRecord}
+            EncounterActions={<><AiConsult patientId={patient.id} /><EncounterForm patientId={patient.id} /></>}
+          />
+        </Suspense>
+      </SectionBoundary>,
     );
   }
 
   return (
     <div>
-      <Link href="/pacientes" className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-        <IconChevron className="h-4 w-4 rotate-180" /> Pacientes
-      </Link>
+      <RecentPatientTracker id={patient.id} name={patient.name} />
+      <BackButton fallbackHref="/pacientes" label="Pacientes" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
 
       {/* Alerta de segurança (alergias) visível a todos os perfis, inclusive o
           balcão, conforme spec 5.3/8.0. */}
@@ -448,13 +238,23 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
         </div>
       ) : null}
 
+      {/* Indicador de possíveis duplicados (spec 5.3): só p/ gestão (oferece mesclar);
+          carrega sozinho e, por ser opcional, some silenciosamente em caso de erro. */}
+      {isManagement ? (
+        <SectionBoundary silent>
+          <Suspense fallback={null}>
+            <DuplicatesIndicator user={user} patientId={patient.id} patientName={patient.name} phone={patient.phone} email={patient.email} document={patient.document} />
+          </Suspense>
+        </SectionBoundary>
+      ) : null}
+
       {patient.lgpdStatus === "anonymized" ? (
         <div className="mt-3 flex items-start gap-2 rounded-xl border border-line bg-surface-2 px-4 py-2.5">
           <IconLock className="mt-0.5 h-5 w-5 shrink-0 text-faint" />
           <div>
             <div className="text-sm font-semibold text-ink">Titular anonimizado (LGPD)</div>
             <div className="text-xs text-muted">
-              Os dados pessoais foram removidos a pedido{patient.anonymizedAt ? ` em ${patient.anonymizedAt.toLocaleDateString("pt-BR")}` : ""}. O prontuário e o financeiro foram preservados por retenção legal.
+              Os dados pessoais foram removidos a pedido{patient.anonymizedAt ? ` em ${patient.anonymizedAt.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}. O prontuário e o financeiro foram preservados por retenção legal.
             </div>
           </div>
         </div>
@@ -466,7 +266,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           {canEditDetails ? (
             <form action={restorePatient}>
               <input type="hidden" name="id" value={patient.id} />
-              <button type="submit" className="btn btn-sm btn-outline">Restaurar</button>
+              <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Restaurando...">Restaurar</SubmitButton>
             </form>
           ) : null}
         </div>
@@ -484,15 +284,20 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 {patient.phone ? <span className="inline-flex items-center gap-1"><IconPhone className="h-4 w-4 text-faint" /> {formatPhone(patient.phone)}</span> : null}
                 {patient.birthDate ? (
                   <span className="text-faint">
-                    {new Date(patient.birthDate).toLocaleDateString("pt-BR")}{age !== null ? ` (${age} anos)` : ""}
+                    {new Date(patient.birthDate).toLocaleDateString("pt-BR", { timeZone: "UTC" })}{age !== null ? ` (${age} anos)` : ""}
                   </span>
                 ) : null}
                 {patient.source ? <span className="text-faint">Origem: {patient.source}</span> : null}
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className={`badge ${currentStage?.badge ?? colorBadge("slate")}`}>{currentStage?.label ?? patient.stage}</span>
+            {canBook ? (
+              <Link href={`/agenda?paciente=${patient.id}`} className="btn btn-sm btn-primary" data-book-appointment>
+                <IconCalendar className="h-4 w-4" /> Agendar<LinkPending />
+              </Link>
+            ) : null}
             {wa ? (
               <a href={wa} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-wa"><IconPhone className="h-4 w-4" /> WhatsApp</a>
             ) : null}
@@ -510,8 +315,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               <option value={patient.stage}>{currentStage?.label ?? patient.stage}</option>
             )}
           </select>
-          {/* Motivo da perda (§6.2): usado quando a etapa escolhida é do tipo perda.
-              Pré-preenche o motivo atual; alimenta o relatório de perdas por motivo. */}
+          {/* Motivo da perda (§6.2): usado quando a etapa escolhida é do tipo perda. */}
           <input
             name="reason"
             defaultValue={patient.lossReason ?? ""}
@@ -528,39 +332,42 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             <option value="Fora da área de atuação" />
             <option value="Desistiu do tratamento" />
           </datalist>
-          <button type="submit" className="btn btn-sm btn-outline">Atualizar</button>
+          <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Atualizando...">Atualizar</SubmitButton>
         </form>
         {patient.lossReason && stageDefs.some((s) => s.key === patient.stage && s.kind === "lost") && (
-          <p className="mt-1 text-xs text-rose-700" data-current-loss-reason>Motivo da perda: {patient.lossReason}</p>
+          <p className="mt-1 text-xs font-medium text-danger" data-current-loss-reason>Motivo da perda: {patient.lossReason}</p>
+        )}
+
+        {/* Responsável pelo contato (spec 5.3 "change stage/owner/tags"). É o
+            dono do lead/paciente no CRM — distinto do responsável legal (menor). */}
+        {canAssignOwner ? (
+          <form action={setContactOwner} className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+            <input type="hidden" name="id" value={patient.id} />
+            <label htmlFor="contact-owner" className="text-xs font-medium text-muted">Responsável pelo contato</label>
+            <select id="contact-owner" name="ownerId" defaultValue={patient.ownerId ?? ""} className="select max-w-[220px] py-2" data-contact-owner>
+              <option value="">Sem responsável</option>
+              {staffOpts.map((u) => (
+                <option key={u.id} value={u.id}>{u.name}</option>
+              ))}
+            </select>
+            <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Atualizando...">Atualizar</SubmitButton>
+          </form>
+        ) : (
+          <div className="mt-3 border-t border-line pt-3 text-xs text-muted" data-contact-owner-readonly>
+            Responsável pelo contato: <span className="font-medium text-ink">{ownerName ?? "Sem responsável"}</span>
+          </div>
         )}
 
         <TagEditor patientId={patient.id} tags={patientTagList} catalog={tagCatalog} />
       </div>
 
-      {/* Resumo rápido. Os totais financeiros só aparecem para quem tem finance.view. */}
-      <div className={`mt-4 grid grid-cols-2 gap-3 ${showFinancial ? "sm:grid-cols-4" : "sm:grid-cols-2"}`}>
-        <div className="card card-pad">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Próxima consulta</div>
-          <div className="mt-1 text-sm font-semibold text-ink">
-            {upcoming ? `${shortDate(upcoming.startsAt)} · ${upcoming.startsAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "—"}
-          </div>
-        </div>
-        <div className="card card-pad">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Último atendimento</div>
-          <div className="mt-1 text-sm font-semibold text-ink">{lastVisit ? shortDate(lastVisit.startsAt) : "—"}</div>
-        </div>
-        {showFinancial ? (
-          <>
-            <div className="card card-pad">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Em aberto</div>
-              <div className={`mt-1 text-sm font-semibold ${openCents > 0 ? "text-warn" : "text-ink"}`}>{brl(openCents)}</div>
-            </div>
-            <div className="card card-pad">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Total pago</div>
-              <div className="mt-1 text-sm font-semibold text-success">{brl(paidCents)}</div>
-            </div>
-          </>
-        ) : null}
+      {/* Resumo rápido (carrega sozinho). Os totais financeiros só p/ finance.view. */}
+      <div className="mt-4">
+        <SectionBoundary label="o resumo">
+          <Suspense fallback={<SummarySkeleton />}>
+            <QuickSummary user={user} patientId={patient.id} showFinancial={showFinancial} />
+          </Suspense>
+        </SectionBoundary>
       </div>
 
       {patient.notes ? (
@@ -577,4 +384,3 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
     </div>
   );
 }
-

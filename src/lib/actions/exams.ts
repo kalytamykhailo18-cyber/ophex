@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -139,7 +139,14 @@ export async function advanceExamStatus(formData: FormData): Promise<void> {
   if (!exam) return;
   const next = nextExamStatus(exam.status);
   if (!next) return;
-  await db.update(examRequests).set({ status: next as typeof exam.status, updatedAt: new Date() }).where(eq(examRequests.id, exam.id));
+  // Avanço condicionado ao estado lido (RETURNING): dois cliques simultâneos não
+  // avançam/auditam duas vezes, e não sobrepõe um estado mudado em paralelo.
+  const advanced = await db
+    .update(examRequests)
+    .set({ status: next as typeof exam.status, updatedAt: new Date() })
+    .where(and(eq(examRequests.id, exam.id), eq(examRequests.status, exam.status)))
+    .returning({ id: examRequests.id });
+  if (!advanced[0]) return;
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "exam.advance", targetType: "patient", targetId: exam.patientId, targetLabel: next, detail: `Avançou o pedido de exame para ${next}` },
@@ -180,7 +187,22 @@ export async function uploadExamResult(_prev: ExamState, formData: FormData): Pr
     uploadedBy: user.id,
     uploadedByName: user.name,
   });
-  await db.update(examRequests).set({ status: "result_received", updatedAt: new Date() }).where(eq(examRequests.id, exam.id));
+  // Um resultado recém-anexado precisa ser (re)revisado: volta o status para
+  // "result_received". Se o exame JÁ estava "reviewed", a revisão anterior era
+  // sobre o resultado antigo — então zera os marcadores de revisão (reviewedAt/
+  // reviewedBy/abnormal/critical) para não ficar um estado contraditório (status
+  // "resultado recebido" carregando uma revisão antiga) e para o resultado novo
+  // de fato passar pela revisão do médico de novo. Sem exame já revisado os campos
+  // já são null/false, então o reset é inócuo. Também zera a liberação ao paciente
+  // (sentToPatientAt/sendResult): se o resultado anterior já tinha sido liberado, a
+  // liberação era do resultado ANTIGO — o novo precisa passar de novo pelo ciclo
+  // revisão -> liberação (sendExamResultToPatient exige status "reviewed"), senão o
+  // exame mostraria "liberado ao paciente" enquanto um resultado mais novo, não
+  // revisado nem liberado, o substitui.
+  await db
+    .update(examRequests)
+    .set({ status: "result_received", reviewedAt: null, reviewedBy: null, abnormal: false, critical: false, sentToPatientAt: null, sendResult: null, updatedAt: new Date() })
+    .where(eq(examRequests.id, exam.id));
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
@@ -198,10 +220,17 @@ export async function markExamReviewed(formData: FormData): Promise<void> {
   if (exam.status !== "result_received") return;
   const abnormal = formData.get("abnormal") === "1";
   const critical = formData.get("critical") === "1";
-  await db
+  // Revisão atômica (RETURNING): só a PRIMEIRA revisão vence. Sem isto, duas
+  // revisões concorrentes gravavam os flags (alterado/crítico) e o revisor duas
+  // vezes — os flags que seguram o envio do resultado alterado ao paciente
+  // (sendExamResultToPatient) precisam ser os do revisor autoritativo, não de uma
+  // segunda gravação em corrida.
+  const reviewed = await db
     .update(examRequests)
     .set({ status: "reviewed", abnormal, critical, reviewedAt: new Date(), reviewedBy: user.id, updatedAt: new Date() })
-    .where(eq(examRequests.id, exam.id));
+    .where(and(eq(examRequests.id, exam.id), eq(examRequests.status, "result_received")))
+    .returning({ id: examRequests.id });
+  if (!reviewed[0]) return;
 
   // Crítico: alerta persistente + trilha. A tarefa de alta prioridade entra
   // quando o módulo de tarefas (spec 10) existir; por ora fica o alerta/auditoria.
@@ -237,7 +266,11 @@ export async function sendExamRequest(formData: FormData): Promise<void> {
   revalidateExam(exam.patientId, exam.id);
 }
 
-// ---- Entregar o RESULTADO ao paciente (médico; consentido e revisado) -------
+// ---- Liberar o RESULTADO ao paciente (médico; consentido e revisado) --------
+// "Liberar" (não "entregar"): a ação marca o resultado como disponibilizado ao
+// paciente após a revisão clínica; a transmissão em si (portal/retirada) é
+// externa. Não afirma uma entrega automática que o sistema não realiza — mesma
+// honestidade do seam de campanhas de e-mail ("não simula um envio que não aconteceu").
 export async function sendExamResultToPatient(formData: FormData): Promise<void> {
   const user = await requireDoctor();
   const exam = await loadExam(user, String(formData.get("id") ?? ""));
@@ -250,19 +283,43 @@ export async function sendExamResultToPatient(formData: FormData): Promise<void>
     revalidateExam(exam.patientId, exam.id);
     return;
   }
-  // Resultado sensível (alterado/crítico) só vai ao paciente após revisão clínica.
-  if ((exam.abnormal || exam.critical) && exam.status !== "reviewed") {
-    await db.update(examRequests).set({ sendResult: "resultado alterado retido até a revisão clínica", updatedAt: new Date() }).where(eq(examRequests.id, exam.id));
+  // O resultado só vai ao paciente APÓS a revisão clínica. O gate antigo só retinha
+  // quando abnormal||critical — mas esses flags são setados PELA revisão
+  // (markExamReviewed), então um resultado NÃO revisado tem ambos false por padrão e
+  // passava como se "normal", entregando ao paciente algo que nenhum clínico avaliou.
+  // A tela só mostra o botão em status "reviewed"; o servidor exige o mesmo (fecha o
+  // caminho por request forjado / fora da tela). abnormal/critical só existem após a
+  // revisão, então exigir "reviewed" cobre o caso sensível por construção.
+  if (exam.status !== "reviewed") {
+    await db.update(examRequests).set({ sendResult: "resultado retido até a revisão clínica", updatedAt: new Date() }).where(eq(examRequests.id, exam.id));
     revalidateExam(exam.patientId, exam.id);
     return;
   }
-  await db
+  // A liberação é CONDICIONADA ao status ainda "reviewed" (RETURNING), não só à
+  // leitura feita acima: entre o loadExam e aqui, um operador pode anexar um
+  // resultado NOVO (uploadExamResult), que volta o status para "result_received" e
+  // zera sentToPatientAt/revisão. Sem a condição, esta escrita (WHERE só por id)
+  // marcaria "liberado para o paciente" sobre um resultado novo NÃO revisado por
+  // clínico nenhum — exatamente o caso sensível que o gate acima existe para barrar.
+  // Se o estado mudou, retém e não audita uma liberação que não vale mais.
+  // O isNull(sentToPatientAt) também torna a liberação IDEMPOTENTE: liberar NÃO muda o
+  // status (segue "reviewed"), então sem este termo um duplo clique casava o gate de
+  // novo e gravava uma SEGUNDA trilha "Liberou o resultado para o paciente" (e
+  // sobrescrevia o sentToPatientAt). Uma re-liberação legítima após um resultado novo
+  // continua funcionando: uploadExamResult zera sentToPatientAt (e o status) no ciclo.
+  const released = await db
     .update(examRequests)
-    .set({ sentToPatientAt: new Date(), sendResult: "resultado entregue ao paciente", updatedAt: new Date() })
-    .where(eq(examRequests.id, exam.id));
+    .set({ sentToPatientAt: new Date(), sendResult: "resultado liberado para o paciente", updatedAt: new Date() })
+    .where(and(eq(examRequests.id, exam.id), eq(examRequests.status, "reviewed"), isNull(examRequests.sentToPatientAt)))
+    .returning({ id: examRequests.id });
+  if (!released[0]) {
+    await db.update(examRequests).set({ sendResult: "resultado retido até a revisão clínica", updatedAt: new Date() }).where(and(eq(examRequests.id, exam.id), ne(examRequests.status, "reviewed")));
+    revalidateExam(exam.patientId, exam.id);
+    return;
+  }
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
-    { action: "exam.send_result", targetType: "patient", targetId: exam.patientId, targetLabel: patient.name, detail: "Entregou o resultado ao paciente" },
+    { action: "exam.send_result", targetType: "patient", targetId: exam.patientId, targetLabel: patient.name, detail: "Liberou o resultado para o paciente" },
   );
   revalidateExam(exam.patientId, exam.id);
 }

@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { eq, ne } from "drizzle-orm";
+import { and, eq, ne, isNull, isNotNull } from "drizzle-orm";
 import { db } from "@/db";
 import { platformPlans } from "@/db/schema";
 import { requireOperator } from "@/lib/platform/auth";
@@ -81,12 +81,21 @@ export async function setDefaultPlan(formData: FormData): Promise<void> {
   if (!cur) redirect("/operador/planos");
   if (cur.retiredAt) redirect("/operador/planos?err=aposentado");
 
-  await db.transaction(async (tx) => {
+  // O flip do alvo é gateado em isDefault=false + RETURNING: se o plano já era o
+  // padrão, nada muda e não gravamos um "Definiu ... como padrão" falso num
+  // duplo-clique. A limpeza dos demais é naturalmente idempotente.
+  const flipped = await db.transaction(async (tx) => {
     await tx.update(platformPlans).set({ isDefault: false, updatedAt: new Date() }).where(ne(platformPlans.key, key));
-    await tx.update(platformPlans).set({ isDefault: true, updatedAt: new Date() }).where(eq(platformPlans.key, key));
+    return tx
+      .update(platformPlans)
+      .set({ isDefault: true, updatedAt: new Date() })
+      .where(and(eq(platformPlans.key, key), eq(platformPlans.isDefault, false)))
+      .returning({ id: platformPlans.id });
   });
 
-  await logPlatformAudit(op, { action: "plan.set_default", targetType: "plan", targetLabel: cur.name, detail: `Definiu "${cur.name}" como plano padrão (inicial).` });
+  if (flipped.length > 0) {
+    await logPlatformAudit(op, { action: "plan.set_default", targetType: "plan", targetLabel: cur.name, detail: `Definiu "${cur.name}" como plano padrão (inicial).` });
+  }
   revalidatePath("/operador/planos");
   redirect("/operador/planos?saved=padrao");
 }
@@ -100,9 +109,18 @@ async function setRetired(formData: FormData, retire: boolean): Promise<void> {
   // Não dá pra aposentar o plano padrão: novas contas precisam de um padrão.
   if (retire && cur.isDefault) redirect("/operador/planos?err=padraoretira");
 
-  await db.update(platformPlans).set({ retiredAt: retire ? new Date() : null, updatedAt: new Date() }).where(eq(platformPlans.key, key));
+  // Compare-and-set no estado observado (aposentar só se ainda ativo; reativar só se
+  // aposentado) + RETURNING: sem o gate, um duplo-clique gravava duas vezes
+  // "Aposentou"/"Reativou" o plano. Só o vencedor audita.
+  const changed = await db
+    .update(platformPlans)
+    .set({ retiredAt: retire ? new Date() : null, updatedAt: new Date() })
+    .where(and(eq(platformPlans.key, key), retire ? isNull(platformPlans.retiredAt) : isNotNull(platformPlans.retiredAt)))
+    .returning({ id: platformPlans.id });
 
-  await logPlatformAudit(op, { action: retire ? "plan.retire" : "plan.restore", targetType: "plan", targetLabel: cur.name, detail: retire ? `Aposentou o plano "${cur.name}". Assinantes atuais permanecem.` : `Reativou o plano "${cur.name}".` });
+  if (changed.length > 0) {
+    await logPlatformAudit(op, { action: retire ? "plan.retire" : "plan.restore", targetType: "plan", targetLabel: cur.name, detail: retire ? `Aposentou o plano "${cur.name}". Assinantes atuais permanecem.` : `Reativou o plano "${cur.name}".` });
+  }
   revalidatePath("/operador/planos");
   redirect(`/operador/planos?saved=${retire ? "aposentado" : "reativado"}`);
 }

@@ -6,7 +6,8 @@
 // simular sucesso — a má configuração fica visível antes de publicar.
 
 import { flowLabel, toolByKey } from "@/lib/ai-agents";
-import { has, CLINICAL, pickFlow, toolForFlow, argsFor } from "@/lib/ai/agent-plan";
+import { has, CLINICAL, pickFlow, toolForFlow, argsFor, retrieveKnowledge } from "@/lib/ai/agent-plan";
+import type { RetrievalDepth } from "@/lib/retrieval";
 
 export type SandboxConfig = {
   role: string;
@@ -48,7 +49,7 @@ function dryRunResult(key: string): string {
   }
 }
 
-export function simulateTurn(cfg: SandboxConfig, message: string): SandboxTurn {
+export function simulateTurn(cfg: SandboxConfig, message: string, retrievalDepth: RetrievalDepth = "standard"): SandboxTurn {
   const msg = message.toLowerCase();
   const flow = pickFlow(msg);
   const turn: SandboxTurn = { reply: "", flow, flowLabel: flowLabel[flow] ?? flow, retrieved: [] };
@@ -68,7 +69,7 @@ export function simulateTurn(cfg: SandboxConfig, message: string): SandboxTurn {
   // Conhecimento que puxaria (quando há nota e a mensagem é uma pergunta).
   const isQuestion = message.includes("?") || has(msg, ["valor", "preço", "preco", "quanto", "horário", "horario", "onde", "como"]);
   if (isQuestion && cfg.knowledgeNote.trim()) {
-    turn.retrieved = [cfg.knowledgeNote.trim().slice(0, 120)];
+    turn.retrieved = retrieveKnowledge(cfg.knowledgeNote, message, retrievalDepth);
   }
 
   // Pergunta de preço sem conhecimento → não inventa, passa para humano.
@@ -95,6 +96,17 @@ export function simulateTurn(cfg: SandboxConfig, message: string): SandboxTurn {
 
   // Resposta composta por flow.
   turn.reply = replyForFlow(flow, cfg, turn);
+
+  // §1 — resposta ancorada no conhecimento (mesma regra do runtime ao vivo):
+  // numa pergunta de valor/informação sem ferramenta, responde com o fato.
+  if (turn.retrieved.length && !turn.tool && !turn.handoff) {
+    const priceQuestion = flow === "payment" && has(msg, ["valor", "preço", "preco", "quanto"]);
+    if (priceQuestion) {
+      turn.reply = `${turn.retrieved.join(" ")} Posso te enviar o link de pagamento para garantir o seu horário.`;
+    } else if (flow === "questions") {
+      turn.reply = `${turn.retrieved.join(" ")} Posso ajudar em mais alguma coisa?`;
+    }
+  }
   return turn;
 }
 

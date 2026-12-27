@@ -1,18 +1,20 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, services, sessionPackages, sessionPackageUses } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { brl } from "@/lib/format";
-import { createSessionPackage, consumeSession, cancelSessionPackage } from "@/lib/actions/session-packages";
+import { createSessionPackage, consumeSession } from "@/lib/actions/session-packages";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import CancelPackageButton from "@/components/pacientes/CancelPackageButton";
+import RevertSessionUseButton from "@/components/pacientes/RevertSessionUseButton";
 
 export const metadata = { title: "Pacotes de sessões" };
 
 const statusLabel: Record<string, string> = { active: "Ativo", completed: "Concluído", cancelled: "Cancelado" };
 const statusBadge: Record<string, string> = { active: "badge-success", completed: "badge-muted", cancelled: "badge-danger" };
-const dt = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+const dt = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", timeZone: "America/Sao_Paulo" });
 
 export default async function PacotesPage({
   params,
@@ -76,9 +78,7 @@ export default async function PacotesPage({
 
   return (
     <div data-packages>
-      <PageHeader title="Pacotes de sessões" subtitle={patient.name}>
-        <Link href={`/pacientes/${id}`} className="btn btn-outline">Voltar ao contato</Link>
-      </PageHeader>
+      <PageHeader backHref={`/pacientes/${id}`} backLabel="Voltar ao contato" title="Pacotes de sessões" subtitle={patient.name} />
 
       {errMsg ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
 
@@ -106,7 +106,7 @@ export default async function PacotesPage({
             <input name="note" maxLength={500} className="input input-sm w-full" data-package-note />
           </label>
           <div className="sm:col-span-5">
-            <button type="submit" className="btn btn-sm btn-primary" data-package-create>Criar pacote</button>
+            <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Criando..." data-package-create>Criar pacote</SubmitButton>
           </div>
         </form>
       </div>
@@ -143,17 +143,13 @@ export default async function PacotesPage({
                       <input type="hidden" name="patientId" value={id} />
                       <input type="hidden" name="packageId" value={p.id} />
                       <input name="note" maxLength={300} placeholder="Nota da sessão (opcional)" className="input input-sm w-56" data-package-consume-note />
-                      <button type="submit" className="btn btn-sm btn-primary" data-package-consume>Registrar sessão</button>
+                      <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Registrando..." data-package-consume>Registrar sessão</SubmitButton>
                     </form>
                   ) : p.status === "completed" ? (
                     <span className="text-xs text-success">Pacote concluído — todas as sessões usadas.</span>
                   ) : null}
                   {p.status !== "cancelled" ? (
-                    <form action={cancelSessionPackage}>
-                      <input type="hidden" name="patientId" value={id} />
-                      <input type="hidden" name="packageId" value={p.id} />
-                      <button type="submit" className="btn btn-sm btn-ghost" data-package-cancel>Cancelar</button>
-                    </form>
+                    <CancelPackageButton patientId={id} packageId={p.id} name={p.name} remaining={remaining} />
                   ) : null}
                 </div>
 
@@ -164,7 +160,12 @@ export default async function PacotesPage({
                       {pkgUses.map((u, i) => (
                         <li key={u.id} className="flex items-center justify-between gap-2 text-muted" data-package-use>
                           <span>#{i + 1}{u.note ? ` · ${u.note}` : ""}</span>
-                          <span className="text-faint">{dt(u.createdAt)} · {u.performedByName ?? "—"}</span>
+                          <span className="flex items-center gap-2">
+                            <span className="text-faint">{dt(u.createdAt)} · {u.performedByName ?? "—"}</span>
+                            {p.status !== "cancelled" ? (
+                              <RevertSessionUseButton patientId={id} useId={u.id} label={`#${i + 1}`} />
+                            ) : null}
+                          </span>
                         </li>
                       ))}
                     </ul>

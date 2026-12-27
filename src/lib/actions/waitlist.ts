@@ -7,6 +7,7 @@ import { db } from "@/db";
 import { appointmentWaitlist, patients, users, services } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
+import { withContactLock } from "@/lib/inbox/contact-lock";
 
 export type WaitlistState = { error?: string; ok?: boolean } | undefined;
 
@@ -65,31 +66,40 @@ export async function addToWaitlist(_prev: WaitlistState, formData: FormData): P
     serviceId = s[0].id;
   }
 
-  // Evita duplicar: mesmo paciente já aguardando na fila.
-  const dup = await db
-    .select({ id: appointmentWaitlist.id })
-    .from(appointmentWaitlist)
-    .where(
-      and(
-        eq(appointmentWaitlist.patientId, pt[0].id),
-        eq(appointmentWaitlist.status, "waiting"),
-        tenantFilter(user, appointmentWaitlist.companyId, appointmentWaitlist.clinicId),
-      ),
-    )
-    .limit(1);
-  if (dup[0]) return { error: "Este contato já está na lista de espera." };
-
-  await db.insert(appointmentWaitlist).values({
-    companyId: user.companyId,
-    clinicId: pt[0].clinicId,
-    patientId: pt[0].id,
-    doctorId,
-    serviceId,
-    preference: parsed.data.preference ?? null,
-    note: parsed.data.note ?? null,
-    status: "waiting",
-    createdBy: user.id,
+  // Evita duplicar: mesmo paciente já aguardando na fila. A checagem e o insert
+  // eram separados (read-then-act): dois adds concorrentes do MESMO paciente
+  // (duplo clique em "Adicionar à lista", ou duas secretárias) passavam ambos
+  // pelo "não existe" e inseriam DUAS entradas "waiting". Serializa a seção
+  // crítica por (empresa, paciente) com advisory lock (mesmo primitivo do
+  // inbox): o segundo pedido espera o primeiro comitar e o re-check já enxerga
+  // a entrada recém-criada. Só o re-check + insert ficam dentro do lock.
+  const inserted = await withContactLock(user.companyId, `waitlist:${pt[0].id}`, async (tx) => {
+    const dup = await tx
+      .select({ id: appointmentWaitlist.id })
+      .from(appointmentWaitlist)
+      .where(
+        and(
+          eq(appointmentWaitlist.patientId, pt[0].id),
+          eq(appointmentWaitlist.status, "waiting"),
+          tenantFilter(user, appointmentWaitlist.companyId, appointmentWaitlist.clinicId),
+        ),
+      )
+      .limit(1);
+    if (dup[0]) return false;
+    await tx.insert(appointmentWaitlist).values({
+      companyId: user.companyId,
+      clinicId: pt[0].clinicId,
+      patientId: pt[0].id,
+      doctorId,
+      serviceId,
+      preference: parsed.data.preference ?? null,
+      note: parsed.data.note ?? null,
+      status: "waiting",
+      createdBy: user.id,
+    });
+    return true;
   });
+  if (!inserted) return { error: "Este contato já está na lista de espera." };
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
@@ -109,21 +119,30 @@ export async function removeFromWaitlist(formData: FormData): Promise<void> {
   const parsed = idSchema.safeParse({ id: formData.get("id") });
   if (!parsed.success) return;
 
-  const rows = await db
-    .select({ id: appointmentWaitlist.id, patientId: appointmentWaitlist.patientId })
-    .from(appointmentWaitlist)
-    .where(and(eq(appointmentWaitlist.id, parsed.data.id), tenantFilter(user, appointmentWaitlist.companyId, appointmentWaitlist.clinicId)))
-    .limit(1);
-  if (!rows[0]) return;
-
-  await db
+  // Remoção atômica e condicionada a entrada AINDA "waiting" (mesmo padrão de
+  // resolveWaitlistEntry/reopenWaitlistForCanceledAppointment). O read-then-write
+  // separado abria uma corrida: se um encaixe resolvesse a entrada (waiting ->
+  // scheduled, gravando scheduledApptId) no mesmo instante do clique em remover,
+  // o remover (sem filtro de status) sobrescrevia para "removed" deixando o
+  // scheduledApptId órfão; se depois a consulta encaixada fosse cancelada, a
+  // reabertura (que exige status 'scheduled') não casava e o paciente sumia da
+  // lista ativa sem nunca ter sido atendido. A UI só mostra entradas "waiting",
+  // então condicionar a "waiting" preserva o comportamento real e fecha a corrida.
+  // Só quem de fato virou (RETURNING com linha) audita e revalida.
+  const removed = await db
     .update(appointmentWaitlist)
     .set({ status: "removed", resolvedAt: new Date() })
-    .where(and(eq(appointmentWaitlist.id, parsed.data.id), tenantFilter(user, appointmentWaitlist.companyId, appointmentWaitlist.clinicId)));
+    .where(and(
+      eq(appointmentWaitlist.id, parsed.data.id),
+      eq(appointmentWaitlist.status, "waiting"),
+      tenantFilter(user, appointmentWaitlist.companyId, appointmentWaitlist.clinicId),
+    ))
+    .returning({ patientId: appointmentWaitlist.patientId });
+  if (!removed[0]) return; // outra ação já resolveu/removeu a entrada
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
-    { action: "waitlist.remove", targetType: "patient", targetId: rows[0].patientId, detail: "Removeu da lista de espera" },
+    { action: "waitlist.remove", targetType: "patient", targetId: removed[0].patientId, detail: "Removeu da lista de espera" },
   );
   revalidatePath("/agenda/espera");
   revalidatePath("/agenda");

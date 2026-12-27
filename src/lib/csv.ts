@@ -59,3 +59,41 @@ export function parseCsv(text: string): ParsedCsv {
   });
   return { headers, rows };
 }
+
+// ---------------------------------------------------------------------------
+// Escrita de CSV: célula compartilhada por todas as rotas de exportação.
+//
+// Além da citação RFC 4180 (envolver em aspas, dobrar aspas internas), NEUTRALIZA
+// injeção de fórmula em CSV (CWE-1236): uma célula que começa com = + - @ (ou
+// tab/CR/LF) é interpretada como FÓRMULA pelo Excel/Google Sheets ao abrir o
+// arquivo. Como os dados exportados incluem texto digitado pelo usuário (nome do
+// contato, descrição, fornecedor, pergunta extraída de uma conversa), um valor
+// como =HYPERLINK(...) ou =cmd|... executaria na planilha da clínica. A célula de
+// risco recebe um apóstrofo à frente para a planilha tratar como texto.
+//
+// Números e moeda (ex.: "-R$ 5,00") NÃO são marcados — não são fórmulas e o
+// apóstrofo só sujaria o relatório financeiro.
+
+// Casa números simples, porcentagens e moeda BRL (inclusive negativos como
+// "-R$ 5,00"), para não marcar esses valores como fórmula.
+const NUMERIC_LIKE = /^[-+]?\s?R?\$?\s?[\d.,\s]+%?$/;
+
+export function csvCell(v: string | number | boolean | null | undefined): string {
+  if (v === null || v === undefined) return '""';
+  if (typeof v === "number" || typeof v === "boolean") return `"${String(v)}"`;
+  let s = String(v);
+  const c = s[0];
+  const risky =
+    c === "=" ||
+    c === "@" ||
+    c === "\t" ||
+    c === "\r" ||
+    c === "\n" ||
+    ((c === "-" || c === "+") && !NUMERIC_LIKE.test(s));
+  if (risky) s = "'" + s;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+// Marca de ordem de byte (BOM) UTF-8: faz o Excel abrir o CSV em UTF-8 e não
+// quebrar os acentos. Prefixa o conteúdo final do arquivo.
+export const CSV_BOM = "\ufeff";

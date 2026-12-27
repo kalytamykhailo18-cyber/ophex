@@ -1,12 +1,14 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq, gte } from "drizzle-orm";
+import { and, eq, gte, lt, gt, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { availabilityRules, timeBlocks, users, clinics, rooms, clinicHolidays, appointments } from "@/db/schema";
+import { saoPauloWallNow } from "@/lib/tz";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
+import { withContactLock } from "@/lib/inbox/contact-lock";
 
 export type AvailState = { error?: string; ok?: boolean } | undefined;
 
@@ -75,7 +77,7 @@ async function futureApptsInWindow(
     .where(
       and(
         eq(appointments.doctorId, doctorId),
-        gte(appointments.startsAt, new Date()),
+        gte(appointments.startsAt, saoPauloWallNow()),
         tenantFilter(user, appointments.companyId, appointments.clinicId),
       ),
     );
@@ -121,15 +123,37 @@ export async function addAvailabilityRule(_prev: AvailState, formData: FormData)
   const doc = await resolveDoctor(user, parsed.data.doctorId);
   if (!doc.ok) return { error: doc.error };
 
-  await db.insert(availabilityRules).values({
-    companyId: user.companyId,
-    clinicId: doc.clinicId,
-    doctorId: parsed.data.doctorId,
-    weekday: parsed.data.weekday,
-    startMinute: startMin,
-    endMinute: endMin,
-    slotMinutes: parsed.data.slotMinutes,
+  // Impede janelas sobrepostas para o mesmo profissional no mesmo dia da semana:
+  // duas janelas que se cruzam gerariam horários duplicados/conflitantes na
+  // agenda. Janelas que só se encostam (ex.: 08:00–12:00 e 12:00–14:00) são ok.
+  // A checagem de sobreposição + insert correm sob advisory lock por
+  // profissional+dia: sem o lock, dois pedidos concorrentes para o mesmo dia
+  // liam ambos "sem conflito" e inseriam janelas que se cruzam (não há índice
+  // único que barre sobreposição, que não é igualdade). O segundo pedido espera
+  // o primeiro comitar e então enxerga a janela recém-gravada no re-check.
+  const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const result = await withContactLock(user.companyId, `avail:${parsed.data.doctorId}:${parsed.data.weekday}`, async (tx) => {
+    const sameDay = await tx
+      .select({ startMinute: availabilityRules.startMinute, endMinute: availabilityRules.endMinute })
+      .from(availabilityRules)
+      .where(and(eq(availabilityRules.companyId, user.companyId), eq(availabilityRules.doctorId, parsed.data.doctorId), eq(availabilityRules.weekday, parsed.data.weekday)));
+    const clash = sameDay.find((r) => startMin < r.endMinute && r.startMinute < endMin);
+    if (clash) return { clash } as const;
+
+    await tx.insert(availabilityRules).values({
+      companyId: user.companyId,
+      clinicId: doc.clinicId,
+      doctorId: parsed.data.doctorId,
+      weekday: parsed.data.weekday,
+      startMinute: startMin,
+      endMinute: endMin,
+      slotMinutes: parsed.data.slotMinutes,
+    });
+    return { clash: null } as const;
   });
+  if (result.clash) {
+    return { error: `Esta janela se sobrepõe a uma já existente (${hhmm(result.clash.startMinute)}–${hhmm(result.clash.endMinute)}). Ajuste os horários ou remova a outra janela.` };
+  }
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
@@ -162,15 +186,69 @@ export async function deleteAvailabilityRule(formData: FormData): Promise<void> 
     if (conflicts > 0) return; // defensivo: a UI exige confirmação explícita
   }
 
-  await db
+  // DELETE ... RETURNING: audita só quando uma janela foi DE FATO removida (id válido
+  // no escopo) — espelho de deleteTimeBlock/deleteHoliday/deleteRoom, que ja gatilham
+  // a trilha no RETURNING. Era o unico delete deste modulo sem o guard: um id fora do
+  // escopo (0 linhas) ou um duplo-clique gravava um "Removeu uma janela de atendimento"
+  // falso na trilha (artefato de conformidade).
+  const removed = await db
     .delete(availabilityRules)
-    .where(and(eq(availabilityRules.id, id), tenantFilter(user, availabilityRules.companyId, availabilityRules.clinicId)));
-  await logAudit(
-    { id: user.id, name: user.name, companyId: user.companyId },
-    { action: "availability.rule_remove", targetType: "professional", detail: force ? "Removeu uma janela de atendimento com consultas futuras." : "Removeu uma janela de atendimento." },
-  );
+    .where(and(eq(availabilityRules.id, id), tenantFilter(user, availabilityRules.companyId, availabilityRules.clinicId)))
+    .returning({ id: availabilityRules.id });
+  if (removed[0]) {
+    await logAudit(
+      { id: user.id, name: user.name, companyId: user.companyId },
+      { action: "availability.rule_remove", targetType: "professional", detail: force ? "Removeu uma janela de atendimento com consultas futuras." : "Removeu uma janela de atendimento." },
+    );
+  }
   revalidatePath("/configuracoes/disponibilidade");
   revalidatePath("/agenda");
+}
+
+// Consultas (não canceladas) que se sobrepõem a um bloqueio pontual. Bloquear
+// por cima de consultas já marcadas não pode acontecer em silêncio.
+async function apptsOverlappingBlock(
+  user: Awaited<ReturnType<typeof requireUser>>,
+  doctorId: string,
+  startsAt: Date,
+  endsAt: Date,
+): Promise<number> {
+  const rows = await db
+    .select({ id: appointments.id })
+    .from(appointments)
+    .where(
+      and(
+        eq(appointments.doctorId, doctorId),
+        tenantFilter(user, appointments.companyId, appointments.clinicId),
+        ne(appointments.status, "canceled"),
+        lt(appointments.startsAt, endsAt),
+        gt(appointments.endsAt, startsAt),
+      ),
+    );
+  return rows.length;
+}
+
+// Consultas (não canceladas) marcadas num dia inteiro de uma clínica — usado
+// para não declarar feriado por cima de consultas já agendadas, em silêncio.
+async function apptsOnClinicDate(
+  user: Awaited<ReturnType<typeof requireUser>>,
+  clinicId: string,
+  dayStart: Date,
+  dayEnd: Date,
+): Promise<number> {
+  const rows = await db
+    .select({ id: appointments.id })
+    .from(appointments)
+    .where(
+      and(
+        eq(appointments.clinicId, clinicId),
+        tenantFilter(user, appointments.companyId, appointments.clinicId),
+        ne(appointments.status, "canceled"),
+        gte(appointments.startsAt, dayStart),
+        lt(appointments.startsAt, dayEnd),
+      ),
+    );
+  return rows.length;
 }
 
 // ---- One-off blocks / time off ------------------------------------------
@@ -208,6 +286,18 @@ export async function addTimeBlock(_prev: AvailState, formData: FormData): Promi
   const startsAt = new Date(y, m - 1, d, Math.floor(startMin / 60), startMin % 60, 0, 0);
   const endsAt = new Date(y, m - 1, d, Math.floor(endMin / 60), endMin % 60, 0, 0);
 
+  // Se já há consultas dentro deste horário, não bloqueia em silêncio: avisa
+  // quantas são e exige a confirmação "Bloquear mesmo assim".
+  const force = String(formData.get("force") ?? "") === "1";
+  if (!force) {
+    const n = await apptsOverlappingBlock(user, parsed.data.doctorId, startsAt, endsAt);
+    if (n > 0) {
+      return {
+        error: `${n === 1 ? "1 consulta já está agendada" : `${n} consultas já estão agendadas`} dentro deste horário. Remarque ou cancele ${n === 1 ? "a consulta" : "as consultas"}, ou marque "Bloquear mesmo assim" para seguir com o bloqueio.`,
+      };
+    }
+  }
+
   await db.insert(timeBlocks).values({
     companyId: user.companyId,
     clinicId: doc.clinicId,
@@ -219,7 +309,7 @@ export async function addTimeBlock(_prev: AvailState, formData: FormData): Promi
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
-    { action: "availability.block_add", targetType: "professional", targetLabel: doc.name, detail: `Bloqueou horário de ${doc.name} em ${parsed.data.date}.` },
+    { action: "availability.block_add", targetType: "professional", targetLabel: doc.name, detail: `Bloqueou horário de ${doc.name} em ${parsed.data.date}${force ? " (por cima de consultas já agendadas)" : ""}.` },
   );
   revalidatePath("/configuracoes/disponibilidade");
   revalidatePath("/agenda");
@@ -231,9 +321,24 @@ export async function deleteTimeBlock(formData: FormData): Promise<void> {
   if (!user) return;
   const id = String(formData.get("id") ?? "");
   if (!id) return;
-  await db
+  // DELETE ... RETURNING: remover um bloqueio REABRE o horário do profissional
+  // (passa a ser reservável de novo) — uma mudança de disponibilidade tão
+  // auditável quanto criá-lo. Antes saía sem rastro, ao contrário de addTimeBlock.
+  // O RETURNING também faz a auditoria disparar só quando um bloqueio foi de fato
+  // removido (id válido no escopo), com data/motivo no detalhe. startsAt é
+  // flutuante (parede SP gravada como UTC), então os componentes UTC já são a
+  // data de parede.
+  const removed = await db
     .delete(timeBlocks)
-    .where(and(eq(timeBlocks.id, id), tenantFilter(user, timeBlocks.companyId, timeBlocks.clinicId)));
+    .where(and(eq(timeBlocks.id, id), tenantFilter(user, timeBlocks.companyId, timeBlocks.clinicId)))
+    .returning({ startsAt: timeBlocks.startsAt, reason: timeBlocks.reason });
+  if (removed[0]) {
+    const day = removed[0].startsAt.toISOString().slice(0, 10);
+    await logAudit(
+      { id: user.id, name: user.name, companyId: user.companyId },
+      { action: "availability.block_remove", targetType: "professional", detail: `Removeu um bloqueio de horário em ${day}${removed[0].reason ? ` (${removed[0].reason})` : ""}.` },
+    );
+  }
   revalidatePath("/configuracoes/disponibilidade");
   revalidatePath("/agenda");
 }
@@ -302,6 +407,21 @@ export async function addHoliday(_prev: AvailState, formData: FormData): Promise
   const clinic = await resolveClinic(user, parsed.data.clinicId);
   if (!clinic.ok) return { error: clinic.error };
 
+  // Declarar feriado fecha o dia; se já há consultas marcadas, não faz isso em
+  // silêncio: avisa quantas e exige "Adicionar mesmo assim".
+  const [hy, hm, hd] = parsed.data.date.split("-").map(Number);
+  const dayStart = new Date(hy, hm - 1, hd, 0, 0, 0);
+  const dayEnd = new Date(hy, hm - 1, hd + 1, 0, 0, 0);
+  const force = String(formData.get("force") ?? "") === "1";
+  if (!force) {
+    const n = await apptsOnClinicDate(user, parsed.data.clinicId, dayStart, dayEnd);
+    if (n > 0) {
+      return {
+        error: `${n === 1 ? "1 consulta já está marcada" : `${n} consultas já estão marcadas`} nesse dia. Remarque ou cancele ${n === 1 ? "a consulta" : "as consultas"}, ou marque "Adicionar mesmo assim" para declarar o feriado.`,
+      };
+    }
+  }
+
   await db
     .insert(clinicHolidays)
     .values({ companyId: user.companyId, clinicId: parsed.data.clinicId, date: parsed.data.date, name: parsed.data.name })
@@ -309,7 +429,7 @@ export async function addHoliday(_prev: AvailState, formData: FormData): Promise
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
-    { action: "availability.holiday_add", targetType: "clinic", targetLabel: clinic.name, detail: `Adicionou o feriado ${parsed.data.name} em ${parsed.data.date}.` },
+    { action: "availability.holiday_add", targetType: "clinic", targetLabel: clinic.name, detail: `Adicionou o feriado ${parsed.data.name} em ${parsed.data.date}${force ? " (por cima de consultas já marcadas)" : ""}.` },
   );
   revalidatePath("/configuracoes/disponibilidade");
   revalidatePath("/agenda");
@@ -321,9 +441,19 @@ export async function deleteHoliday(formData: FormData): Promise<void> {
   if (!user) return;
   const id = String(formData.get("id") ?? "");
   if (!id) return;
-  await db
+  // DELETE ... RETURNING: remover um feriado REABRE o dia para agendamento —
+  // espelho de addHoliday, que já saía auditado. Audita só quando algo foi
+  // removido, com nome/data no detalhe.
+  const removed = await db
     .delete(clinicHolidays)
-    .where(and(eq(clinicHolidays.id, id), tenantFilter(user, clinicHolidays.companyId, clinicHolidays.clinicId)));
+    .where(and(eq(clinicHolidays.id, id), tenantFilter(user, clinicHolidays.companyId, clinicHolidays.clinicId)))
+    .returning({ name: clinicHolidays.name, date: clinicHolidays.date });
+  if (removed[0]) {
+    await logAudit(
+      { id: user.id, name: user.name, companyId: user.companyId },
+      { action: "availability.holiday_remove", targetType: "clinic", detail: `Removeu o feriado ${removed[0].name} em ${removed[0].date}.` },
+    );
+  }
   revalidatePath("/configuracoes/disponibilidade");
   revalidatePath("/agenda");
 }
@@ -362,13 +492,20 @@ export async function deleteRoom(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   if (!id) return;
   // As consultas vinculadas perdem a sala (FK onDelete set null), nunca somem.
-  await db
+  // DELETE ... RETURNING: audita só quando uma sala foi DE FATO removida (id válido
+  // no escopo), com o nome no detalhe — espelho de deleteHoliday/deleteTimeBlock.
+  // Sem o RETURNING, um id inválido/fora do escopo (0 linhas) ou um duplo-clique
+  // gravava um evento falso "Removeu uma sala" na trilha (artefato de conformidade).
+  const removed = await db
     .delete(rooms)
-    .where(and(eq(rooms.id, id), tenantFilter(user, rooms.companyId, rooms.clinicId)));
-  await logAudit(
-    { id: user.id, name: user.name, companyId: user.companyId },
-    { action: "availability.room_remove", targetType: "clinic", detail: "Removeu uma sala." },
-  );
+    .where(and(eq(rooms.id, id), tenantFilter(user, rooms.companyId, rooms.clinicId)))
+    .returning({ name: rooms.name });
+  if (removed[0]) {
+    await logAudit(
+      { id: user.id, name: user.name, companyId: user.companyId },
+      { action: "availability.room_remove", targetType: "clinic", detail: `Removeu a sala ${removed[0].name}.` },
+    );
+  }
   revalidatePath("/configuracoes/disponibilidade");
   revalidatePath("/agenda");
 }

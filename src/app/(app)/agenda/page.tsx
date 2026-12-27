@@ -6,13 +6,20 @@ import type { ApptStatus } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { apptStatusLabel, apptStatusBadge } from "@/lib/stages";
 import { waLink, confirmationMessage } from "@/lib/whatsapp";
-import { setAppointmentStatus } from "@/lib/actions/appointments";
 import { freeSlots } from "@/lib/availability";
 import { waitlistCount } from "@/lib/waitlist";
 import AppointmentForm from "@/components/AppointmentForm";
+import AutofocusHashTarget from "@/components/ui/AutofocusHashTarget";
 import DateNav from "@/components/agenda/DateNav";
+import LinkPending from "@/components/ui/LinkPending";
+import ApptActions from "@/components/agenda/ApptActions";
+import AgendaFilters from "@/components/agenda/AgendaFilters";
+import AgendaGrid from "@/components/agenda/AgendaGrid";
 import PageHeader from "@/components/PageHeader";
-import { IconCalendar, IconPhone, IconCheck } from "@/components/icons";
+import { IconCalendar, IconPhone } from "@/components/icons";
+import { saoPauloWallNow } from "@/lib/tz";
+
+const UUID_RE = /^[0-9a-f-]{36}$/i;
 
 function parseDate(s?: string) {
   if (s && /^\d{4}-\d{2}-\d{2}$/.test(s)) {
@@ -20,7 +27,10 @@ function parseDate(s?: string) {
     const dt = new Date(y, m - 1, d);
     if (!Number.isNaN(dt.getTime())) return dt;
   }
-  const now = new Date();
+  // Sem data na URL, abre no "hoje" do fuso da clínica (SP), não no dia do
+  // servidor (UTC): entre 21h e 23h59 de SP o servidor já virou o dia e a agenda
+  // abriria amanhã. saoPauloWallNow traz os dígitos de parede de SP.
+  const now = saoPauloWallNow();
   return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }
 function toISODate(d: Date) {
@@ -46,9 +56,14 @@ function weekBounds(d: Date) {
   end.setDate(end.getDate() + 7);
   return { start, end };
 }
-type AgendaView = "day" | "week" | "professional";
+type AgendaView = "day" | "week" | "professional" | "grade";
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const hhmm = (d: Date) => d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+
+// Situações oferecidas no filtro e na legenda de cores (spec §376).
+const STATUS_LEGEND: { value: ApptStatus; label: string }[] = (
+  ["scheduled", "confirmed", "pending_payment", "done", "no_show", "canceled"] as ApptStatus[]
+).map((value) => ({ value, label: apptStatusLabel[value] }));
 
 // Only offer status transitions that make sense from the current state. A
 // pending-payment slot can only be canceled, or confirmed by management as an
@@ -84,12 +99,34 @@ function actionsFor(status: ApptStatus, isManagement: boolean): { status: ApptSt
 export default async function AgendaPage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string; paciente?: string; espera?: string; view?: string }>;
+  searchParams: Promise<{ date?: string; paciente?: string; espera?: string; view?: string; prof?: string; room?: string; service?: string; status?: string; slot?: string; slotdoc?: string }>;
 }) {
   const user = await requireUser();
   await requireCap(user, "agenda.view");
-  const { date, paciente, espera, view: viewParam } = await searchParams;
-  const view: AgendaView = viewParam === "week" || viewParam === "professional" ? viewParam : "day";
+  const { date, paciente, espera, view: viewParam, prof, room, service, status: statusParam, slot, slotdoc } = await searchParams;
+  const view: AgendaView = viewParam === "week" || viewParam === "professional" || viewParam === "grade" ? viewParam : "day";
+
+  // Filtros (spec §376): profissional / sala / serviço / situação. Ids validados
+  // só pelo formato; o tenantFilter garante o escopo, então um id inválido só
+  // não devolve nada. Situação validada contra o enum.
+  const fProf = prof && UUID_RE.test(prof) ? prof : undefined;
+  const fRoom = room && UUID_RE.test(room) ? room : undefined;
+  const fService = service && UUID_RE.test(service) ? service : undefined;
+  const fStatus = statusParam && (apptStatusLabel as Record<string, string>)[statusParam] ? (statusParam as ApptStatus) : undefined;
+  const filterConds = [
+    fProf ? eq(appointments.doctorId, fProf) : undefined,
+    fRoom ? eq(appointments.roomId, fRoom) : undefined,
+    fService ? eq(appointments.serviceId, fService) : undefined,
+    fStatus ? eq(appointments.status, fStatus) : undefined,
+  ].filter(Boolean);
+  const filtersActive = Boolean(fProf || fRoom || fService || fStatus);
+  // Querystring dos filtros ativos, para preservar ao trocar de visão / navegar datas.
+  const filterQs = [
+    fProf ? `&prof=${fProf}` : "",
+    fRoom ? `&room=${fRoom}` : "",
+    fService ? `&service=${fService}` : "",
+    fStatus ? `&status=${fStatus}` : "",
+  ].join("");
 
   const selected = parseDate(date);
   const selISO = toISODate(selected);
@@ -112,6 +149,8 @@ export default async function AgendaPage({
         endsAt: appointments.endsAt,
         status: appointments.status,
         reason: appointments.reason,
+        checkInAt: appointments.checkInAt,
+        doctorId: appointments.doctorId,
         patientName: patients.name,
         patientPhone: patients.phone,
         clinicName: clinics.name,
@@ -131,6 +170,7 @@ export default async function AgendaPage({
           tenantFilter(user, appointments.companyId, appointments.clinicId),
           gte(appointments.startsAt, start),
           lt(appointments.startsAt, end),
+          ...filterConds,
         ),
       )
       .orderBy(asc(appointments.startsAt)),
@@ -140,7 +180,7 @@ export default async function AgendaPage({
       .where(tenantFilter(user, patients.companyId, patients.clinicId))
       .orderBy(asc(patients.name)),
     db
-      .select({ id: users.id, name: users.name })
+      .select({ id: users.id, name: users.name, color: users.agendaColor })
       .from(users)
       .where(and(eq(users.companyId, user.companyId), eq(users.role, "doctor"), eq(users.active, true), tenantFilter(user, users.companyId, users.clinicId)))
       .orderBy(asc(users.name)),
@@ -167,7 +207,7 @@ export default async function AgendaPage({
 
   // Encaixe da lista de espera: quando a agenda é aberta com ?espera=<id>, pré-
   // preenche o paciente/profissional/serviço da entrada que ainda aguarda.
-  let prefill: { patientId?: string; doctorId?: string; serviceId?: string; waitlistId?: string; waitlistName?: string } = {};
+  let prefill: { patientId?: string; doctorId?: string; serviceId?: string; waitlistId?: string; waitlistName?: string; slotIso?: string } = {};
   if (espera && /^[0-9a-f-]{36}$/i.test(espera)) {
     const w = await db
       .select({ id: appointmentWaitlist.id, patientId: appointmentWaitlist.patientId, doctorId: appointmentWaitlist.doctorId, serviceId: appointmentWaitlist.serviceId, name: patients.name })
@@ -180,6 +220,11 @@ export default async function AgendaPage({
     }
   } else if (paciente && /^[0-9a-f-]{36}$/i.test(paciente) && patientOpts.some((p) => p.id === paciente)) {
     prefill = { patientId: paciente };
+  }
+  // Clique em horário livre na grade: prefixa profissional + horário no formulário.
+  if (slotdoc && UUID_RE.test(slotdoc) && doctors.some((d) => d.id === slotdoc) && slot) {
+    prefill.doctorId = slotdoc;
+    if (slotsByDoctor[slotdoc]?.some((s) => s.iso === slot)) prefill.slotIso = slot;
   }
 
   const dateStr = cap(selected.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" }));
@@ -199,8 +244,11 @@ export default async function AgendaPage({
     const k = toISODate(a.startsAt);
     (byDay[k] ??= []).push(a);
   }
-  // Agrupamento por profissional (visão do dia selecionado).
-  const doctorGroups = doctors.map((d) => ({ name: d.name, appts: list.filter((a) => a.doctorName === d.name), free: slotsByDoctor[d.id]?.length ?? 0 }));
+  // Agrupamento por profissional (visão do dia selecionado). Com o filtro de
+  // profissional ativo, só a coluna daquele profissional aparece.
+  const doctorGroups = doctors
+    .filter((d) => !fProf || d.id === fProf)
+    .map((d) => ({ name: d.name, appts: list.filter((a) => a.doctorName === d.name), free: slotsByDoctor[d.id]?.length ?? 0 }));
   const noDoctorAppts = list.filter((a) => !a.doctorName);
 
   const shortFmt = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
@@ -213,9 +261,9 @@ export default async function AgendaPage({
   const compactCard = (a: Appt) => {
     const closed = a.status === "done" || a.status === "canceled";
     return (
-      <Link key={a.id} href={`/agenda/${a.id}`} className={`block rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs transition hover:border-brand ${closed ? "opacity-60" : ""}`}>
+      <Link key={a.id} href={`/agenda/${a.id}`} className={`group/appt block rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs shadow-[0_1px_1px_rgba(16,29,54,0.04)] transition-all duration-150 ease-out hover:-translate-y-px hover:border-brand hover:shadow-[var(--shadow-card)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 focus-visible:ring-offset-canvas active:translate-y-0 ${closed ? "opacity-60" : ""}`}>
         <div className="flex items-center justify-between gap-1">
-          <span className="font-semibold text-ink">{hhmm(a.startsAt)}</span>
+          <span className="font-semibold text-ink transition-colors group-hover/appt:text-brand">{hhmm(a.startsAt)}</span>
           <span className={`badge ${apptStatusBadge[a.status]} text-[10px]`}>{apptStatusLabel[a.status]}</span>
         </div>
         <div className="mt-0.5 truncate font-medium text-ink">{a.patientName}</div>
@@ -226,8 +274,8 @@ export default async function AgendaPage({
 
   return (
     <div>
-      <PageHeader title="Agenda" subtitle={subtitle}>
-        <div className="flex items-center gap-2">
+      <PageHeader Icon={IconCalendar} iconColor="#2563eb" title="Agenda" subtitle={subtitle}>
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {isOwnerAdmin ? (
             <Link href="/configuracoes/profissionais" className="btn btn-sm btn-outline">Profissionais</Link>
           ) : null}
@@ -240,33 +288,61 @@ export default async function AgendaPage({
           <Link href="/agenda/espera" className="btn btn-sm btn-outline">
             Lista de espera{waiting > 0 ? <span className="ml-1 rounded-full bg-brand px-1.5 text-[11px] font-semibold text-white">{waiting}</span> : null}
           </Link>
-          <div className="inline-flex overflow-hidden rounded-lg border border-line" role="tablist" aria-label="Visão da agenda">
-            {([["day", "Dia"], ["week", "Semana"], ["professional", "Profissional"]] as const).map(([v, label]) => (
+          <div className="vtabs" role="tablist" aria-label="Visão da agenda">
+            {([["day", "Dia"], ["grade", "Grade"], ["week", "Semana"], ["professional", "Profissional"]] as const).map(([v, label]) => (
               <Link
                 key={v}
-                href={`/agenda?date=${selISO}${v === "day" ? "" : `&view=${v}`}`}
+                href={`/agenda?date=${selISO}${v === "day" ? "" : `&view=${v}`}${filterQs}`}
                 role="tab"
                 aria-selected={view === v}
-                className={`btn btn-sm rounded-none border-0 ${view === v ? "btn-primary" : "btn-ghost"}`}
+                className="vtab"
               >
                 {label}
+                {view === v ? null : <LinkPending />}
               </Link>
             ))}
           </div>
-          <DateNav date={selISO} prev={prevISO} next={nextISO} today={todayISO} isToday={isToday} view={view} />
+          <DateNav date={selISO} prev={prevISO} next={nextISO} today={todayISO} isToday={isToday} view={view} extra={filterQs} />
         </div>
       </PageHeader>
 
-      {/* day summary */}
-      <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted">
+      <AgendaFilters
+        date={selISO}
+        view={view}
+        prof={fProf}
+        room={fRoom}
+        service={fService}
+        status={fStatus}
+        doctors={doctors}
+        rooms={roomOpts}
+        services={serviceOpts.map((s) => ({ id: s.id, name: s.name }))}
+        statuses={STATUS_LEGEND}
+      />
+
+      {/* day summary + color legend */}
+      <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted">
         <span className="badge badge-muted">{list.length} {list.length === 1 ? "consulta" : "consultas"}</span>
         {pending > 0 ? <span className="badge badge-warn"><span className="dot" /> {pending} a confirmar</span> : null}
         {confirmed > 0 ? <span className="badge badge-success"><span className="dot" /> {confirmed} confirmada{confirmed === 1 ? "" : "s"}</span> : null}
+        <span className="ml-auto flex flex-wrap items-center gap-2 text-xs text-faint" aria-label="Legenda de situações">
+          {STATUS_LEGEND.map((s) => (
+            <span key={s.value} className={`badge ${apptStatusBadge[s.value]} text-[10px]`}><span className="dot" /> {s.label}</span>
+          ))}
+        </span>
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          {view === "week" ? (
+          {view === "grade" ? (
+            <AgendaGrid
+              date={selISO}
+              view="grade"
+              filterQs={filterQs}
+              doctors={doctors.filter((d) => !fProf || d.id === fProf)}
+              appts={list}
+              slotsByDoctor={slotsByDoctor}
+            />
+          ) : view === "week" ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {weekDays.map((d) => {
                 const k = toISODate(d);
@@ -274,9 +350,12 @@ export default async function AgendaPage({
                 const isSel = k === selISO;
                 return (
                   <div key={k} className={`card card-pad ${isSel ? "ring-1 ring-brand" : ""}`}>
-                    <Link href={`/agenda?date=${k}`} className="mb-2 block">
-                      <div className="text-xs font-semibold text-ink">{cap(d.toLocaleDateString("pt-BR", { weekday: "short" }))}</div>
-                      <div className="text-[11px] text-faint">{shortFmt(d)}</div>
+                    <Link href={`/agenda?date=${k}`} className="group/day -mx-1 -mt-1 mb-2 flex items-center justify-between gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1 transition-colors hover:border-brand hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 focus-visible:ring-offset-canvas">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-brand">{cap(d.toLocaleDateString("pt-BR", { weekday: "short" }))}</div>
+                        <div className="text-[11px] text-faint">{shortFmt(d)}</div>
+                      </div>
+                      <span className="shrink-0 text-brand transition-transform group-hover/day:translate-x-0.5" aria-hidden>›</span>
                     </Link>
                     <div className="space-y-1.5">
                       {dayAppts.length === 0 ? <p className="text-[11px] text-faint">—</p> : dayAppts.map((a) => compactCard(a))}
@@ -317,10 +396,19 @@ export default async function AgendaPage({
           ) : list.length === 0 ? (
             <div className="empty">
               <IconCalendar className="mb-2 h-6 w-6 text-faint" />
-              <p className="text-sm font-medium text-ink">
-                {isToday ? "Nenhuma consulta para hoje" : "Nenhuma consulta neste dia"}
-              </p>
-              <p className="mt-1 text-xs text-muted">Agende uma consulta no formulário ao lado.</p>
+              {filtersActive ? (
+                <>
+                  <p className="text-sm font-medium text-ink">Nenhuma consulta com esses filtros</p>
+                  <p className="mt-1 text-xs text-muted">Ajuste ou <Link href={`/agenda?date=${selISO}${view === "day" ? "" : `&view=${view}`}`} className="link">limpe os filtros</Link> para ver todas as consultas do dia.</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-medium text-ink">
+                    {isToday ? "Nenhuma consulta para hoje" : "Nenhuma consulta neste dia"}
+                  </p>
+                  <p className="mt-1 text-xs text-muted">Agende uma consulta no formulário ao lado.</p>
+                </>
+              )}
             </div>
           ) : (
             <ul className="stagger space-y-3">
@@ -345,6 +433,7 @@ export default async function AgendaPage({
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold text-ink">{a.patientName}</span>
                           <span className={`badge ${apptStatusBadge[a.status]}`}><span className="dot" /> {apptStatusLabel[a.status]}</span>
+                          {a.checkInAt ? <span className="badge badge-success"><span className="dot" /> Chegou {hhmm(a.checkInAt)}</span> : null}
                         </div>
                         {a.serviceName || a.reason ? (
                           <div className="mt-0.5 text-sm text-muted">
@@ -369,9 +458,13 @@ export default async function AgendaPage({
                               <IconPhone className="h-4 w-4" /> Confirmar por WhatsApp
                             </a>
                           ) : null}
-                          {acts.map((act) => (
-                            <StatusButton key={act.status} id={a.id} status={act.status} label={act.label} icon={act.icon} danger={act.danger} />
-                          ))}
+                          <ApptActions
+                            id={a.id}
+                            patientName={a.patientName}
+                            timeLabel={`${shortFmt(a.startsAt)} às ${hhmm(a.startsAt)}`}
+                            acts={acts}
+                            canCheckIn={(a.status === "scheduled" || a.status === "confirmed") && !a.checkInAt}
+                          />
                         </div>
                       </div>
                     </div>
@@ -382,35 +475,11 @@ export default async function AgendaPage({
           )}
         </div>
 
-        <div>
-          <AppointmentForm key={selISO} patients={patientOpts} doctors={doctors} rooms={roomOpts} services={serviceOpts} slotsByDoctor={slotsByDoctor} dateLabel={dateStr} initialPatientId={prefill.patientId} initialDoctorId={prefill.doctorId} initialServiceId={prefill.serviceId} waitlistId={prefill.waitlistId} waitlistName={prefill.waitlistName} />
+        <div id="novo" className="scroll-mt-24">
+          <AutofocusHashTarget id="novo" />
+          <AppointmentForm key={`${selISO}-${prefill.slotIso ?? ""}`} patients={patientOpts} doctors={doctors} rooms={roomOpts} services={serviceOpts} slotsByDoctor={slotsByDoctor} dateLabel={dateStr} initialPatientId={prefill.patientId} initialDoctorId={prefill.doctorId} initialServiceId={prefill.serviceId} initialSlotIso={prefill.slotIso} waitlistId={prefill.waitlistId} waitlistName={prefill.waitlistName} />
         </div>
       </div>
     </div>
-  );
-}
-
-function StatusButton({
-  id,
-  status,
-  label,
-  icon,
-  danger,
-}: {
-  id: string;
-  status: ApptStatus;
-  label: string;
-  icon?: boolean;
-  danger?: boolean;
-}) {
-  return (
-    <form action={setAppointmentStatus}>
-      <input type="hidden" name="id" value={id} />
-      <input type="hidden" name="status" value={status} />
-      <button type="submit" className={`btn btn-sm ${danger ? "btn-danger-ghost" : "btn-outline"}`}>
-        {icon ? <IconCheck className="h-4 w-4" /> : null}
-        {label}
-      </button>
-    </form>
   );
 }

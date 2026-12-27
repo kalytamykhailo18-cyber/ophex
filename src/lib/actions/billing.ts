@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { subscriptions, invoices } from "@/db/schema";
@@ -91,10 +91,29 @@ export async function changePlan(_prev: BillingState, formData: FormData): Promi
     }
   }
 
-  await db
+  // Transição atômica: só efetiva (e fatura/audita) quem de fato muda o plano.
+  // Sem o guard `ne(plan, target)`, um duplo-clique/corrida em que as duas
+  // submissões leem o plano antigo antes de qualquer commit passaria pela checagem
+  // `sub.plan === target` acima e as duas inseririam a fatura (paga) da mudança ->
+  // fatura duplicada (mesma classe do completeTask, INC485). Agora a segunda não
+  // reivindica nenhuma linha e sai como "já é o plano atual", sem efeitos.
+  // Mudar de plano é um ato explícito de CONTINUAR: limpa qualquer cancelamento
+  // pendente (cancelAtPeriodEnd/canceledAt). Sem isto, trocar o plano de uma
+  // assinatura "canceled" a reativava para "active" mas DEIXAVA cancelAtPeriodEnd=true
+  // e canceledAt preenchido — um estado contraditório (ativa, porém ainda marcada
+  // para cancelar), que voltaria a cancelar o novo plano no fim do período. Também
+  // cobre o caso "ativa com cancelamento agendado": trocar o plano desfaz o
+  // agendamento, como reactivateSubscription faria. No-op quando já não há
+  // cancelamento marcado.
+  const claimed = await db
     .update(subscriptions)
-    .set({ plan: target, priceCents: PLANS[target].priceCents, status: sub.status === "canceled" ? "active" : sub.status, updatedAt: new Date() })
-    .where(eq(subscriptions.id, sub.id));
+    .set({ plan: target, priceCents: PLANS[target].priceCents, status: sub.status === "canceled" ? "active" : sub.status, cancelAtPeriodEnd: false, canceledAt: null, updatedAt: new Date() })
+    .where(and(eq(subscriptions.id, sub.id), ne(subscriptions.plan, target)))
+    .returning({ id: subscriptions.id });
+  if (claimed.length === 0) {
+    revalidatePath("/configuracoes/assinatura");
+    return { info: "Este já é o plano atual." };
+  }
   // Fatura da mudança (prorrateio real é da Fase 4/Stripe).
   await db.insert(invoices).values({
     companyId: user.companyId,
@@ -128,7 +147,11 @@ export async function cancelSubscription(formData: FormData): Promise<void> {
   const user = await requireBilling();
   const sub = await loadSub(user.companyId);
   if (!sub || sub.cancelAtPeriodEnd) return;
-  await db.update(subscriptions).set({ cancelAtPeriodEnd: true, canceledAt: new Date(), updatedAt: new Date() }).where(eq(subscriptions.id, sub.id));
+  // Transição atômica (eq(cancelAtPeriodEnd,false) + RETURNING), como simulateFailedPayment:
+  // o guard de leitura acima é read-then-act — sem a condição na escrita, dois cliques
+  // concorrentes gravavam DUAS trilhas "Agendou o cancelamento". Só o vencedor audita.
+  const claimed = await db.update(subscriptions).set({ cancelAtPeriodEnd: true, canceledAt: new Date(), updatedAt: new Date() }).where(and(eq(subscriptions.id, sub.id), eq(subscriptions.cancelAtPeriodEnd, false))).returning({ id: subscriptions.id });
+  if (!claimed[0]) { revalidatePath("/configuracoes/assinatura"); return; }
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "billing.cancel", targetType: "subscription", targetId: sub.id, detail: "Agendou o cancelamento para o fim do período" });
   revalidatePath("/configuracoes/assinatura");
 }
@@ -137,7 +160,10 @@ export async function reactivateSubscription(formData: FormData): Promise<void> 
   const user = await requireBilling();
   const sub = await loadSub(user.companyId);
   if (!sub || !sub.cancelAtPeriodEnd) return;
-  await db.update(subscriptions).set({ cancelAtPeriodEnd: false, canceledAt: null, updatedAt: new Date() }).where(eq(subscriptions.id, sub.id));
+  // Transição atômica (eq(cancelAtPeriodEnd,true) + RETURNING): dois cliques concorrentes
+  // em "Reativar" não gravam duas trilhas "Reativou a assinatura". Só o vencedor audita.
+  const claimed = await db.update(subscriptions).set({ cancelAtPeriodEnd: false, canceledAt: null, updatedAt: new Date() }).where(and(eq(subscriptions.id, sub.id), eq(subscriptions.cancelAtPeriodEnd, true))).returning({ id: subscriptions.id });
+  if (!claimed[0]) { revalidatePath("/configuracoes/assinatura"); return; }
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "billing.reactivate", targetType: "subscription", targetId: sub.id, detail: "Reativou a assinatura (cancelamento desfeito)" });
   revalidatePath("/configuracoes/assinatura");
 }
@@ -148,7 +174,17 @@ export async function simulateFailedPayment(formData: FormData): Promise<void> {
   const user = await requireBilling();
   const sub = await loadSub(user.companyId);
   if (!sub) return;
-  await db.update(subscriptions).set({ status: "past_due", pastDueSince: new Date(), updatedAt: new Date() }).where(eq(subscriptions.id, sub.id));
+  // Só entra em atraso a partir de um estado que NÃO é past_due (ne + RETURNING):
+  // sem o gate, o UPDATE+INSERT incondicional empilhava OUTRA fatura "failed" a cada
+  // clique numa assinatura já em atraso (duas cobranças falhas para uma única falha)
+  // e reiniciava pastDueSince, adiando o relógio do dunning. Mesma disciplina atômica
+  // do changePlan neste arquivo: só quem de fato vira past_due fatura e audita.
+  const claimed = await db
+    .update(subscriptions)
+    .set({ status: "past_due", pastDueSince: new Date(), updatedAt: new Date() })
+    .where(and(eq(subscriptions.id, sub.id), ne(subscriptions.status, "past_due")))
+    .returning({ id: subscriptions.id });
+  if (claimed.length === 0) { revalidatePath("/configuracoes/assinatura"); return; }
   await db.insert(invoices).values({ companyId: user.companyId, subscriptionId: sub.id, reference: `Cobrança da assinatura (${PLANS[sub.plan as PlanId].name})`, amountCents: sub.priceCents, status: "failed", periodStart: isoDate(new Date()), periodEnd: isoDate(monthFromNow(1)) });
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "billing.payment_failed", targetType: "subscription", targetId: sub.id, detail: "Falha no pagamento da assinatura (em atraso / dunning)" });
   revalidatePath("/configuracoes/assinatura");
@@ -159,7 +195,12 @@ export async function resolvePastDue(formData: FormData): Promise<void> {
   const user = await requireBilling();
   const sub = await loadSub(user.companyId);
   if (!sub || sub.status !== "past_due") return;
-  await db.update(subscriptions).set({ status: "active", pastDueSince: null, updatedAt: new Date() }).where(eq(subscriptions.id, sub.id));
+  // Transição atômica (eq(status,past_due) + RETURNING), como simulateFailedPayment:
+  // o guard de leitura acima é read-then-act — sem a condição na escrita, dois cliques
+  // concorrentes em "Regularizar" quitavam a fatura e gravavam DUAS trilhas
+  // "Regularizou o pagamento". Só o vencedor quita a fatura e audita.
+  const claimed = await db.update(subscriptions).set({ status: "active", pastDueSince: null, updatedAt: new Date() }).where(and(eq(subscriptions.id, sub.id), eq(subscriptions.status, "past_due"))).returning({ id: subscriptions.id });
+  if (!claimed[0]) { revalidatePath("/configuracoes/assinatura"); return; }
   await db.update(invoices).set({ status: "paid", paidAt: new Date() }).where(and(eq(invoices.subscriptionId, sub.id), eq(invoices.status, "failed")));
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "billing.payment_resolved", targetType: "subscription", targetId: sub.id, detail: "Regularizou o pagamento da assinatura" });
   revalidatePath("/configuracoes/assinatura");

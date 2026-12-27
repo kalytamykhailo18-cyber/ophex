@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or, isNotNull } from "drizzle-orm";
 import { db } from "@/db";
 import { companies, subscriptions, invoices } from "@/db/schema";
 import { requireOperator } from "@/lib/platform/auth";
@@ -35,8 +35,19 @@ export async function retryInvoice(formData: FormData): Promise<void> {
   if (inv.status === "paid") redirect(`/operador/faturamento/${inv.companyId}`);
   const name = await tenantName(inv.companyId);
 
-  await db.update(invoices).set({ status: "paid", paidAt: new Date() }).where(eq(invoices.id, invoiceId));
-  await logPlatformAudit(op, { action: "billing.invoice_retry", targetType: "tenant", targetCompanyId: inv.companyId, targetLabel: name, detail: `Repetiu a cobrança da fatura "${inv.reference}" de ${name} (marcada como paga).` });
+  // Compare-and-set no status observado (só marca paga a fatura que AINDA não está
+  // paga) + RETURNING: a checagem inv.status acima é read-then-write — dois cliques
+  // (ou reprocessos) concorrentes passavam ambos e gravavam DUAS trilhas "Repetiu a
+  // cobrança" para uma única fatura. Só o vencedor audita; o perdedor (0 linhas) sai
+  // sem re-auditar. Mesmo padrão do recordFailedPayment/resolveDunning neste arquivo.
+  const paid = await db
+    .update(invoices)
+    .set({ status: "paid", paidAt: new Date() })
+    .where(and(eq(invoices.id, invoiceId), ne(invoices.status, "paid")))
+    .returning({ id: invoices.id });
+  if (paid.length > 0) {
+    await logPlatformAudit(op, { action: "billing.invoice_retry", targetType: "tenant", targetCompanyId: inv.companyId, targetLabel: name, detail: `Repetiu a cobrança da fatura "${inv.reference}" de ${name} (marcada como paga).` });
+  }
   revalidatePath(`/operador/faturamento/${inv.companyId}`);
   revalidatePath("/operador/faturamento");
   redirect(`/operador/faturamento/${inv.companyId}?saved=retry`);
@@ -73,21 +84,42 @@ export async function recordFailedPayment(formData: FormData): Promise<void> {
   if (!name || !sub) redirect(`/operador/faturamento/${companyId}?err=semassinatura`);
 
   if (dunningShouldSuspend(sub.dunningStage)) {
-    await db.update(subscriptions).set({ status: "suspended", updatedAt: new Date() }).where(eq(subscriptions.companyId, companyId));
-    await logPlatformAudit(op, { action: "billing.dunning_suspend", targetType: "tenant", targetCompanyId: companyId, targetLabel: name, detail: `Esgotada a cobrança de atraso, suspendeu ${name} por inadimplência.` });
+    // Compare-and-set: só suspende/audita se ainda não estiver suspensa. Sem o gate,
+    // um duplo-clique (ou reprocesso) gravava duas vezes "suspendeu por inadimplência".
+    const suspended = await db
+      .update(subscriptions)
+      .set({ status: "suspended", updatedAt: new Date() })
+      .where(and(eq(subscriptions.companyId, companyId), ne(subscriptions.status, "suspended")))
+      .returning({ id: subscriptions.id });
+    if (suspended.length > 0) {
+      await logPlatformAudit(op, { action: "billing.dunning_suspend", targetType: "tenant", targetCompanyId: companyId, targetLabel: name, detail: `Esgotada a cobrança de atraso, suspendeu ${name} por inadimplência.` });
+    }
+    // Revalida ANTES de redirecionar (igual ao ramo de não-suspensão abaixo): sem
+    // isto, o operador cai na página de detalhe ainda com o render em cache mostrando
+    // "em atraso"/past_due em vez de "suspensa", e a lista de faturamento fica velha.
+    revalidatePath(`/operador/faturamento/${companyId}`);
+    revalidatePath("/operador/faturamento");
     redirect(`/operador/faturamento/${companyId}?saved=suspend`);
   }
 
   const stage = nextDunningStage(sub.dunningStage);
-  await db
+  // Compare-and-set no estágio observado: a escada de dunning é um read-then-write.
+  // Duas chamadas concorrentes (duplo-clique/reprocesso) liam o mesmo estágio N e
+  // ambas gravavam N+1 cegamente, avançando só um passo para duas falhas e gravando
+  // DUAS escaladas na trilha. Gatear em dunning_stage = N garante que só uma vença;
+  // a perdedora (0 linhas) não reescala nem remarca fatura nem re-audita.
+  const advanced = await db
     .update(subscriptions)
     .set({ status: "past_due", dunningStage: stage, pastDueSince: sub.pastDueSince ?? new Date(), updatedAt: new Date() })
-    .where(eq(subscriptions.companyId, companyId));
-  // A primeira falha marca a fatura em aberto mais recente como falha.
-  const open = (await db.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.companyId, companyId), eq(invoices.status, "open"))).orderBy(desc(invoices.issuedAt)).limit(1))[0];
-  if (open) await db.update(invoices).set({ status: "failed" }).where(eq(invoices.id, open.id));
+    .where(and(eq(subscriptions.companyId, companyId), eq(subscriptions.dunningStage, sub.dunningStage)))
+    .returning({ id: subscriptions.id });
 
-  await logPlatformAudit(op, { action: "billing.dunning", targetType: "tenant", targetCompanyId: companyId, targetLabel: name, detail: `Falha de pagamento de ${name}: ${dunningLabel(stage)}.` });
+  if (advanced.length > 0) {
+    // A falha marca a fatura em aberto mais recente como falha (só a vencedora).
+    const open = (await db.select({ id: invoices.id }).from(invoices).where(and(eq(invoices.companyId, companyId), eq(invoices.status, "open"))).orderBy(desc(invoices.issuedAt)).limit(1))[0];
+    if (open) await db.update(invoices).set({ status: "failed" }).where(eq(invoices.id, open.id));
+    await logPlatformAudit(op, { action: "billing.dunning", targetType: "tenant", targetCompanyId: companyId, targetLabel: name, detail: `Falha de pagamento de ${name}: ${dunningLabel(stage)}.` });
+  }
   revalidatePath(`/operador/faturamento/${companyId}`);
   revalidatePath("/operador/faturamento");
   redirect(`/operador/faturamento/${companyId}?saved=dunning`);
@@ -103,10 +135,23 @@ export async function resolveDunning(formData: FormData): Promise<void> {
   const sub = (await db.select({ id: subscriptions.id }).from(subscriptions).where(eq(subscriptions.companyId, companyId)).limit(1))[0];
   if (!name || !sub) redirect(`/operador/faturamento/${companyId}?err=semassinatura`);
 
-  await db.update(subscriptions).set({ status: "active", dunningStage: 0, pastDueSince: null, updatedAt: new Date() }).where(eq(subscriptions.companyId, companyId));
-  await db.update(invoices).set({ status: "paid", paidAt: new Date() }).where(and(eq(invoices.companyId, companyId), inArray(invoices.status, ["open", "failed"])));
+  // Só audita quando houve algo REAL a resolver: a assinatura saiu de um estado de
+  // inadimplência, OU havia faturas em aberto/falha para quitar. Sem o gate, um
+  // duplo-clique numa conta já em dia gravava um "Resolveu a inadimplência" falso.
+  const reactivated = await db
+    .update(subscriptions)
+    .set({ status: "active", dunningStage: 0, pastDueSince: null, updatedAt: new Date() })
+    .where(and(eq(subscriptions.companyId, companyId), or(ne(subscriptions.status, "active"), ne(subscriptions.dunningStage, 0), isNotNull(subscriptions.pastDueSince))))
+    .returning({ id: subscriptions.id });
+  const settled = await db
+    .update(invoices)
+    .set({ status: "paid", paidAt: new Date() })
+    .where(and(eq(invoices.companyId, companyId), inArray(invoices.status, ["open", "failed"])))
+    .returning({ id: invoices.id });
 
-  await logPlatformAudit(op, { action: "billing.dunning_resolve", targetType: "tenant", targetCompanyId: companyId, targetLabel: name, detail: `Resolveu a inadimplência de ${name}: assinatura reativada e faturas quitadas.` });
+  if (reactivated.length > 0 || settled.length > 0) {
+    await logPlatformAudit(op, { action: "billing.dunning_resolve", targetType: "tenant", targetCompanyId: companyId, targetLabel: name, detail: `Resolveu a inadimplência de ${name}: assinatura reativada e faturas quitadas.` });
+  }
   revalidatePath(`/operador/faturamento/${companyId}`);
   revalidatePath("/operador/faturamento");
   redirect(`/operador/faturamento/${companyId}?saved=resolve`);

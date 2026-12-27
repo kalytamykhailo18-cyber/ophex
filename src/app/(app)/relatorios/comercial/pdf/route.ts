@@ -79,6 +79,6 @@ export async function GET(req: Request) {
 
   return new Response(new Uint8Array(pdf), {
     status: 200,
-    headers: { "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="funil-comercial.pdf"' },
+    headers: { "Content-Type": "application/pdf", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="funil-comercial.pdf"' },
   });
 }

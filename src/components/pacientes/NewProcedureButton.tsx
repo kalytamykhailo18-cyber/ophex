@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { recordProcedure } from "@/lib/actions/procedures";
 import { IconPlus } from "@/components/icons";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
 
 type ServiceOption = { id: string; name: string; requiresConsent: boolean };
 
@@ -18,16 +19,17 @@ export default function NewProcedureButton({
   services: ServiceOption[];
 }) {
   const [open, setOpen] = useState(false);
+  const { triggerRef, panelRef } = useRevealFocus(open);
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-outline w-full">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-outline w-full">
         <IconPlus className="h-4 w-4" /> Registrar procedimento
       </button>
     );
   }
   return (
-    <form action={recordProcedure} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3 text-left">
+    <form ref={panelRef} action={recordProcedure} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3 text-left">
       <input type="hidden" name="patientId" value={patientId} />
       {encounterId ? <input type="hidden" name="encounterId" value={encounterId} /> : null}
       <div>

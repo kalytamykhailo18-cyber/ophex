@@ -1,4 +1,5 @@
 import { and, asc, eq } from "drizzle-orm";
+import { csvCell } from "@/lib/csv";
 import { getCurrentUser } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
 import { tenantFilter } from "@/lib/guard";
@@ -26,7 +27,6 @@ export async function GET(req: Request) {
 
   const items = await listStockItems(user, clinic.id);
 
-  const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [];
   lines.push([`Estoque: ${clinic.name}`, "", "", "", "", "", ""].map(csvCell).join(";"));
   lines.push(["Item", "Unidade", "Saldo", "Nível mínimo", "Situação", "Fornecedor", "Procedimentos vinculados"].map(csvCell).join(";"));
@@ -40,6 +40,6 @@ export async function GET(req: Request) {
   const csv = "﻿" + lines.join("\r\n");
   return new Response(csv, {
     status: 200,
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="estoque.csv"' },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="estoque.csv"' },
   });
 }

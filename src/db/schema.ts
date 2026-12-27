@@ -12,7 +12,7 @@ import {
   uniqueIndex,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 
 // Papel-base do usuário dentro da empresa. Define a semântica do cargo
 // (ex.: "doctor" é quem assina atendimentos; "owner" é dono da conta e nunca
@@ -155,6 +155,10 @@ export type ConvTurnAnnotation = {
   guardrail?: string;
   handoff?: boolean;
   error?: string;
+  // Fase 8 §1: como a intenção foi compreendida neste turno — a origem
+  // (determinística no DEV/fallback, ou um modelo quando há credenciais), a
+  // intenção escolhida e a confiança. Para o dono enxergar onde o cérebro agiu.
+  understanding?: { source: string; intent: string; confidence: number };
 };
 
 // Tipo de evento na linha do tempo auditada de uma cobrança (spec 9.1 "event timeline").
@@ -229,7 +233,7 @@ export const aiDraftStatusEnum = pgEnum("ai_draft_status", ["empty", "ready", "a
 export const referralTypeEnum = pgEnum("referral_type", ["internal", "external"]);
 // Ciclo de vida: enviado -> aceito -> concluído; ou recusado/devolvido, que
 // notificam o profissional que encaminhou.
-export const referralStatusEnum = pgEnum("referral_status", ["sent", "accepted", "completed", "declined", "returned"]);
+export const referralStatusEnum = pgEnum("referral_status", ["sent", "accepted", "completed", "declined", "returned", "cancelled"]);
 
 // Gatilho de uma automação.
 export const automationTriggerEnum = pgEnum("automation_trigger", [
@@ -540,6 +544,12 @@ export const procedureMaterials = pgTable(
     stockItemId: uuid("stock_item_id").references(() => stockItems.id, { onDelete: "set null" }),
     name: text("name").notNull(),
     quantity: integer("quantity").notNull().default(1),
+    // Unidades REALMENTE baixadas do estoque (min(quantity, saldo no momento) quando
+    // há item vinculado; null para material avulso sem item, ou linhas antigas). Em
+    // FALTA parcial, `quantity` guarda o pedido clínico (ex.: 10) e `consumedQty` o que
+    // de fato saiu (ex.: 3) — sem isto, o estorno na remoção não tinha como devolver a
+    // quantia certa (devolvia 0 em falta, perdendo o parcial consumido).
+    consumedQty: integer("consumed_qty"),
     shortfall: boolean("shortfall").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -898,6 +908,9 @@ export const users = pgTable(
     specialty: text("specialty"),
     registration: text("registration"),
     agendaColor: text("agenda_color"),
+    // Tour de boas-vindas (§144): marcado quando o usuário conclui ou pula o
+    // tour de primeiro uso, para não reaparecer. Novos usuários começam em false.
+    welcomeTourSeen: boolean("welcome_tour_seen").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -1075,6 +1088,10 @@ export const integrations = pgTable(
     mode: text("mode").notNull().default("sandbox"),
     credentialLast4: text("credential_last4"),
     credentialHash: text("credential_hash"),
+    // Fase 8 §5: segredo cifrado em repouso (AES-256-GCM, ver lib/secrets.ts).
+    // O hash segue para verificação; este campo é o que o caminho live decifra
+    // para chamar o provedor de verdade. Nunca é exibido de volta.
+    credentialEnc: text("credential_enc"),
     credentialSetAt: timestamp("credential_set_at", { withTimezone: true }),
     // Fase 4 §3: segredo da URL do webhook (UUID não adivinhável). O provedor
     // (Asaas) chama /api/webhooks/asaas/<token>; no sandbox o token autentica a
@@ -1564,6 +1581,11 @@ export const patients = pgTable(
     // Posição manual do cartão dentro da etapa no funil (menor = mais no topo).
     sortOrder: integer("sort_order").notNull().default(0),
     source: text("source"),
+    // Responsável pelo contato (spec 5.3 "change stage/owner/tags"): o usuário da
+    // equipe dono deste lead/paciente no CRM. Nulo = sem responsável. É DISTINTO de
+    // responsibleName (o responsável legal de um menor). onDelete set null para o
+    // contato não sumir se o usuário for removido.
+    ownerId: uuid("owner_id").references(() => users.id, { onDelete: "set null" }),
     // Motivo da perda (§6.2): preenchido quando o contato entra numa etapa do tipo
     // "perda"; limpo ao sair dela. Alimenta o relatório de perdas por motivo.
     lossReason: text("loss_reason"),
@@ -1577,6 +1599,7 @@ export const patients = pgTable(
     index("patients_clinic_idx").on(t.clinicId),
     index("patients_stage_order_idx").on(t.stage, t.sortOrder),
     index("patients_pipeline_idx").on(t.pipelineId),
+    index("patients_owner_idx").on(t.ownerId),
   ],
 );
 
@@ -2133,6 +2156,9 @@ export const whatsappChannels = pgTable(
     wabaId: text("waba_id"),
     accessTokenLast4: text("access_token_last4"),
     accessTokenHash: text("access_token_hash"),
+    // Fase 8 §5: token permanente cifrado em repouso (ver lib/secrets.ts). O envio
+    // live (graph.facebook.com) decifra este campo; o sandbox nunca precisa dele.
+    accessTokenEnc: text("access_token_enc"),
     verifyToken: text("verify_token"),
     status: waChannelStatusEnum("status").notNull().default("not_connected"),
     statusDetail: text("status_detail"),
@@ -2220,6 +2246,10 @@ export const campaigns = pgTable(
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
     startedAt: timestamp("started_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
+    // Reivindicação do processamento por tick (como automationJobs.lockedAt):
+    // serializa sendBatch de uma campanha "sending" entre ticks sobrepostos, para
+    // o destinatário não receber o broadcast duas vezes. Liberado ao fim do tick.
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -2314,12 +2344,26 @@ export const waConversations = pgTable(
     chatbotNodeId: text("chatbot_node_id"),
     // Situação no inbox (§2.7). Uma mensagem recebida reabre a conversa resolvida.
     status: waConvStatusEnum("status").notNull().default("open"),
+    // Adiada até (§2b "snooze"): enquanto no futuro, some das listas normais e
+    // reaparece sozinha no horário. Uma mensagem recebida do contato zera o adiamento.
+    snoozedUntil: timestamp("snoozed_until", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index("wac_company_idx").on(t.companyId),
     index("wac_clinic_idx").on(t.clinicId),
     index("wac_assignee_idx").on(t.assigneeId),
+    // Backstop de duplicação (defesa em profundidade, além do advisory lock em
+    // lib/inbox/contact-lock): uma empresa tem no máximo UMA conversa de WhatsApp
+    // por telefone e UMA por (plataforma, externalId) no Instagram/e-mail. Índices
+    // PARCIAIS: excluem telefone/externalId vazio ou nulo, para a anonimização
+    // (LGPD), que zera o phone das conversas para '', nunca colidir.
+    uniqueIndex("wac_wa_phone_unique")
+      .on(t.companyId, t.phone)
+      .where(sql`${t.platform} = 'whatsapp' and ${t.phone} is not null and ${t.phone} <> ''`),
+    uniqueIndex("wac_external_unique")
+      .on(t.companyId, t.platform, t.externalId)
+      .where(sql`${t.externalId} is not null and ${t.externalId} <> ''`),
   ],
 );
 
@@ -2402,6 +2446,13 @@ export const waMessages = pgTable(
   (t) => [
     index("wam_conv_idx").on(t.conversationId),
     index("wam_provider_idx").on(t.providerMessageId),
+    // Idempotência da ENTRADA (webhook at-least-once da Meta): o wamid é único e
+    // global; uma reentrega concorrente do mesmo evento não pode inserir uma 2a
+    // mensagem de entrada (que redispararia IA/cobrança/lembrete). Índice único
+    // parcial = chave do claim atômico (onConflictDoNothing) no inbound.
+    uniqueIndex("wam_inbound_wamid_uq")
+      .on(t.companyId, t.providerMessageId)
+      .where(sql`direction = 'in' AND provider_message_id IS NOT NULL`),
   ],
 );
 
@@ -3135,6 +3186,10 @@ export const aiAgents = pgTable(
     // Custo em linguagem simples: economia / equilíbrio / melhor qualidade.
     modelTier: aiModelTierEnum("model_tier").notNull().default("balanced"),
     perConversationLimit: integer("per_conversation_limit").notNull().default(20),
+    // Fase 8 §1 — teto de desconto/oferta que o agente pode autorizar sozinho
+    // (0–100%). 0 = o agente não concede desconto. Acima do teto, a ação de
+    // cobrança é barrada e encaminhada a um humano (enforcement no tool catalog).
+    discountCeilingPct: integer("discount_ceiling_pct").notNull().default(0),
     // Conhecimento (nesta fatia, uma nota simples; o gerenciador completo é 11.3).
     knowledgeNote: text("knowledge_note").notNull().default(""),
     // Conjuntos configuráveis.

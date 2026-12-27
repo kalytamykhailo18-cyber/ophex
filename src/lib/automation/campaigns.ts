@@ -5,11 +5,12 @@
 // WhatsApp (fora da janela de 24h). Idempotente: um destinatário por campanha
 // por contato; reprocessar não reenvia o que já saiu.
 import "server-only";
-import { and, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { campaigns, campaignRecipients, patients, whatsappTemplates, waMessages, waConversations } from "@/db/schema";
+import { campaigns, campaignRecipients, patients, whatsappTemplates, waMessages, waConversations, clinics } from "@/db/schema";
 import { providerSend } from "@/lib/whatsapp/provider";
 import { connectedChannel, ensureConversation, renderTemplate } from "@/lib/automation/engine";
+import { clinicBookingUrl } from "@/lib/app-url";
 import { evaluateSegment } from "@/lib/segments-server";
 
 const PER_TICK = 50; // teto de envios por tick — ritmo controlado, nunca em rajada
@@ -101,6 +102,18 @@ async function sendBatch(c: CampaignRow): Promise<{ sent: number; skipped: numbe
 
   const channel = c.channel === "whatsapp" ? await connectedChannel(c.companyId) : null;
 
+  // Mapa clínica -> link de agendamento online, para resolver {agendamento} por
+  // destinatário (cada paciente pode pertencer a uma unidade diferente). Fica ""
+  // quando a unidade não tem agendamento online ativo; o placeholder some do texto.
+  const bookingByClinic = new Map<string, string>();
+  if (bodyTpl.includes("{agendamento}")) {
+    const rows = await db
+      .select({ id: clinics.id, publicSlug: clinics.publicSlug, publicBooking: clinics.publicBooking })
+      .from(clinics)
+      .where(eq(clinics.companyId, c.companyId));
+    for (const cl of rows) bookingByClinic.set(cl.id, clinicBookingUrl(cl.publicSlug, !!cl.publicBooking));
+  }
+
   for (const r of queued) {
     // Guarda de opt-out no momento do envio (pode ter mudado após materializar).
     if (r.consent === "withdrawn") {
@@ -129,7 +142,10 @@ async function sendBatch(c: CampaignRow): Promise<{ sent: number; skipped: numbe
       skipped++;
       continue;
     }
-    const body = renderTemplate(bodyTpl, { nome: (r.name || "").split(/\s+/)[0] || r.name || "" });
+    const body = renderTemplate(bodyTpl, {
+      nome: (r.name || "").split(/\s+/)[0] || r.name || "",
+      agendamento: r.clinicId ? bookingByClinic.get(r.clinicId) ?? "" : "",
+    });
     const result = await providerSend({
       mode: channel.mode,
       phoneNumberId: channel.phoneNumberId,
@@ -183,26 +199,56 @@ export async function processCampaigns(now: Date): Promise<{ started: number; se
   let skipped = 0;
   let failed = 0;
 
+  // Reivindicação por campanha a cada tick: uma campanha "sending" fica selecionável
+  // em todo tick (envia PER_TICK por vez), então dois ticks sobrepostos rodavam
+  // sendBatch na MESMA campanha ao mesmo tempo e os dois selecionavam os mesmos
+  // destinatários "queued" → o paciente recebia o broadcast em dobro. Antes de
+  // processar, o tick reivindica a campanha (lockedAt livre ou vencido) e libera
+  // ao fim; o perdedor pula esta campanha neste tick. Janela de obsolescência
+  // recupera uma campanha cujo tick caiu no meio do envio.
+  const STALE_LOCK_MS = 10 * 60 * 1000;
+  const staleBefore = new Date(now.getTime() - STALE_LOCK_MS);
   for (const c of due) {
-    if (c.status === "scheduled") {
-      await db.update(campaigns).set({ status: "sending", startedAt: now }).where(and(eq(campaigns.id, c.id), eq(campaigns.status, "scheduled")));
-      started++;
-      c.status = "sending";
-    } else if (!c.startedAt) {
-      await db.update(campaigns).set({ startedAt: now }).where(eq(campaigns.id, c.id));
+    const claimed = await db
+      .update(campaigns)
+      .set({ lockedAt: now })
+      .where(and(eq(campaigns.id, c.id), or(isNull(campaigns.lockedAt), lt(campaigns.lockedAt, staleBefore))))
+      .returning({ id: campaigns.id, status: campaigns.status });
+    if (claimed.length === 0) continue; // outro tick já processa esta campanha
+    // Respeita um cancelamento que chegou entre o SELECT acima e esta reivindicação:
+    // não materializa nem envia uma campanha já cancelada (status relido sob a trava).
+    if (claimed[0].status === "canceled") {
+      await db.update(campaigns).set({ lockedAt: null }).where(eq(campaigns.id, c.id));
+      continue;
     }
 
-    await materializeRecipients(c);
-    const r = await sendBatch(c);
-    sent += r.sent;
-    skipped += r.skipped;
-    failed += r.failed;
+    try {
+      if (c.status === "scheduled") {
+        await db.update(campaigns).set({ status: "sending", startedAt: now }).where(and(eq(campaigns.id, c.id), eq(campaigns.status, "scheduled")));
+        started++;
+        c.status = "sending";
+      } else if (!c.startedAt) {
+        await db.update(campaigns).set({ startedAt: now }).where(eq(campaigns.id, c.id));
+      }
 
-    const [{ n }] = await db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(campaignRecipients)
-      .where(and(eq(campaignRecipients.campaignId, c.id), eq(campaignRecipients.status, "queued")));
-    if (n === 0) await db.update(campaigns).set({ status: "sent", finishedAt: now }).where(eq(campaigns.id, c.id));
+      await materializeRecipients(c);
+      const r = await sendBatch(c);
+      sent += r.sent;
+      skipped += r.skipped;
+      failed += r.failed;
+
+      const [{ n }] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(campaignRecipients)
+        .where(and(eq(campaignRecipients.campaignId, c.id), eq(campaignRecipients.status, "queued")));
+      // Encerramento condicionado a "sending": se um cancelamento chegou durante o
+      // envio deste lote, não ressuscita a campanha cancelada para "sent".
+      if (n === 0) await db.update(campaigns).set({ status: "sent", finishedAt: now }).where(and(eq(campaigns.id, c.id), eq(campaigns.status, "sending")));
+    } finally {
+      // Libera a reivindicação para o próximo tick continuar a campanha (ou, se
+      // um erro interrompeu, para ela poder ser retomada sem esperar a janela).
+      await db.update(campaigns).set({ lockedAt: null }).where(eq(campaigns.id, c.id));
+    }
   }
 
   return { started, sent, skipped, failed };

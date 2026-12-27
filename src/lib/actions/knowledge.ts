@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -8,14 +8,15 @@ import { knowledgeCollections, knowledgeSources, knowledgeCollectionAgents, aiAg
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { scanSensitive } from "@/lib/knowledge";
+import { extractFromFile, extractFromUrl } from "@/lib/knowledge-extract";
 import { PLANS } from "@/lib/billing";
 import type { CurrentUser } from "@/lib/auth";
 import type { PlanId } from "@/lib/billing";
 
 const AI = "ai.view" as const;
 
-// Tipos/tamanho aceitos no "upload" (a extração real é da Fase 4).
-const ALLOWED_EXT = ["pdf", "doc", "docx", "txt", "md"];
+// Tipos/tamanho aceitos no upload (extração real em knowledge-extract.ts).
+const ALLOWED_EXT = ["pdf", "docx", "txt", "md", "csv"];
 const MAX_BYTES = 10 * 1024 * 1024;
 
 async function companyPlan(companyId: string): Promise<PlanId> {
@@ -131,47 +132,100 @@ export async function addFaqSource(formData: FormData): Promise<void> {
   revalidateKb(collectionId);
 }
 
+// Insere uma fonte que FALHOU na ingestão, com o motivo (spec 11.3).
+async function insertFailedSource(
+  user: CurrentUser,
+  collectionId: string,
+  values: { type: "file" | "link"; title: string; fileName?: string; sourceUrl?: string; sizeBytes?: number; content?: string; failReason: string },
+) {
+  await db.insert(knowledgeSources).values({
+    companyId: user.companyId,
+    collectionId,
+    status: "failed",
+    createdBy: user.id,
+    content: "",
+    ...values,
+  });
+}
+
 export async function addLinkSource(formData: FormData): Promise<void> {
   const user = await requireUser();
   await assertCap(user, AI);
   const collectionId = String(formData.get("collectionId") ?? "");
   const c = await loadCollection(user, collectionId);
   const url = String(formData.get("url") ?? "").trim();
-  const title = String(formData.get("title") ?? "").trim() || url;
-  const content = String(formData.get("content") ?? "").trim();
+  let title = String(formData.get("title") ?? "").trim();
+  // Conteúdo colado à mão é opcional (fallback); sem ele, lemos a página.
+  let content = String(formData.get("content") ?? "").trim();
   if (!c || !/^https?:\/\//.test(url)) return;
   if (await atSourceCap(user)) return;
-  await insertSource(user, collectionId, { type: "link", title, sourceUrl: url, content });
+  if (!content) {
+    const ex = await extractFromUrl(url);
+    if (!ex.ok) {
+      await insertFailedSource(user, collectionId, { type: "link", title: title || url, sourceUrl: url, failReason: ex.reason ?? "Não foi possível ler o link." });
+      revalidateKb(collectionId);
+      return;
+    }
+    content = ex.text;
+    if (!title && ex.title) title = ex.title;
+  }
+  await insertSource(user, collectionId, { type: "link", title: title || url, sourceUrl: url, content });
   revalidateKb(collectionId);
 }
 
-// "Upload" simulado: validamos extensão e tamanho; conteúdo = texto extraído
-// (na Fase 4 a extração é real a partir do binário).
+// Upload real: lê o arquivo enviado, extrai o texto (PDF/DOCX/TXT/MD/CSV) e indexa.
+// Mantém um fallback de texto colado (fileName + content) para compatibilidade.
 export async function addFileSource(formData: FormData): Promise<void> {
   const user = await requireUser();
   await assertCap(user, AI);
   const collectionId = String(formData.get("collectionId") ?? "");
   const c = await loadCollection(user, collectionId);
-  const fileName = String(formData.get("fileName") ?? "").trim();
-  const content = String(formData.get("content") ?? "").trim();
-  const sizeBytes = Math.max(0, Math.round(parseFloat(String(formData.get("sizeKb") ?? "0")) * 1024)) || content.length;
-  if (!c || !fileName) return;
+  if (!c) return;
   if (await atSourceCap(user)) return;
-  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
-  const title = fileName;
-  // Tipo/tamanho inválidos → a fonte entra como "falhou", com o motivo (spec 11.3).
-  if (!ALLOWED_EXT.includes(ext)) {
-    const scan = scanSensitive(content);
-    await db.insert(knowledgeSources).values({ companyId: user.companyId, collectionId, type: "file", title, fileName, content, sizeBytes, status: "failed", failReason: "Tipo de arquivo não suportado.", sensitiveFlagged: scan.flagged, createdBy: user.id });
-    revalidateKb(collectionId);
-    return;
+
+  const file = formData.get("file");
+  const hasFile = file && typeof file !== "string" && file.size > 0;
+
+  let fileName = String(formData.get("fileName") ?? "").trim();
+  let sizeBytes = 0;
+  let content = String(formData.get("content") ?? "").trim();
+
+  if (hasFile) {
+    const f = file as File;
+    fileName = fileName || f.name;
+    sizeBytes = f.size;
+    const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+    if (!ALLOWED_EXT.includes(ext)) {
+      await insertFailedSource(user, collectionId, { type: "file", title: fileName, fileName, sizeBytes, failReason: "Tipo de arquivo não suportado. Aceitos: PDF, DOCX, TXT, MD, CSV." });
+      revalidateKb(collectionId);
+      return;
+    }
+    if (sizeBytes > MAX_BYTES) {
+      await insertFailedSource(user, collectionId, { type: "file", title: fileName, fileName, sizeBytes, failReason: "Arquivo grande demais (máx. 10 MB)." });
+      revalidateKb(collectionId);
+      return;
+    }
+    const buf = Buffer.from(await f.arrayBuffer());
+    const ex = await extractFromFile(fileName, buf);
+    if (!ex.ok) {
+      await insertFailedSource(user, collectionId, { type: "file", title: fileName, fileName, sizeBytes, failReason: ex.reason ?? "Não foi possível ler o arquivo." });
+      revalidateKb(collectionId);
+      return;
+    }
+    content = ex.text;
+  } else {
+    // Fallback: texto colado à mão (sem arquivo enviado).
+    if (!fileName || !content) return;
+    const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+    if (!ALLOWED_EXT.includes(ext)) {
+      await insertFailedSource(user, collectionId, { type: "file", title: fileName, fileName, content, sizeBytes: content.length, failReason: "Tipo de arquivo não suportado. Aceitos: PDF, DOCX, TXT, MD, CSV." });
+      revalidateKb(collectionId);
+      return;
+    }
+    sizeBytes = content.length;
   }
-  if (sizeBytes > MAX_BYTES) {
-    await db.insert(knowledgeSources).values({ companyId: user.companyId, collectionId, type: "file", title, fileName, content, sizeBytes, status: "failed", failReason: "Arquivo grande demais (máx. 10 MB).", createdBy: user.id });
-    revalidateKb(collectionId);
-    return;
-  }
-  await insertSource(user, collectionId, { type: "file", title, fileName, sizeBytes, content });
+
+  await insertSource(user, collectionId, { type: "file", title: fileName, fileName, sizeBytes, content });
   revalidateKb(collectionId);
 }
 
@@ -183,7 +237,21 @@ export async function indexSource(formData: FormData): Promise<void> {
   const s = await loadSource(user, String(formData.get("id") ?? ""));
   if (!s || s.status === "ready") return;
   if (s.sensitiveFlagged && !s.sensitiveConfirmed) return; // precisa confirmar antes
-  await db.update(knowledgeSources).set({ status: "ready", lastIndexedAt: new Date(), updatedAt: new Date() }).where(eq(knowledgeSources.id, s.id));
+  // O gate de sensível vai TAMBÉM para o WHERE da escrita (RETURNING), não só na
+  // leitura: entre o loadSource e aqui, um editSource/replaceSource concorrente pode
+  // trocar o conteúdo por dado sensível NOVO (sensitiveFlagged=true, confirmed=false).
+  // Sem a condição, o UPDATE marcaria "ready" (usável pela IA) esse conteúdo sensível
+  // não confirmado pelo gestor — bypass do portão LGPD. Se virou sensível-não-confirmada
+  // nesse meio, casa 0 linhas: não marca ready nem audita uma indexação que não vale.
+  const indexed = await db
+    .update(knowledgeSources)
+    .set({ status: "ready", lastIndexedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(knowledgeSources.id, s.id), or(eq(knowledgeSources.sensitiveFlagged, false), eq(knowledgeSources.sensitiveConfirmed, true))))
+    .returning({ id: knowledgeSources.id });
+  if (!indexed[0]) {
+    revalidateKb(s.collectionId);
+    return;
+  }
   await logAudit(actor(user), { action: "kb_source.index", targetType: "kb_source", targetId: s.id, targetLabel: s.title, detail: `Indexou a fonte "${s.title}"` });
   revalidateKb(s.collectionId);
 }
@@ -193,7 +261,16 @@ export async function confirmSensitive(formData: FormData): Promise<void> {
   await assertCap(user, AI);
   const s = await loadSource(user, String(formData.get("id") ?? ""));
   if (!s) return;
-  await db.update(knowledgeSources).set({ sensitiveConfirmed: true, updatedAt: new Date() }).where(eq(knowledgeSources.id, s.id));
+  // Só confirma (e só audita) na transição real false->true + RETURNING, como o
+  // indexSource irmão. Sem o gate, um re-clique/POST repetido numa fonte já confirmada
+  // gravava uma SEGUNDA "Confirmou o tratamento de dado sensível (LGPD)" na trilha —
+  // uma confirmação de conformidade falsa/duplicada. O perdedor sai sem auditar.
+  const confirmed = await db
+    .update(knowledgeSources)
+    .set({ sensitiveConfirmed: true, updatedAt: new Date() })
+    .where(and(eq(knowledgeSources.id, s.id), eq(knowledgeSources.sensitiveConfirmed, false)))
+    .returning({ id: knowledgeSources.id });
+  if (!confirmed[0]) { revalidateKb(s.collectionId); return; }
   await logAudit(actor(user), { action: "kb_source.sensitive_ok", targetType: "kb_source", targetId: s.id, targetLabel: s.title, detail: `Confirmou o tratamento de dado sensível em "${s.title}" (LGPD)` });
   revalidateKb(s.collectionId);
 }
@@ -206,8 +283,17 @@ export async function editSource(formData: FormData): Promise<void> {
   const title = String(formData.get("title") ?? s.title).trim() || s.title;
   const content = String(formData.get("content") ?? "").trim();
   const scan = scanSensitive(content);
-  // Editar invalida o índice: vira "desatualizada" até reindexar.
-  await db.update(knowledgeSources).set({ title, content, status: "outdated", sensitiveFlagged: scan.flagged, sensitiveConfirmed: scan.flagged ? s.sensitiveConfirmed : false, updatedAt: new Date() }).where(eq(knowledgeSources.id, s.id));
+  // Editar invalida o índice: vira "desatualizada" até reindexar. O conteúdo mudou,
+  // então a confirmação de dado sensível anterior (sobre o texto antigo) não vale
+  // mais — zera sensitiveConfirmed sempre. Antes, um edit que continuava sinalizado
+  // MANTINHA a confirmação antiga, deixando dado sensível NOVO ser indexado sem nova
+  // revisão do gestor (o gate de indexSource já estaria satisfeito). Se não houver
+  // dado sensível, o gate nem se aplica; resetar é inócuo.
+  await db.update(knowledgeSources).set({ title, content, status: "outdated", sensitiveFlagged: scan.flagged, sensitiveConfirmed: false, updatedAt: new Date() }).where(eq(knowledgeSources.id, s.id));
+  // Editar o conteúdo muda o que o agente responde ao paciente: registra na
+  // auditoria como as irmãs (substituir/remover), senão a tela de Auditoria
+  // perderia justamente a alteração do texto de uma fonte.
+  await logAudit(actor(user), { action: "kb_source.edit", targetType: "kb_source", targetId: s.id, targetLabel: title, detail: `Editou a fonte "${title}" (reindexação pendente)${scan.flagged ? " · possível dado sensível" : ""}` });
   revalidateKb(s.collectionId);
 }
 
@@ -218,8 +304,24 @@ export async function replaceSource(formData: FormData): Promise<void> {
   if (!s) return;
   const content = String(formData.get("content") ?? "").trim();
   if (!content) return;
-  await db.update(knowledgeSources).set({ content, version: s.version + 1, status: "processing", updatedAt: new Date() }).where(eq(knowledgeSources.id, s.id));
-  await logAudit(actor(user), { action: "kb_source.replace", targetType: "kb_source", targetId: s.id, targetLabel: s.title, detail: `Substituiu o conteúdo de "${s.title}" (v${s.version + 1})` });
+  // Reescaneia o conteúdo NOVO em busca de dado sensível e exige nova confirmação
+  // (LGPD). Sem isto, substituir uma fonte benigna (sensitiveFlagged=false) por uma
+  // com dado sensível NÃO reacendia a flag nem o gate — indexSource (que barra em
+  // sensitiveFlagged && !sensitiveConfirmed) deixava passar, indexando dado sensível
+  // no conhecimento do agente sem a revisão do gestor. Como todo o conteúdo mudou, a
+  // confirmação anterior (do conteúdo antigo) não vale mais: zera sensitiveConfirmed.
+  const scan = scanSensitive(content);
+  // Incrementa a versão em SQL (não lê+1 em JS): duas substituições concorrentes da
+  // mesma fonte liam o mesmo s.version e gravavam ambas N+1 — o contador colidia e o
+  // log de auditoria afirmava a mesma "vN" para versões distintas. Com o incremento
+  // atômico cada escrita avança o contador e RETURNING devolve a versão real gravada
+  // para a trilha. (O conteúdo em si segue último-a-escrever, inerente a um campo único.)
+  const [bumped] = await db
+    .update(knowledgeSources)
+    .set({ content, version: sql`${knowledgeSources.version} + 1`, status: "processing", sensitiveFlagged: scan.flagged, sensitiveConfirmed: false, updatedAt: new Date() })
+    .where(eq(knowledgeSources.id, s.id))
+    .returning({ version: knowledgeSources.version });
+  await logAudit(actor(user), { action: "kb_source.replace", targetType: "kb_source", targetId: s.id, targetLabel: s.title, detail: `Substituiu o conteúdo de "${s.title}" (v${bumped?.version ?? s.version + 1})` });
   revalidateKb(s.collectionId);
 }
 
@@ -228,7 +330,30 @@ export async function toggleSourceEnabled(formData: FormData): Promise<void> {
   await assertCap(user, AI);
   const s = await loadSource(user, String(formData.get("id") ?? ""));
   if (!s) return;
-  await db.update(knowledgeSources).set({ enabled: !s.enabled, updatedAt: new Date() }).where(eq(knowledgeSources.id, s.id));
+  const next = !s.enabled;
+  // Habilitar/desabilitar uma fonte muda o que o agente usa ao responder o paciente
+  // (desabilitar tira a fonte inteira do conhecimento do agente; reabilitar devolve):
+  // uma mudança material e sensível (LGPD), tão auditável quanto editar/substituir/
+  // remover — as irmãs registram JUSTAMENTE por isso ("muda o que o agente responde:
+  // registra na auditoria"). Sem registro, a tela de Auditoria perdia essa alteração.
+  // Além disso o flip era read-then-write cego (enabled: !s.enabled): condiciona ao
+  // estado OBSERVADO (compare-and-set + RETURNING) para que um duplo clique/dois
+  // cliques concorrentes não gravem DUAS trilhas de uma única transição real. Só o
+  // vencedor audita; o perdedor enxerga o estado já trocado e sai sem reauditar.
+  const flipped = await db
+    .update(knowledgeSources)
+    .set({ enabled: next, updatedAt: new Date() })
+    .where(and(eq(knowledgeSources.id, s.id), eq(knowledgeSources.enabled, s.enabled)))
+    .returning({ id: knowledgeSources.id });
+  if (flipped[0]) {
+    await logAudit(actor(user), {
+      action: "kb_source.toggle",
+      targetType: "kb_source",
+      targetId: s.id,
+      targetLabel: s.title,
+      detail: next ? `Reativou a fonte "${s.title}" (o agente volta a usá-la).` : `Desativou a fonte "${s.title}" (o agente para de usá-la).`,
+    });
+  }
   revalidateKb(s.collectionId);
 }
 
@@ -237,7 +362,11 @@ export async function deleteSource(formData: FormData): Promise<void> {
   await assertCap(user, AI);
   const s = await loadSource(user, String(formData.get("id") ?? ""));
   if (!s) return;
-  await db.delete(knowledgeSources).where(eq(knowledgeSources.id, s.id));
+  // So audita quem de fato removeu a linha (DELETE ... RETURNING): sem o guard, um
+  // duplo clique (a 2a chamada sobre uma fonte ja apagada) gravava uma SEGUNDA
+  // "Removeu a fonte" na trilha. Espelha os deletes gated do app.
+  const removed = await db.delete(knowledgeSources).where(eq(knowledgeSources.id, s.id)).returning({ id: knowledgeSources.id });
+  if (!removed[0]) { revalidateKb(s.collectionId); return; }
   await logAudit(actor(user), { action: "kb_source.delete", targetType: "kb_source", targetId: s.id, targetLabel: s.title, detail: `Removeu a fonte "${s.title}"` });
   revalidateKb(s.collectionId);
 }
@@ -253,8 +382,14 @@ export async function assignCollectionAgent(formData: FormData): Promise<void> {
   // Agente precisa ser da empresa.
   const ag = await db.select({ id: aiAgents.id, name: aiAgents.name }).from(aiAgents).where(and(eq(aiAgents.id, agentId), tenantFilter(user, aiAgents.companyId, aiAgents.clinicId))).limit(1);
   if (!ag[0]) return;
-  await db.insert(knowledgeCollectionAgents).values({ collectionId, agentId }).onConflictDoNothing();
-  await logAudit(actor(user), { action: "kb_collection.assign", targetType: "kb_collection", targetId: collectionId, targetLabel: c.name, detail: `Atribuiu a coleção "${c.name}" ao agente "${ag[0].name}"` });
+  // So audita quando o vinculo de fato ENTROU: o insert e idempotente
+  // (onConflictDoNothing pelo unico colecao+agente), mas sem checar o RETURNING a
+  // auditoria gravava "Atribuiu a coleção ao agente" de novo a cada reatribuicao da
+  // mesma dupla (re-selecao/duplo clique), sem nada mudar. Espelha o tagConversation.
+  const linked = await db.insert(knowledgeCollectionAgents).values({ collectionId, agentId }).onConflictDoNothing().returning({ collectionId: knowledgeCollectionAgents.collectionId });
+  if (linked[0]) {
+    await logAudit(actor(user), { action: "kb_collection.assign", targetType: "kb_collection", targetId: collectionId, targetLabel: c.name, detail: `Atribuiu a coleção "${c.name}" ao agente "${ag[0].name}"` });
+  }
   revalidateKb(collectionId);
 }
 
@@ -265,6 +400,21 @@ export async function unassignCollectionAgent(formData: FormData): Promise<void>
   const agentId = String(formData.get("agentId") ?? "");
   const c = await loadCollection(user, collectionId);
   if (!c) return;
-  await db.delete(knowledgeCollectionAgents).where(and(eq(knowledgeCollectionAgents.collectionId, collectionId), eq(knowledgeCollectionAgents.agentId, agentId)));
+  // Desvincular uma coleção de um agente é tão material quanto vincular: o agente
+  // PARA de usar aquele conhecimento ao responder o paciente. As irmãs (assign/edit/
+  // replace/toggle/delete) auditam justamente porque "muda o que o agente responde";
+  // sem isto, a tela de Auditoria registrava a atribuição mas PERDIA a remoção — uma
+  // assimetria na trilha. DELETE ... RETURNING: só audita quando um vínculo de fato
+  // saiu (duplo clique/POST repetido sobre um já desvinculado casa 0 linhas, sem
+  // trilha falsa). O escopo vem de loadCollection (coleção é do tenant); o nome do
+  // agente é só para o detalhe da trilha, por paridade com assignCollectionAgent.
+  const ag = await db.select({ name: aiAgents.name }).from(aiAgents).where(and(eq(aiAgents.id, agentId), tenantFilter(user, aiAgents.companyId, aiAgents.clinicId))).limit(1);
+  const removed = await db
+    .delete(knowledgeCollectionAgents)
+    .where(and(eq(knowledgeCollectionAgents.collectionId, collectionId), eq(knowledgeCollectionAgents.agentId, agentId)))
+    .returning({ collectionId: knowledgeCollectionAgents.collectionId });
+  if (removed[0]) {
+    await logAudit(actor(user), { action: "kb_collection.unassign", targetType: "kb_collection", targetId: collectionId, targetLabel: c.name, detail: `Removeu a coleção "${c.name}" do agente${ag[0] ? ` "${ag[0].name}"` : ""} (o agente para de usá-la).` });
+  }
   revalidateKb(collectionId);
 }

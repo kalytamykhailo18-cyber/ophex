@@ -8,6 +8,7 @@ import { db } from "@/db";
 import { procedures, procedureMaterials, stockItems, stockMovements, services, payments, patients } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
+import { alertLowStockCrossing } from "@/lib/stock-server";
 import type { CurrentUser } from "@/lib/auth";
 
 export type ProcedureState = { error?: string; ok?: boolean; warn?: string } | undefined;
@@ -118,50 +119,69 @@ export async function addProcedureMaterial(_prev: ProcedureState, formData: Form
   let name = (parsed.data.name ?? "").trim();
   let shortfall = false;
   let warn: string | undefined;
+  // Unidades realmente baixadas do estoque (null = material avulso sem item vinculado).
+  let takenFromStock: number | null = null;
 
   if (stockItemId) {
     const stock = await db
-      .select({ id: stockItems.id, name: stockItems.name, quantity: stockItems.quantity, clinicId: stockItems.clinicId })
+      .select({ id: stockItems.id, name: stockItems.name, clinicId: stockItems.clinicId, lowStockThreshold: stockItems.lowStockThreshold })
       .from(stockItems)
       .where(and(eq(stockItems.id, stockItemId), tenantFilter(user, stockItems.companyId, stockItems.clinicId)))
       .limit(1);
     const item = stock[0];
     if (!item) return { error: "Material fora do seu acesso." };
     name = item.name;
-    // Quanto sai de fato do saldo (na falta, sai só o que havia) e o saldo final.
-    let consumed: number;
-    let resulting: number;
-    if (item.quantity < parsed.data.quantity) {
-      // Estoque insuficiente: registra assim mesmo, zera o saldo, marca a falta
-      // e sinaliza para a gestão (spec 8.5) — não bloqueia o registro.
+
+    // Baixa serializada por bloqueio de linha (SELECT ... FOR UPDATE), igual ao
+    // livro de estoque manual (stock.ts): dois consumos simultâneos do MESMO item
+    // serializam, então (1) o saldo nunca fica negativo — o check-then-act com
+    // leitura velha deixava dois consumos "suficientes" baixarem além do saldo; e
+    // (2) um restoque concorrente não é apagado por um SET absoluto (o ramo de
+    // falta zerava o saldo por cima). O resultingLevel do livro reflete o saldo
+    // real pós-baixa. Na falta, sai só o que havia (spec 8.5) e sinaliza; nunca
+    // bloqueia o registro do material.
+    const res = await db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({ quantity: stockItems.quantity })
+        .from(stockItems)
+        .where(eq(stockItems.id, item.id))
+        .for("update");
+      const current = locked?.quantity ?? 0;
+      const take = Math.min(current, parsed.data.quantity);
+      const resultingLevel = current - take;
+      await tx.update(stockItems).set({ quantity: resultingLevel }).where(eq(stockItems.id, item.id));
+      // §4.3: a baixa entra no livro de movimentações (spec 14.11), para histórico
+      // e alerta de estoque baixo refletirem o consumo.
+      if (take > 0) {
+        await tx.insert(stockMovements).values({
+          companyId: user.companyId,
+          clinicId: item.clinicId,
+          stockItemId: item.id,
+          kind: "out",
+          delta: -take,
+          resultingLevel,
+          reason: `Consumo em procedimento (${item.name} x${parsed.data.quantity})`,
+          actorId: user.id,
+          actorName: user.name,
+        });
+      }
+      return { current, resulting: resultingLevel, short: current < parsed.data.quantity, taken: take };
+    });
+    takenFromStock = res.taken;
+    if (res.short) {
       shortfall = true;
-      warn = `Estoque insuficiente de ${item.name} (havia ${item.quantity}). Registrado mesmo assim e sinalizado para a gestão.`;
-      consumed = Math.max(0, item.quantity);
-      resulting = 0;
-      await db.update(stockItems).set({ quantity: 0 }).where(eq(stockItems.id, item.id));
-    } else {
-      consumed = parsed.data.quantity;
-      resulting = item.quantity - parsed.data.quantity;
-      await db
-        .update(stockItems)
-        .set({ quantity: sql`${stockItems.quantity} - ${parsed.data.quantity}` })
-        .where(eq(stockItems.id, item.id));
+      warn = `Estoque insuficiente de ${item.name} (havia ${res.current}). Registrado mesmo assim e sinalizado para a gestão.`;
     }
-    // §4.3: a baixa pelo procedimento entra no livro de movimentações do estoque
-    // (spec 14.11), para o histórico e o alerta de estoque baixo refletirem o consumo.
-    if (consumed > 0) {
-      await db.insert(stockMovements).values({
-        companyId: user.companyId,
-        clinicId: item.clinicId,
-        stockItemId: item.id,
-        kind: "out",
-        delta: -consumed,
-        resultingLevel: resulting,
-        reason: `Consumo em procedimento (${item.name} x${parsed.data.quantity})`,
-        actorId: user.id,
-        actorName: user.name,
-      });
-    }
+    // Avisa a gestão se o consumo cruzou o nível mínimo para baixo.
+    await alertLowStockCrossing({
+      companyId: user.companyId,
+      clinicId: item.clinicId,
+      itemId: item.id,
+      itemName: item.name,
+      threshold: item.lowStockThreshold,
+      before: res.current,
+      resulting: res.resulting,
+    });
   }
 
   if (!name) return { error: "Escolha um item do estoque ou informe o nome do material." };
@@ -173,6 +193,7 @@ export async function addProcedureMaterial(_prev: ProcedureState, formData: Form
     stockItemId,
     name,
     quantity: parsed.data.quantity,
+    consumedQty: takenFromStock,
     shortfall,
   });
 
@@ -202,11 +223,32 @@ export async function removeProcedureMaterial(formData: FormData): Promise<void>
   if (!mat) return;
   const proc = await loadProcedure(user, mat.procedureId);
   if (!proc || proc.performedBy !== user.id) return;
-  // Devolve ao estoque o que não estava em falta, com a movimentação de estorno.
-  if (mat.stockItemId && !mat.shortfall) {
+  // Reivindica a remoção com DELETE ... RETURNING ANTES de estornar: só quem de fato
+  // apagou a linha devolve o estoque. Antes era restaurar+deletar não-atômico — dois
+  // cliques simultâneos no mesmo material liam a linha, ambos somavam a quantidade de
+  // volta (estorno em dobro, saldo inflado por consumo que ocorreu uma única vez) e
+  // ambos inseriam a movimentação de estorno.
+  const deleted = await db
+    .delete(procedureMaterials)
+    .where(and(eq(procedureMaterials.id, mat.id), tenantFilter(user, procedureMaterials.companyId, procedureMaterials.clinicId)))
+    .returning({ id: procedureMaterials.id });
+  if (!deleted[0]) {
+    revalidateProc(proc.patientId, proc.id);
+    return;
+  }
+  // Devolve ao estoque EXATAMENTE o que foi baixado. consumedQty guarda as unidades
+  // que de fato saíram: igual a quantity num consumo normal, PARCIAL numa falta (ex.:
+  // pediu 10, havia 3 → baixou 3). Antes o estorno era gated por !shortfall e devolvia
+  // mat.quantity — então uma linha em falta parcial não devolvia nada, perdendo para
+  // sempre as unidades realmente consumidas; e devolver mat.quantity numa falta
+  // inflaria o saldo (crédito de 10 por uma baixa de 3). Linhas ANTIGAS (consumedQty
+  // null, antes desta coluna) caem no comportamento anterior: normal devolve quantity,
+  // falta devolve 0 — sem regressão para dados já gravados.
+  const restoreQty = mat.consumedQty != null ? mat.consumedQty : mat.shortfall ? 0 : mat.quantity;
+  if (mat.stockItemId && restoreQty > 0) {
     const upd = await db
       .update(stockItems)
-      .set({ quantity: sql`${stockItems.quantity} + ${mat.quantity}` })
+      .set({ quantity: sql`${stockItems.quantity} + ${restoreQty}` })
       .where(eq(stockItems.id, mat.stockItemId))
       .returning({ quantity: stockItems.quantity, clinicId: stockItems.clinicId, name: stockItems.name });
     const after = upd[0];
@@ -216,15 +258,14 @@ export async function removeProcedureMaterial(formData: FormData): Promise<void>
         clinicId: after.clinicId,
         stockItemId: mat.stockItemId,
         kind: "in",
-        delta: mat.quantity,
+        delta: restoreQty,
         resultingLevel: after.quantity,
-        reason: `Estorno de material de procedimento (${after.name} x${mat.quantity})`,
+        reason: `Estorno de material de procedimento (${after.name} x${restoreQty})`,
         actorId: user.id,
         actorName: user.name,
       });
     }
   }
-  await db.delete(procedureMaterials).where(eq(procedureMaterials.id, mat.id));
   revalidateProc(proc.patientId, proc.id);
 }
 
@@ -281,11 +322,16 @@ export async function sendProcedureInstructions(formData: FormData): Promise<voi
   }
   await db
     .update(procedures)
-    .set({ instructionsSentAt: new Date(), instructionsSentResult: "instruções enviadas ao paciente" })
+    .set({ instructionsSentAt: new Date(), instructionsSentResult: "entrega das instruções registrada" })
     .where(eq(procedures.id, proc.id));
+  // Relato fiel (mesma honestidade de prescriptions.sendPrescription e
+  // exams.sendExamResultToPatient): o sistema NÃO transmite as instruções por aqui
+  // — não há providerSend nem artefato compartilhável; instructionsSentAt/Result só
+  // alimentam o display da ficha. Esta ação REGISTRA que o profissional entregou as
+  // instruções ao paciente; a auditoria não pode afirmar que "enviou" algo que não saiu.
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
-    { action: "procedure.send_instructions", targetType: "patient", targetId: proc.patientId, targetLabel: patient.name, detail: "Enviou as instruções do procedimento ao paciente" },
+    { action: "procedure.send_instructions", targetType: "patient", targetId: proc.patientId, targetLabel: patient.name, detail: "Registrou a entrega das instruções do procedimento ao paciente" },
   );
   revalidateProc(proc.patientId, proc.id);
 }
@@ -310,19 +356,36 @@ export async function generateProcedureCharge(formData: FormData): Promise<void>
     amountCents = svc[0]?.priceCents ?? 0;
   }
 
-  const [charge] = await db
-    .insert(payments)
-    .values({
-      companyId: user.companyId,
-      clinicId: proc.clinicId,
-      patientId: proc.patientId,
-      description: `Procedimento: ${proc.name}`,
-      amountCents,
-      status: "pending",
-    })
-    .returning({ id: payments.id });
+  // Sem preço conhecido não se gera uma cobrança (evita um lançamento de R$ 0,00
+  // silencioso no financeiro). A UI só oferece o botão quando há preço; este
+  // guard protege contra um envio fora de ordem. A cobrança pode ser lançada
+  // manualmente no financeiro, ou o serviço do catálogo pode receber um preço.
+  if (amountCents <= 0) return;
 
-  await db.update(procedures).set({ chargeId: charge.id }).where(eq(procedures.id, proc.id));
+  // Vincula a cobrança sob trava de linha do procedimento (SELECT ... FOR UPDATE) +
+  // re-check do chargeId. O guard `if (proc.chargeId) return` acima é check-then-act
+  // sobre uma leitura de fora da transação: dois cliques liam chargeId nulo e cada um
+  // inseria uma cobrança (procedimento cobrado EM DOBRO; e como o 2o UPDATE sobrescreve
+  // o chargeId, a 1a cobrança fica órfã e pendente no financeiro). Sob a trava, a 2a
+  // chamada relê chargeId já preenchido e desiste sem inserir.
+  const chargeId = await db.transaction(async (tx) => {
+    const [locked] = await tx.select({ chargeId: procedures.chargeId }).from(procedures).where(eq(procedures.id, proc.id)).for("update");
+    if (!locked || locked.chargeId) return null;
+    const [charge] = await tx
+      .insert(payments)
+      .values({
+        companyId: user.companyId,
+        clinicId: proc.clinicId,
+        patientId: proc.patientId,
+        description: `Procedimento: ${proc.name}`,
+        amountCents,
+        status: "pending",
+      })
+      .returning({ id: payments.id });
+    await tx.update(procedures).set({ chargeId: charge.id }).where(eq(procedures.id, proc.id));
+    return charge.id;
+  });
+  if (!chargeId) return;
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "procedure.charge", targetType: "patient", targetId: proc.patientId, targetLabel: proc.name, detail: `Gerou a cobrança do procedimento (R$ ${(amountCents / 100).toFixed(2)})` },

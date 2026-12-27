@@ -2,6 +2,7 @@
 
 import { useActionState, useCallback, useEffect, useRef, useState } from "react";
 import { saveEncounterDraft, signEncounter } from "@/lib/actions/encounters";
+import { useUnsavedGuard } from "@/components/ui/UnsavedGuard";
 import { VITAL_FIELDS, isOutOfRange } from "@/lib/vitals";
 
 type Draft = {
@@ -80,17 +81,10 @@ export default function EncounterEditor({ id, initial, previous }: EncounterEdit
     }
   }, [saveState]);
 
-  // Guarda contra sair com alterações não salvas (spec 8.2).
-  useEffect(() => {
-    const h = (e: BeforeUnloadEvent) => {
-      if (dirty) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    };
-    window.addEventListener("beforeunload", h);
-    return () => window.removeEventListener("beforeunload", h);
-  }, [dirty]);
+  // Guarda contra sair com alterações não salvas (spec 8.2): recarregar/fechar
+  // a aba E navegar no app (barra lateral, links) pedem confirmação enquanto
+  // houver rascunho não salvo. Centralizado no UnsavedGuardProvider do layout.
+  useUnsavedGuard(dirty);
 
   function carryForward() {
     if (!previous) return;
@@ -203,10 +197,10 @@ export default function EncounterEditor({ id, initial, previous }: EncounterEdit
       </div>
 
       {signState?.error ? (
-        <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{signState.error}</p>
+        <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{signState.error}</p>
       ) : null}
       {saveState?.error ? (
-        <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{saveState.error}</p>
+        <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{saveState.error}</p>
       ) : null}
 
       <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-4 py-3">

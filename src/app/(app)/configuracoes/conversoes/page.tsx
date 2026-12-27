@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import PageHeader from "@/components/PageHeader";
 import { db } from "@/db";
 import { metaCapiEvents, patients, integrations } from "@/db/schema";
@@ -26,6 +26,23 @@ export default async function ConversoesPage() {
     .limit(1);
   const connected = conn[0]?.status === "connected";
 
+  // Resumo em SQL sobre TODOS os eventos (a lista abaixo é limitada a 100).
+  const [agg] = await db
+    .select({
+      total: sql<number>`count(*)::int`,
+      sent: sql<number>`count(*) filter (where ${metaCapiEvents.status} = 'sent')::int`,
+      failed: sql<number>`count(*) filter (where ${metaCapiEvents.status} = 'failed')::int`,
+      skipped: sql<number>`count(*) filter (where ${metaCapiEvents.status} = 'skipped')::int`,
+      purchaseValue: sql<number>`coalesce(sum(${metaCapiEvents.valueCents}) filter (where ${metaCapiEvents.status} = 'sent' and ${metaCapiEvents.eventName} = 'Purchase'), 0)::int`,
+    })
+    .from(metaCapiEvents)
+    .where(eq(metaCapiEvents.companyId, user.companyId));
+  const sentCount = agg?.sent ?? 0;
+  const failedCount = agg?.failed ?? 0;
+  const skippedCount = agg?.skipped ?? 0;
+  const purchaseValue = agg?.purchaseValue ?? 0;
+  const hasEvents = (agg?.total ?? 0) > 0;
+
   const rows = await db
     .select({
       id: metaCapiEvents.id,
@@ -44,7 +61,7 @@ export default async function ConversoesPage() {
 
   return (
     <div>
-      <PageHeader title="Conversões enviadas à Meta" subtitle="Eventos de atribuição de anúncios (Conversions API)." />
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Conversões enviadas à Meta" subtitle="Eventos de atribuição de anúncios (Conversions API)." />
 
       <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted" data-capi-connected={connected ? "yes" : "no"}>
         {connected
@@ -53,10 +70,27 @@ export default async function ConversoesPage() {
         <Link href="/configuracoes/integracoes#meta_capi" className="ml-2 underline">Ir para integrações</Link>
       </div>
 
+      {failedCount > 0 && (
+        <div className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800" data-capi-failed-alert>
+          <strong>{failedCount} evento{failedCount === 1 ? "" : "s"} não {failedCount === 1 ? "chegou" : "chegaram"} à Meta.</strong>{" "}
+          A atribuição desses eventos foi perdida, o que pode prejudicar a otimização dos seus anúncios. Verifique a conexão em{" "}
+          <Link href="/configuracoes/integracoes#meta_capi" className="underline">integrações</Link>; eventos novos voltam a ser enviados quando a conexão estiver saudável.
+        </div>
+      )}
+
+      {hasEvents && (
+        <div className="mb-4 grid gap-3 sm:grid-cols-4" data-capi-summary>
+          <div className="card card-pad"><p className="text-xs text-faint">Enviados</p><p className="text-xl font-semibold text-ink" data-capi-sum-sent>{sentCount}</p></div>
+          <div className="card card-pad"><p className="text-xs text-faint">Falhas</p><p className={`text-xl font-semibold ${failedCount > 0 ? "text-red-700" : "text-ink"}`} data-capi-sum-failed>{failedCount}</p></div>
+          <div className="card card-pad"><p className="text-xs text-faint">Não enviados</p><p className="text-xl font-semibold text-ink" data-capi-sum-skipped>{skippedCount}</p></div>
+          <div className="card card-pad"><p className="text-xs text-faint">Valor atribuído</p><p className="text-xl font-semibold text-ink" data-capi-sum-value>{brl(purchaseValue)}</p></div>
+        </div>
+      )}
+
       {rows.length === 0 ? (
         <div className="empty"><p className="text-sm font-medium text-ink">Nenhum evento ainda</p><p className="text-xs text-muted">Os eventos de conversão aparecem aqui conforme acontecem.</p></div>
       ) : (
-        <div className="card overflow-hidden">
+        <div className="card overflow-x-auto">
           <table className="w-full text-sm" data-capi-events>
             <thead className="bg-surface-2 text-left text-xs text-muted">
               <tr><th className="p-3">Evento</th><th className="p-3">Contato</th><th className="p-3">Valor</th><th className="p-3">Situação</th><th className="p-3">Quando</th></tr>
@@ -71,7 +105,7 @@ export default async function ConversoesPage() {
                     <span className={`badge ${STATUS_BADGE[r.status] ?? "badge-muted"} text-[10px]`}>{STATUS_LABEL[r.status] ?? r.status}</span>
                     {r.skipReason ? <span className="ml-2 text-[11px] text-faint">{r.skipReason}</span> : null}
                   </td>
-                  <td className="p-3 text-faint">{new Date(r.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</td>
+                  <td className="p-3 text-faint">{new Date(r.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}</td>
                 </tr>
               ))}
             </tbody>

@@ -5,6 +5,9 @@ import { canManageIntegrations } from "@/lib/integrations";
 import { listTemplates } from "@/lib/whatsapp/templates";
 import { createTemplate, submitTemplate, deleteTemplate } from "@/lib/actions/whatsapp-templates";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmFormButton from "@/components/ui/ConfirmFormButton";
+import TemplateBodyField from "@/components/configuracoes/TemplateBodyField";
 
 export const metadata = { title: "Modelos de WhatsApp" };
 
@@ -14,6 +17,9 @@ const CAT_LABEL: Record<string, string> = { utility: "Utilitário", marketing: "
 const ERRORS: Record<string, string> = {
   dados: "Revise os campos: o nome usa apenas minúsculas, números e _ (mín. 3), e o corpo tem ao menos 5 caracteres.",
   nome: "Já existe um modelo com esse nome.",
+  variaveis: "As variáveis {{1}}, {{2}}... precisam estar em sequência começando em 1, e a mensagem não pode ser só variáveis. A Meta recusaria o modelo.",
+  emuso: "Este modelo está em uso por uma campanha agendada ou em envio. Cancele ou aguarde a conclusão da campanha antes de remover o modelo.",
+  estado: "Este modelo já está aprovado. Não é preciso reenviá-lo: reenviar poderia tirá-lo da aprovação e quebrar campanhas que dependem dele.",
 };
 
 export default async function TemplatesPage({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string }> }) {
@@ -25,7 +31,7 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
 
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHeader title="Modelos de mensagem" subtitle="Modelos aprovados pela Meta reabrem conversas fora da janela de 24h. Use variáveis como {{1}}, {{2}} para nome, data etc.">
+      <PageHeader backHref="/configuracoes/whatsapp" backLabel="WhatsApp oficial" title="Modelos de mensagem" subtitle="Modelos aprovados pela Meta reabrem conversas fora da janela de 24h. Use variáveis como {{1}}, {{2}} para nome, data etc.">
         <Link href="/configuracoes/whatsapp" className="btn btn-sm btn-ghost">Números</Link>
       </PageHeader>
 
@@ -51,9 +57,17 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
                 </div>
                 <div className="flex shrink-0 gap-2">
                   {t.status !== "approved" ? (
-                    <form action={submitTemplate}><input type="hidden" name="id" value={t.id} /><button type="submit" className="btn btn-sm btn-outline">Enviar para aprovação</button></form>
+                    <form action={submitTemplate}><input type="hidden" name="id" value={t.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando...">Enviar para aprovação</SubmitButton></form>
                   ) : null}
-                  <form action={deleteTemplate}><input type="hidden" name="id" value={t.id} /><button type="submit" className="btn btn-sm btn-danger-ghost">Remover</button></form>
+                  <ConfirmFormButton
+                    action={deleteTemplate}
+                    fields={{ id: t.id }}
+                    triggerLabel="Remover"
+                    triggerClassName="btn btn-sm btn-danger-ghost"
+                    title="Remover este modelo?"
+                    description={<>O modelo <strong>{t.name}</strong> será removido. Se já estava aprovado na Meta, precisará ser reenviado para aprovação caso queira usá-lo de novo. Se alguma campanha agendada ainda usar este modelo, a remoção será bloqueada.</>}
+                    confirmLabel="Remover modelo"
+                  />
                 </div>
               </div>
             </div>
@@ -75,10 +89,8 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
             </select>
           </label>
         </div>
-        <label className="block text-sm">Corpo da mensagem
-          <textarea name="bodyText" required rows={3} maxLength={1024} placeholder="Olá {{1}}, lembrando da sua consulta em {{2}}. Responda SIM para confirmar." className="input mt-1 w-full" />
-        </label>
-        <button type="submit" className="btn btn-sm btn-primary">Criar modelo</button>
+        <TemplateBodyField />
+        <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Criando...">Criar modelo</SubmitButton>
       </form>
     </div>
   );

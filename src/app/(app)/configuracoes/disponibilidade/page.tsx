@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { and, asc, eq, gte } from "drizzle-orm";
+import { and, asc, eq, gte, ne, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { users, availabilityRules, timeBlocks, clinics, rooms, clinicHolidays, appointments } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { saoPauloWallNow } from "@/lib/tz";
 import { freeSlots, clinicRules } from "@/lib/availability";
 import PageHeader from "@/components/PageHeader";
 import {
@@ -15,6 +16,8 @@ import {
   RuleDeleteButton,
 } from "@/components/configuracoes/AvailabilityForms";
 import { deleteTimeBlock, deleteHoliday, deleteRoom } from "@/lib/actions/availability";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Disponibilidade" };
 
@@ -84,12 +87,12 @@ export default async function DisponibilidadePage({
     db
       .select({ id: timeBlocks.id, startsAt: timeBlocks.startsAt, endsAt: timeBlocks.endsAt, reason: timeBlocks.reason, source: timeBlocks.source })
       .from(timeBlocks)
-      .where(and(eq(timeBlocks.doctorId, selectedId), gte(timeBlocks.endsAt, new Date()), tenantFilter(user, timeBlocks.companyId, timeBlocks.clinicId)))
+      .where(and(eq(timeBlocks.doctorId, selectedId), gte(timeBlocks.endsAt, saoPauloWallNow()), tenantFilter(user, timeBlocks.companyId, timeBlocks.clinicId)))
       .orderBy(asc(timeBlocks.startsAt)),
     db
       .select({ startsAt: appointments.startsAt, status: appointments.status })
       .from(appointments)
-      .where(and(eq(appointments.doctorId, selectedId), gte(appointments.startsAt, new Date()), tenantFilter(user, appointments.companyId, appointments.clinicId))),
+      .where(and(eq(appointments.doctorId, selectedId), gte(appointments.startsAt, saoPauloWallNow()), tenantFilter(user, appointments.companyId, appointments.clinicId))),
     clinicId
       ? db.select({ id: clinicHolidays.id, date: clinicHolidays.date, name: clinicHolidays.name }).from(clinicHolidays).where(and(eq(clinicHolidays.clinicId, clinicId), tenantFilter(user, clinicHolidays.companyId, clinicHolidays.clinicId))).orderBy(asc(clinicHolidays.date))
       : Promise.resolve([]),
@@ -97,6 +100,18 @@ export default async function DisponibilidadePage({
       ? db.select({ id: rooms.id, name: rooms.name, active: rooms.active }).from(rooms).where(and(eq(rooms.clinicId, clinicId), tenantFilter(user, rooms.companyId, rooms.clinicId))).orderBy(asc(rooms.name))
       : Promise.resolve([]),
   ]);
+
+  // Consultas futuras (não canceladas) por sala da clínica: a sala é da clínica
+  // e pode ser usada por qualquer profissional, então a contagem é por clínica,
+  // não pelo profissional selecionado. Alimenta o aviso ao remover uma sala.
+  const roomUsageRows = clinicId
+    ? await db
+        .select({ roomId: appointments.roomId, n: sql<number>`count(*)::int` })
+        .from(appointments)
+        .where(and(eq(appointments.clinicId, clinicId), isNotNull(appointments.roomId), gte(appointments.startsAt, saoPauloWallNow()), ne(appointments.status, "canceled"), tenantFilter(user, appointments.companyId, appointments.clinicId)))
+        .groupBy(appointments.roomId)
+    : [];
+  const roomFuture = new Map<string, number>(roomUsageRows.map((r) => [r.roomId as string, r.n]));
 
   // Consultas futuras que cada janela sustenta (para a remoção com confirmação).
   const conflictsFor = (weekday: number, startMinute: number, endMinute: number) =>
@@ -206,7 +221,7 @@ export default async function DisponibilidadePage({
                     ) : (
                       <form action={deleteTimeBlock} className="inline">
                         <input type="hidden" name="id" value={bk.id} />
-                        <button type="submit" aria-label="Remover bloqueio" className="text-faint hover:text-danger">×</button>
+                        <SubmitButton aria-label="Remover bloqueio" className="text-faint hover:text-danger" pendingLabel="×">×</SubmitButton>
                       </form>
                     )}
                   </li>
@@ -262,7 +277,7 @@ export default async function DisponibilidadePage({
                     <span className="text-sm text-ink">{h.date.split("-").reverse().join("/")} · {h.name}</span>
                     <form action={deleteHoliday} className="inline">
                       <input type="hidden" name="id" value={h.id} />
-                      <button type="submit" aria-label="Remover feriado" className="text-faint hover:text-danger">×</button>
+                      <SubmitButton aria-label="Remover feriado" className="text-faint hover:text-danger" pendingLabel="×">×</SubmitButton>
                     </form>
                   </li>
                 ))}
@@ -279,15 +294,39 @@ export default async function DisponibilidadePage({
               <p className="text-sm text-faint">Nenhuma sala cadastrada.</p>
             ) : (
               <ul className="space-y-2">
-                {roomList.map((rm) => (
+                {roomList.map((rm) => {
+                  const future = roomFuture.get(rm.id) ?? 0;
+                  return (
                   <li key={rm.id} className="flex items-center justify-between gap-3 rounded-lg bg-surface-2 px-3 py-2">
-                    <span className="text-sm text-ink">{rm.name}</span>
-                    <form action={deleteRoom} className="inline">
-                      <input type="hidden" name="id" value={rm.id} />
-                      <button type="submit" aria-label="Remover sala" className="text-faint hover:text-danger">×</button>
-                    </form>
+                    <span className="text-sm text-ink">
+                      {rm.name}
+                      {future > 0 ? <span className="ml-2 text-xs text-faint">{future} consulta(s) futura(s)</span> : null}
+                    </span>
+                    <ConfirmSubmitButton
+                      action={deleteRoom}
+                      fields={{ id: rm.id }}
+                      triggerLabel="×"
+                      triggerClassName="text-faint hover:text-danger"
+                      triggerProps={{ "aria-label": `Remover sala ${rm.name}` }}
+                      title="Remover esta sala?"
+                      description={
+                        future > 0 ? (
+                          <>
+                            A sala <strong>{rm.name}</strong> será removida.{" "}
+                            <strong>{future} consulta(s) futura(s)</strong> marcada(s) nela não são apagadas, mas ficam sem sala e precisarão ser realocadas na agenda.
+                          </>
+                        ) : (
+                          <>
+                            A sala <strong>{rm.name}</strong> será removida. Nenhuma consulta futura usa esta sala.
+                          </>
+                        )
+                      }
+                      confirmLabel="Remover sala"
+                      successMessage="Sala removida."
+                    />
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             )}
             <div className="mt-4 border-t border-line pt-4">

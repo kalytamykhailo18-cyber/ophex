@@ -8,6 +8,9 @@ import { canManageIntegrations } from "@/lib/integrations";
 import { listChannels } from "@/lib/whatsapp/channels";
 import { connectChannel, testChannel, disconnectChannel, setChannelRouting } from "@/lib/actions/whatsapp";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import WhatsAppConnectForm from "@/components/configuracoes/WhatsAppConnectForm";
 
 export const metadata = { title: "WhatsApp" };
 
@@ -19,7 +22,7 @@ const ERRORS: Record<string, string> = {
   live: "Para um número real (live), informe o phone_number_id e o token permanente.",
   clinica: "Clínica inválida.",
 };
-const fmt = (d: Date | null) => (d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—");
+const fmt = (d: Date | null) => (d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }) : "—");
 
 export default async function WhatsAppPage({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string }> }) {
   const user = await requireUser();
@@ -35,7 +38,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHeader title="WhatsApp oficial" subtitle="Conecte um ou mais números da WhatsApp Cloud API (Meta). Cada número pode atender uma unidade ou setor.">
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="WhatsApp oficial" subtitle="Conecte um ou mais números da WhatsApp Cloud API (Meta). Cada número pode atender uma unidade ou setor.">
         <Link href="/configuracoes/whatsapp/modelos" className="btn btn-sm btn-outline">Modelos</Link>
         <Link href="/configuracoes/integracoes" className="btn btn-sm btn-ghost">Integrações</Link>
       </PageHeader>
@@ -65,8 +68,25 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
                   {c.connectedAt ? <p className="text-[11px] text-faint">Conectado em {fmt(c.connectedAt)}</p> : null}
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  <form action={testChannel}><input type="hidden" name="id" value={c.id} /><button type="submit" className="btn btn-sm btn-outline">Testar</button></form>
-                  <form action={disconnectChannel}><input type="hidden" name="id" value={c.id} /><button type="submit" className="btn btn-sm btn-danger-ghost">Desconectar</button></form>
+                  <form action={testChannel}><input type="hidden" name="id" value={c.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Testando...">Testar</SubmitButton></form>
+                  <ConfirmSubmitButton
+                    action={disconnectChannel}
+                    fields={{ id: c.id }}
+                    triggerLabel="Desconectar"
+                    triggerClassName="btn btn-sm btn-danger-ghost"
+                    triggerProps={{ "data-disconnect": c.id }}
+                    title="Desconectar este número?"
+                    description={
+                      <>
+                        O número <strong>{c.label}</strong>
+                        {c.displayPhone ? <> ({c.displayPhone})</> : null} deixa de
+                        enviar e receber mensagens dos pacientes até ser reconectado.
+                        As conversas já recebidas continuam no histórico.
+                      </>
+                    }
+                    confirmLabel="Desconectar"
+                    successMessage="Número desconectado."
+                  />
                 </div>
               </div>
 
@@ -88,8 +108,8 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
                     </select>
                   </label>
                   <div className="sm:col-span-2">
-                    <button type="submit" className="btn btn-xs btn-primary">Salvar atendimento</button>
-                    <span className="ml-2 text-[11px] text-faint">Atendimento humano agora; agente de IA/chatbot entra na Fase 3.</span>
+                    <SubmitButton className="btn btn-xs btn-primary" pendingLabel="Salvando...">Salvar atendimento</SubmitButton>
+                    <span className="ml-2 text-[11px] text-faint">Define a equipe humana por horário. Para um agente de IA neste número, use <Link href="/ia/canais" className="underline">Canais e cobertura</Link>.</span>
                   </div>
                 </form>
               </details>
@@ -98,42 +118,9 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
         )}
       </div>
 
-      {/* Conectar um número */}
-      <form action={connectChannel} className="card mt-5 space-y-3 p-5" data-connect-form>
-        <h2 className="text-sm font-semibold text-ink">Conectar um número</h2>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-sm">Rótulo
-            <input name="label" required maxLength={60} placeholder="Ex.: Unidade Centro" className="input input-sm mt-1 w-full" />
-          </label>
-          <label className="text-sm">Modo
-            <select name="mode" className="input input-sm mt-1 w-full">
-              <option value="sandbox">Sandbox (teste no sistema)</option>
-              <option value="live">Número real (Meta Cloud API)</option>
-            </select>
-          </label>
-          {clinicList.length > 1 ? (
-            <label className="text-sm">Clínica (opcional)
-              <select name="clinicId" className="input input-sm mt-1 w-full">
-                <option value="">Todas as clínicas</option>
-                {clinicList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </label>
-          ) : null}
-          <label className="text-sm">Telefone de exibição
-            <input name="displayPhone" maxLength={40} placeholder="+55 62 9...." className="input input-sm mt-1 w-full" />
-          </label>
-        </div>
-        <details className="rounded-lg bg-surface-2 p-3 text-xs">
-          <summary className="cursor-pointer font-medium text-muted">Credenciais do número real (Meta Cloud API)</summary>
-          <div className="mt-2 grid gap-3 sm:grid-cols-3">
-            <label>phone_number_id<input name="phoneNumberId" className="input input-sm mt-1 w-full" /></label>
-            <label>WABA ID<input name="wabaId" className="input input-sm mt-1 w-full" /></label>
-            <label>Token permanente<input name="token" type="password" autoComplete="off" className="input input-sm mt-1 w-full" /></label>
-          </div>
-          <p className="mt-2 text-faint">A Meta precisa aprovar o número e a conta comercial. No modo sandbox você testa todo o fluxo sem isso.</p>
-        </details>
-        <button type="submit" className="btn btn-sm btn-primary">Conectar número</button>
-      </form>
+      {/* Conectar um número (formulário reativo: credenciais da Meta aparecem
+          obrigatórias quando o modo é "número real") */}
+      <WhatsAppConnectForm action={connectChannel} clinics={clinicList} />
     </div>
   );
 }

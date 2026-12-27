@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveWebhookChannel, verifyHandshake, handleWebhookPayload } from "@/lib/whatsapp/inbound";
+import { readTextCapped, parseJson, BodyTooLarge } from "@/lib/http-body";
+import { verifyMetaSignature, metaAppSecret } from "@/lib/meta-signature";
 
 // Webhook da WhatsApp Cloud API por canal. A Meta chama este endpoint para cada
 // número; o channelId na URL diz qual é. No modo sandbox, o DEV posta o mesmo
@@ -30,12 +32,34 @@ export async function POST(req: Request, { params }: { params: Promise<{ channel
   const channel = await resolveWebhookChannel(channelId);
   if (!channel) return new NextResponse("canal desconhecido", { status: 404 });
 
-  // Live: a Meta assina com X-Hub-Signature-256 (app secret). O número real só
-  // passa a valer com esse segredo configurado; por ora o live não é exercitado
-  // no DEV. Sandbox aceita a carga pelo channelId (UUID não adivinhável).
+  // Lê o corpo CRU (com teto) ANTES do parse: a assinatura da Meta é calculada
+  // sobre os bytes exatos recebidos.
+  let raw: string;
+  try {
+    raw = await readTextCapped(req);
+  } catch (e) {
+    if (e instanceof BodyTooLarge) return NextResponse.json({ error: "Payload muito grande." }, { status: 413 });
+    return NextResponse.json({ error: "Corpo inválido." }, { status: 400 });
+  }
+
+  // Live: a Meta assina com X-Hub-Signature-256 (HMAC-SHA256 do corpo com o App
+  // Secret). Quando o canal está em modo live E o App Secret está configurado
+  // (META_APP_SECRET, com WHATSAPP_APP_SECRET aceito por compat), exigimos uma
+  // assinatura válida — sem isso, quem souber a URL (UUID do canal) poderia forjar
+  // mensagens de entrada. Não regride nada: sandbox (DEV) e live-sem-segredo-
+  // configurado seguem aceitando pelo UUID, como antes; configurar o segredo liga a
+  // proteção da entrada de produção.
+  const appSecret = metaAppSecret();
+  if (channel.mode === "live" && appSecret) {
+    const sig = req.headers.get("x-hub-signature-256");
+    if (!verifyMetaSignature(raw, sig, appSecret)) {
+      return NextResponse.json({ error: "Assinatura inválida." }, { status: 401 });
+    }
+  }
+
   let payload: unknown;
   try {
-    payload = await req.json();
+    payload = parseJson(raw);
   } catch {
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
   }

@@ -22,9 +22,17 @@ export default function Counter({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const io = new IntersectionObserver(([e]) => {
       if (e.isIntersecting && !started.current) {
         started.current = true;
+        // Reduced motion: show the final value at once, no count-up animation.
+        if (reduceMotion) {
+          setVal(to);
+          return;
+        }
         const start = performance.now();
         const tick = (now: number) => {
           const p = Math.min(1, (now - start) / duration);
@@ -40,7 +48,7 @@ export default function Counter({
   }, [to, duration]);
 
   return (
-    <span ref={ref}>
+    <span ref={ref} data-stat-counter>
       {prefix}
       {val.toLocaleString("pt-BR", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}
       {suffix}

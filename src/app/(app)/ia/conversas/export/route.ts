@@ -1,11 +1,12 @@
-import { and, desc, gte } from "drizzle-orm";
+import { and, desc, gte, lt } from "drizzle-orm";
+import { csvCell } from "@/lib/csv";
 import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
 import { tenantFilter } from "@/lib/guard";
 import { db } from "@/db";
 import { aiConversations } from "@/db/schema";
-import { outcomeLabel, usageChannelLabel } from "@/lib/ai-conversations";
+import { outcomeLabel, usageChannelLabel, isConvPeriod, convPeriodRange, CONV_PERIOD_LABEL } from "@/lib/ai-conversations";
 
 // CSV de conversas de IA do mês corrente, auditado (spec 11.5). Exportar é ação
 // de configuração de IA restrita (ai.view). Não inclui o transcrito completo
@@ -18,8 +19,11 @@ export async function GET(req: Request) {
     return new Response("Acesso negado.", { status: 403 });
   }
 
-  const now = new Date();
-  const periodStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+  // Mesmo recorte de período que a tela (?period=month|prev|7d), para o CSV sair
+  // do que o usuário está vendo, não sempre do mês corrente.
+  const periodP = new URL(req.url).searchParams.get("period");
+  const period = isConvPeriod(periodP) ? periodP : "month";
+  const { start: periodStart, end: periodEnd } = convPeriodRange(period);
 
   const rows = await db
     .select({
@@ -34,14 +38,21 @@ export async function GET(req: Request) {
       flagged: aiConversations.flagged,
     })
     .from(aiConversations)
-    .where(and(tenantFilter(user, aiConversations.companyId, aiConversations.clinicId), gte(aiConversations.startedAt, periodStart)))
+    .where(
+      and(
+        tenantFilter(user, aiConversations.companyId, aiConversations.clinicId),
+        gte(aiConversations.startedAt, periodStart),
+        periodEnd ? lt(aiConversations.startedAt, periodEnd) : undefined,
+      ),
+    )
     .orderBy(desc(aiConversations.startedAt));
 
-  const csvCell = (v: string | number | boolean | null | undefined) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const header = ["Data", "Contato", "Agente", "Canal", "Desfecho", "Mensagens", "Motivo do handoff", "Pergunta sem resposta", "Sinalizada"];
   const lines = rows.map((r) =>
     [
-      new Date(r.startedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }),
+      // startedAt é um instante REAL: renderiza no fuso da clínica (Brasília),
+      // não no do servidor (UTC), senão sai ~3h adiantado no CSV.
+      new Date(r.startedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }),
       r.contactName,
       r.agentName,
       usageChannelLabel[r.channel] ?? r.channel,
@@ -55,11 +66,11 @@ export async function GET(req: Request) {
       .join(";"),
   );
 
-  await logAudit(user, { action: "ai.conversation.export", targetType: "report", detail: `Exportou as conversas de IA do mês (CSV, ${lines.length} linhas)` });
+  await logAudit(user, { action: "ai.conversation.export", targetType: "report", detail: `Exportou as conversas de IA (${CONV_PERIOD_LABEL[period]}, CSV, ${lines.length} linhas)` });
 
   const csv = "﻿" + [header.map(csvCell).join(";"), ...lines].join("\r\n");
   return new Response(csv, {
     status: 200,
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="conversas-ia.csv"' },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": `attachment; filename="conversas-ia-${period}.csv"` },
   });
 }

@@ -1,10 +1,18 @@
 import "server-only";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { companies, subscriptions, aiUsageEvents, waConversations, documents } from "@/db/schema";
 import { netCents, isPaying } from "@/lib/platform/billing";
 import { computeCost, marginCents, marginFlag, platformMarginAlert, type CostBreakdown, type MarginFlag } from "@/lib/platform/cost";
 import { isPlan, PLANS, type PlanId } from "@/lib/billing";
+import { saoPauloMonthStart } from "@/lib/tz";
+
+// A margem compara custo contra a RECEITA MENSAL (priceCents é por mês) e as
+// tarifas de custo são mensais (infra por mês, armazenamento por GB/mês). Logo o
+// consumo variável (IA e conversas de WhatsApp) também tem de ser do MÊS corrente,
+// não acumulado desde sempre — senão um inquilino antigo somaria meses de IA/WA
+// contra uma só mensalidade e apareceria como "prejuízo" falso. Mês no fuso da
+// clínica (Brasília), coerente com os demais medidores (billing-usage/ia-uso).
 
 export type TenantCost = {
   companyId: string;
@@ -30,6 +38,7 @@ async function aiCostByCompany(): Promise<Map<string, number>> {
   const rows = await db
     .select({ companyId: aiUsageEvents.companyId, cents: sql<number>`coalesce(sum(${aiUsageEvents.costCents}), 0)::int` })
     .from(aiUsageEvents)
+    .where(gte(aiUsageEvents.createdAt, saoPauloMonthStart()))
     .groupBy(aiUsageEvents.companyId);
   return new Map(rows.map((r) => [r.companyId, r.cents]));
 }
@@ -38,6 +47,7 @@ async function waCountByCompany(): Promise<Map<string, number>> {
   const rows = await db
     .select({ companyId: waConversations.companyId, n: sql<number>`count(*)::int` })
     .from(waConversations)
+    .where(gte(waConversations.createdAt, saoPauloMonthStart()))
     .groupBy(waConversations.companyId);
   return new Map(rows.map((r) => [r.companyId, r.n]));
 }
@@ -102,9 +112,10 @@ export async function getTenantCost(companyId: string): Promise<TenantCost | nul
   const s = rows[0];
   if (!s) return null;
 
+  const monthStart = saoPauloMonthStart();
   const [aiRow, waRow, stRow] = await Promise.all([
-    db.select({ cents: sql<number>`coalesce(sum(${aiUsageEvents.costCents}), 0)::int` }).from(aiUsageEvents).where(eq(aiUsageEvents.companyId, companyId)),
-    db.select({ n: sql<number>`count(*)::int` }).from(waConversations).where(eq(waConversations.companyId, companyId)),
+    db.select({ cents: sql<number>`coalesce(sum(${aiUsageEvents.costCents}), 0)::int` }).from(aiUsageEvents).where(and(eq(aiUsageEvents.companyId, companyId), gte(aiUsageEvents.createdAt, monthStart))),
+    db.select({ n: sql<number>`count(*)::int` }).from(waConversations).where(and(eq(waConversations.companyId, companyId), gte(waConversations.createdAt, monthStart))),
     db.select({ kb: sql<number>`coalesce(sum(${documents.sizeKb}), 0)::int` }).from(documents).where(and(eq(documents.companyId, companyId), isNull(documents.deletedAt))),
   ]);
 

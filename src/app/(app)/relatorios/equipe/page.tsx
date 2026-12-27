@@ -1,10 +1,12 @@
 import Link from "next/link";
+import FilterLink from "@/components/relatorios/FilterLink";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { tasks, appointments, users as usersTable, clinics as clinicsTable } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { recordRecent, responseTimesByUser, formatResponseTime } from "@/lib/reports-server";
 import { rangeToDates, rangeLabel, isRange, reportHref } from "@/lib/reports";
+import { saoPauloWallNow } from "@/lib/tz";
 import { isOpenTask, isOverdue } from "@/lib/tasks";
 import PageHeader from "@/components/PageHeader";
 import { IconArrowRight } from "@/components/icons";
@@ -38,6 +40,14 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
   const { range: rangeP, clinic: clinicP } = await searchParams;
   const range = isRange(rangeP) ? rangeP! : "30d";
   const { start, end, partial } = rangeToDates(range);
+  // Limites de rangeToDates são instantes UTC reais (corretos p/ tarefas, que usam
+  // completedAt — coluna REAL). Mas appointments.startsAt é FLUTUANTE (parede SP
+  // como UTC): compará-lo com os limites reais desloca o período ~3h (puxa consulta
+  // futura da manhã do mesmo dia; perde a faixa 00-03h SP na virada do mês). Usa
+  // limites no referencial de parede SÓ no filtro de consultas (mesma correção do
+  // INC514 no relatório de agenda). Os limites reais seguem no filtro de tarefas.
+  const apptStartF = start ? saoPauloWallNow(start) : null;
+  const apptEndF = saoPauloWallNow(end);
   const now = new Date();
   const teamView = TEAM_ROLES.includes(user.role);
 
@@ -90,7 +100,7 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
   }
   for (const a of apptRows) {
     if (!a.doctorId) continue;
-    const inRange = (!start || new Date(a.startsAt) >= start) && new Date(a.startsAt) <= end;
+    const inRange = (!apptStartF || new Date(a.startsAt) >= apptStartF) && new Date(a.startsAt) <= apptEndF;
     if (!inRange) continue;
     const p = seed(a.doctorId);
     p.appts += 1;
@@ -135,7 +145,7 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
 
   return (
     <div>
-      <PageHeader title="Produtividade da equipe" subtitle={teamView ? "Carga e entrega por pessoa e time: tarefas e consultas atendidas." : "A sua carga e entrega: tarefas e consultas atendidas."}>
+      <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Produtividade da equipe" subtitle={teamView ? "Carga e entrega por pessoa e time: tarefas e consultas atendidas." : "A sua carga e entrega: tarefas e consultas atendidas."}>
         <div className="flex items-center gap-2">
           <a href={`/relatorios/equipe/export${buildQs({ range, clinic: clinicFilter })}`} className="btn btn-sm btn-outline">Exportar CSV</a>
           <Link href="/relatorios" className="btn btn-sm btn-ghost">Relatórios</Link>
@@ -146,14 +156,14 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="opacity-50">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
-          <Link key={k} href={reportHref("/relatorios/equipe", k, clinicFilter)} className={`rounded px-2 py-0.5 ${range === k ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{rangeLabel(k)}</Link>
+          <FilterLink key={k} href={reportHref("/relatorios/equipe", k, clinicFilter)} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
         {teamView && !user.clinicId && clinicList.length > 0 && (
           <>
             <span className="ml-2 opacity-50">Clínica:</span>
-            <Link href={reportHref("/relatorios/equipe", range, null)} className={`rounded px-2 py-0.5 ${!clinicFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+            <FilterLink href={reportHref("/relatorios/equipe", range, null)} active={!clinicFilter}>Todas</FilterLink>
             {clinicList.map((c) => (
-              <Link key={c.id} href={reportHref("/relatorios/equipe", range, c.id)} className={`rounded px-2 py-0.5 ${clinicFilter === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+              <FilterLink key={c.id} href={reportHref("/relatorios/equipe", range, c.id)} active={clinicFilter === c.id}>{c.name}</FilterLink>
             ))}
           </>
         )}
@@ -189,7 +199,7 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
               {hasProfessionals && <th className="pb-1 text-right font-medium">Concluídas (consultas)</th>}
             </tr>
           </thead>
-          <tbody>
+          <tbody className="stagger">
             {rows.map((p) => (
               <tr key={p.id} className="border-t border-black/5">
                 <td className="py-1.5">

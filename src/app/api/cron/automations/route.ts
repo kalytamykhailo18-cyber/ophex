@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { runEngineTick } from "@/lib/automation/engine";
+import { timingSafeEqualStr } from "@/lib/meta-signature";
 
 /**
  * Fase 5 — endpoint de "tick" do motor de automação. Um cron do sistema (ou do
@@ -19,7 +20,13 @@ const CRON_TOKEN = process.env.AUTOMATION_CRON_TOKEN || DEV_FALLBACK_TOKEN;
 async function handle(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const token = req.headers.get("x-cron-token") || url.searchParams.get("token") || "";
-  if (token !== CRON_TOKEN) return new NextResponse("não autorizado", { status: 401 });
+  // Comparação em tempo constante do segredo do cron (mesmo padrão do token de
+  // acesso do webhook Asaas e da assinatura Meta): um `!==` nu curto-circuita no
+  // 1o byte divergente e vaza, byte a byte, o tempo de comparação. O token é o
+  // segredo que autentica QUEM dispara o motor (lembretes/campanhas/sequências) e
+  // honra um "now" arbitrário em DEV, então sua verificação segue a mesma
+  // disciplina de comparação de segredo do resto do projeto.
+  if (!timingSafeEqualStr(token, CRON_TOKEN)) return new NextResponse("não autorizado", { status: 401 });
 
   const nowParam = url.searchParams.get("now");
   let now = new Date();

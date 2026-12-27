@@ -60,6 +60,10 @@ export const IconActivity = ({ className }: P) => (
 export const IconBell = ({ className }: P) => (
   <svg {...base(className)}><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6" /><path d="M10 20a2 2 0 0 0 4 0" /></svg>
 );
+
+export const IconSearch = ({ className }: P) => (
+  <svg {...base(className)}><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+);
 export const IconShield = ({ className }: P) => (
   <svg {...base(className)}><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3Z" /><path d="m9 12 2 2 4-4" /></svg>
 );
@@ -72,6 +76,9 @@ export const IconStar = ({ className }: P) => (
 export const IconArrowRight = ({ className }: P) => (
   <svg {...base(className)}><path d="M4 12h16m0 0-6-6m6 6-6 6" /></svg>
 );
+export const IconArrowLeft = ({ className }: P) => (
+  <svg {...base(className)}><path d="M20 12H4m0 0 6-6m-6 6 6 6" /></svg>
+);
 export const IconChart = ({ className }: P) => (
   <svg {...base(className)}><path d="M4 20V4m0 16h16M8 16v-4m4 4V8m4 8v-6" /></svg>
 );
@@ -80,6 +87,12 @@ export const IconHeart = ({ className }: P) => (
 );
 export const IconMenu = ({ className }: P) => (
   <svg {...base(className)}><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+);
+export const IconHelp = ({ className }: P) => (
+  <svg {...base(className)}><circle cx="12" cy="12" r="9" /><path d="M9.2 9.3a2.8 2.8 0 0 1 5.4 1c0 1.8-2.6 2.2-2.6 3.7" /><path d="M12 17h.01" /></svg>
+);
+export const IconAlert = ({ className }: P) => (
+  <svg {...base(className)}><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5" /><path d="M12 16h.01" /></svg>
 );
 export const IconX = ({ className }: P) => (
   <svg {...base(className)}><path d="M6 6l12 12M18 6 6 18" /></svg>

@@ -3,6 +3,7 @@ import { and, asc, desc, eq, exists, ilike, inArray, or, sql } from "drizzle-orm
 import { db } from "@/db";
 import { waConversations, waConversationNotes, waConversationTags, waMessages, tags } from "@/db/schema";
 import { tenantFilter } from "@/lib/guard";
+import { likeContains } from "@/lib/sql-like";
 import type { CurrentUser } from "@/lib/auth";
 import type { SQL } from "drizzle-orm";
 
@@ -46,9 +47,12 @@ export async function listCompanyTags(user: CurrentUser): Promise<ConvTag[]> {
 }
 
 export type InboxQuery = {
-  filter: "all" | "unassigned" | "mine" | "unread" | "resolved";
+  filter: "all" | "unassigned" | "mine" | "unread" | "resolved" | "snoozed";
   q?: string;
   tagId?: string;
+  // Teto de conversas carregadas no painel (as mais recentes). A busca e os
+  // filtros alcançam as mais antigas. Sem valor, não limita.
+  limit?: number;
 };
 
 // Lista de conversas do inbox com busca e filtros (§2.1/§2.4/§2.5).
@@ -60,6 +64,12 @@ export async function listInboxConversations(user: CurrentUser, query: InboxQuer
   else if (query.filter === "mine") conds.push(eq(waConversations.assigneeId, user.id));
   else if (query.filter === "unread") conds.push(eq(waConversations.unread, true));
   else if (query.filter === "resolved") conds.push(eq(waConversations.status, "resolved"));
+
+  // Adiadas (§2b "snooze"): no filtro "snoozed" mostra só as adiadas ainda no
+  // futuro; em qualquer outro filtro, some as adiadas (elas reaparecem sozinhas
+  // quando o prazo passa — snoozed_until <= agora conta como não adiada).
+  if (query.filter === "snoozed") conds.push(sql`${waConversations.snoozedUntil} is not null and ${waConversations.snoozedUntil} > now()`);
+  else conds.push(sql`(${waConversations.snoozedUntil} is null or ${waConversations.snoozedUntil} <= now())`);
 
   if (query.tagId) {
     conds.push(
@@ -74,7 +84,7 @@ export async function listInboxConversations(user: CurrentUser, query: InboxQuer
 
   const q = query.q?.trim();
   if (q) {
-    const like = `%${q}%`;
+    const like = likeContains(q);
     conds.push(
       or(
         ilike(waConversations.contactName, like),
@@ -89,7 +99,7 @@ export async function listInboxConversations(user: CurrentUser, query: InboxQuer
     );
   }
 
-  return db
+  const qb = db
     .select({
       id: waConversations.id,
       contactName: waConversations.contactName,
@@ -105,8 +115,10 @@ export async function listInboxConversations(user: CurrentUser, query: InboxQuer
       assignedTeamId: waConversations.assignedTeamId,
       channelId: waConversations.channelId,
       aiPaused: waConversations.aiPaused,
+      snoozedUntil: waConversations.snoozedUntil,
     })
     .from(waConversations)
     .where(and(...conds.filter(Boolean) as SQL[]))
     .orderBy(desc(waConversations.lastMessageAt));
+  return query.limit ? qb.limit(query.limit) : qb;
 }

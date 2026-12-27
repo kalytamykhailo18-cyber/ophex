@@ -30,6 +30,21 @@ export async function verifyPassword(pw: string, hash: string): Promise<boolean>
   return bcrypt.compare(pw, hash);
 }
 
+// Hash "fantasma" (bcrypt, mesmo custo do real) usado para equalizar o tempo de
+// resposta do login quando NÃO há conta a verificar (e-mail inexistente ou conta
+// inativa). Sem isto, essas falhas retornam na hora enquanto uma senha errada de
+// conta real espera o bcrypt — a diferença de tempo revela quais e-mails têm conta
+// (enumeração de usuários), apesar da mensagem de erro ser genérica. Gerado uma vez
+// no carregamento do módulo (custo único, string fixa não secreta).
+const DUMMY_HASH = bcrypt.hashSync("ophex-timing-equalizer-placeholder", 10);
+export async function dummyVerifyPassword(pw: string): Promise<void> {
+  try {
+    await bcrypt.compare(pw, DUMMY_HASH);
+  } catch {
+    /* ignora: só queima tempo equivalente ao verifyPassword real */
+  }
+}
+
 export async function createSession(userId: string, tokenVersion: number): Promise<void> {
   const token = await new SignJWT({ sub: userId, ver: tokenVersion })
     .setProtectedHeader({ alg: "HS256" })
@@ -95,6 +110,9 @@ export type CurrentUser = {
   // Whether the company finished the onboarding wizard. The app gate sends an
   // owner/admin of an unfinished company to /onboarding (Fase 0, §4).
   onboardingComplete: boolean;
+  // Whether this user has seen (completed or skipped) the first-run welcome
+  // tour (§144). New users start false and are shown the tour once.
+  welcomeTourSeen: boolean;
 };
 
 // Resolve the effective capabilities for a user:
@@ -130,6 +148,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       customRoleId: users.customRoleId,
       customRoleName: roles.name,
       customRoleCaps: roles.capabilities,
+      welcomeTourSeen: users.welcomeTourSeen,
     })
     .from(users)
     .innerJoin(companies, eq(users.companyId, companies.id))
@@ -158,5 +177,6 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     customRoleName: u.customRoleId ? u.customRoleName ?? null : null,
     capabilities: resolveCapabilities(u.role, customCaps),
     onboardingComplete: u.onboardingCompletedAt !== null,
+    welcomeTourSeen: u.welcomeTourSeen,
   };
 }

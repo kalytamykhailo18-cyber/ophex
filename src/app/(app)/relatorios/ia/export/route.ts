@@ -1,4 +1,5 @@
 import { and, eq, gte, lte } from "drizzle-orm";
+import { csvCell } from "@/lib/csv";
 import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
@@ -52,7 +53,6 @@ export async function GET(req: Request) {
   const costTotal = usage.reduce((s, u) => s + u.costCents, 0);
   const counts = outcomeCounts(rows);
 
-  const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [["Seção", "Item", "Valor"].map(csvCell).join(";")];
   lines.push(["Período", rangeLabel(range), ""].map(csvCell).join(";"));
   lines.push(["Resumo", "Conversas de IA", total].map(csvCell).join(";"));
@@ -66,6 +66,6 @@ export async function GET(req: Request) {
   const csv = "﻿" + lines.join("\r\n");
   return new Response(csv, {
     status: 200,
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="desempenho-ia.csv"' },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="desempenho-ia.csv"' },
   });
 }

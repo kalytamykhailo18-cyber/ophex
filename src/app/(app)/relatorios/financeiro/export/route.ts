@@ -1,4 +1,5 @@
 import { and, eq, gte, ne } from "drizzle-orm";
+import { csvCell } from "@/lib/csv";
 import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
@@ -7,6 +8,7 @@ import { db } from "@/db";
 import { payments, appointments, tissGuides } from "@/db/schema";
 import { rangeToDates, rangeLabel, isRange } from "@/lib/reports";
 import { brl, paymentMethodLabel } from "@/lib/format";
+import { daysOverdue } from "@/lib/books";
 
 // CSV financeiro (spec 13.3/13.0): exportação de dado sensível, permissionada
 // (finance.view) e auditada, honrando período e vínculo de clínica.
@@ -23,39 +25,61 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const rangeP = url.searchParams.get("range") ?? undefined;
   const clinicP = url.searchParams.get("clinic") ?? undefined;
+  const profP = url.searchParams.get("prof") ?? undefined;
+  const serviceP = url.searchParams.get("service") ?? undefined;
   const range = isRange(rangeP) ? rangeP! : "30d";
   const { start } = rangeToDates(range);
 
   const clinicFilter = user.clinicId ? null : clinicP || null;
-  const conds = [tenantFilter(user, payments.companyId, payments.clinicId)];
-  if (clinicFilter) conds.push(eq(payments.clinicId, clinicFilter));
-  if (start) conds.push(gte(payments.createdAt, start));
-
-  const rows = await db
-    .select({ amount: payments.amountCents, paid: payments.amountPaidCents, refunded: payments.amountRefundedCents, method: payments.method, status: payments.status, dueDate: payments.dueDate, settlementId: payments.settlementId, payerType: appointments.payerType })
+  const profFilter = profP || null;
+  const serviceFilter = serviceP || null;
+  // Mesmas bases da tela: Recebido = regime de caixa (paidAt no período, igual ao
+  // MRR/dashboard); A receber/atraso = cobranças emitidas no período. Filtros de
+  // clínica/profissional/serviço (§5.3) valem para as duas, para o CSV bater com a tela.
+  const scopeConds = () => {
+    const c = [tenantFilter(user, payments.companyId, payments.clinicId)];
+    if (clinicFilter) c.push(eq(payments.clinicId, clinicFilter));
+    if (profFilter) c.push(eq(appointments.doctorId, profFilter));
+    if (serviceFilter) c.push(eq(appointments.serviceId, serviceFilter));
+    return c;
+  };
+  const receivedConds = scopeConds();
+  if (start) receivedConds.push(gte(payments.paidAt, start));
+  const receivedRows = await db
+    .select({ paid: payments.amountPaidCents, refunded: payments.amountRefundedCents, method: payments.method, settlementId: payments.settlementId, payerType: appointments.payerType })
     .from(payments)
     .leftJoin(appointments, eq(payments.appointmentId, appointments.id))
-    .where(and(...conds));
+    .where(and(...receivedConds));
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const issuedConds = scopeConds();
+  if (start) issuedConds.push(gte(payments.createdAt, start));
+  const issuedRows = await db
+    .select({ amount: payments.amountCents, paid: payments.amountPaidCents, status: payments.status, dueDate: payments.dueDate, payerType: appointments.payerType })
+    .from(payments)
+    .leftJoin(appointments, eq(payments.appointmentId, appointments.id))
+    .where(and(...issuedConds));
+
   let received = 0, refunded = 0, open = 0, overdue = 0, reconciled = 0;
   const byMethod = new Map<string, number>();
   // §2.5: receita particular x convênio pela consulta vinculada.
   const payer = { private: { received: 0, open: 0 }, insurance: { received: 0, open: 0 } };
-  for (const r of rows) {
+  for (const r of receivedRows) {
     received += r.paid;
     refunded += r.refunded;
     if (r.paid > 0) byMethod.set(r.method, (byMethod.get(r.method) ?? 0) + r.paid);
     if (r.paid > 0 && r.settlementId) reconciled += r.paid;
     const bucket = r.payerType === "insurance" ? payer.insurance : payer.private;
     bucket.received += r.paid;
-    if (OPEN_STATUS.includes(r.status)) {
-      const bal = Math.max(0, r.amount - r.paid);
-      open += bal;
-      bucket.open += bal;
-      if (r.dueDate && new Date(`${r.dueDate}T00:00:00`) < today) overdue += bal;
-    }
+  }
+  for (const r of issuedRows) {
+    if (!OPEN_STATUS.includes(r.status)) continue;
+    const bucket = r.payerType === "insurance" ? payer.insurance : payer.private;
+    const bal = Math.max(0, r.amount - r.paid);
+    open += bal;
+    bucket.open += bal;
+    // Vencida pelo calendário de Brasília (daysOverdue), em sincronia com a
+    // página do relatório; não pela meia-noite do servidor (UTC).
+    if (r.dueDate && daysOverdue(new Date(`${r.dueDate}T00:00:00`)) > 0) overdue += bal;
   }
 
   // §2.5: realização do convênio pelas guias TISS.
@@ -69,7 +93,6 @@ export async function GET(req: Request) {
     if (g.settledCents != null) { tissPaid += g.settledCents; tissGlossed += Math.max(0, g.totalCents - g.settledCents); }
   }
 
-  const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [["Seção", "Item", "Valor"].map(csvCell).join(";")];
   lines.push(["Período", rangeLabel(range), ""].map(csvCell).join(";"));
   lines.push(["Resumo", "Recebido (líquido)", brl(received - refunded)].map(csvCell).join(";"));
@@ -92,6 +115,6 @@ export async function GET(req: Request) {
   const csv = "﻿" + lines.join("\r\n");
   return new Response(csv, {
     status: 200,
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="financeiro.csv"' },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="financeiro.csv"' },
   });
 }

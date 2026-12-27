@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { csvCell } from "@/lib/csv";
 import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
@@ -6,6 +7,7 @@ import { tenantFilter } from "@/lib/guard";
 import { db } from "@/db";
 import { tasks, appointments, users as usersTable } from "@/db/schema";
 import { rangeToDates, rangeLabel, isRange } from "@/lib/reports";
+import { saoPauloWallNow } from "@/lib/tz";
 import { responseTimesByUser, formatResponseTime } from "@/lib/reports-server";
 import { isOpenTask, isOverdue } from "@/lib/tasks";
 
@@ -27,6 +29,11 @@ export async function GET(req: Request) {
   const clinicP = url.searchParams.get("clinic") ?? undefined;
   const range = isRange(rangeP) ? rangeP! : "30d";
   const { start, end } = rangeToDates(range);
+  // appointments.startsAt é FLUTUANTE; limites de rangeToDates são UTC reais. Usa
+  // limites de parede SÓ no filtro de consultas (mesma correção do INC514); as
+  // tarefas (completedAt real) seguem com os limites reais.
+  const apptStartF = start ? saoPauloWallNow(start) : null;
+  const apptEndF = saoPauloWallNow(end);
   const now = new Date();
   const teamView = TEAM_ROLES.includes(user.role);
   const clinicFilter = user.clinicId ? null : clinicP || null;
@@ -60,8 +67,8 @@ export async function GET(req: Request) {
   for (const a of apptRows) {
     if (!a.doctorId) continue;
     if (!teamView && a.doctorId !== user.id) continue;
-    if (start && new Date(a.startsAt) < start) continue;
-    if (new Date(a.startsAt) > end) continue;
+    if (apptStartF && new Date(a.startsAt) < apptStartF) continue;
+    if (new Date(a.startsAt) > apptEndF) continue;
     const p = seed(a.doctorId);
     p.appts += 1;
     if (a.status === "done") p.apptsDone += 1;
@@ -88,7 +95,6 @@ export async function GET(req: Request) {
     rows = [seed(user.id)];
   }
 
-  const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines: string[] = [["Pessoa", "Situação", "Tarefas concluídas", "Em aberto", "Atrasadas", "Respondidas", "Tempo médio 1ª resposta", "Consultas", "Consultas concluídas"].map(csvCell).join(";")];
   lines.unshift(["Período: " + rangeLabel(range), "", "", "", "", "", "", "", ""].map(csvCell).join(";"));
   for (const p of rows) {
@@ -100,6 +106,6 @@ export async function GET(req: Request) {
   const csv = "﻿" + lines.join("\r\n");
   return new Response(csv, {
     status: 200,
-    headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="produtividade-equipe.csv"' },
+    headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="produtividade-equipe.csv"' },
   });
 }

@@ -1,9 +1,9 @@
 "use server";
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { reportPreferences } from "@/db/schema";
+import { reportPreferences, clinics } from "@/db/schema";
 import { requireUser } from "@/lib/guard";
 import { hasCap } from "@/lib/rbac";
 import { ensureReportPrefs } from "@/lib/reports-server";
@@ -48,7 +48,21 @@ export async function setDefaultClinic(formData: FormData): Promise<void> {
   // Usuário preso a uma clínica não escolhe (o vínculo manda).
   if (user.clinicId) return;
   const raw = String(formData.get("clinic") ?? "");
-  const clinicId = raw || null;
+  // A clínica precisa ser da empresa. Sem esta checagem, um id arbitrário (de outra
+  // empresa ou inexistente) era gravado como filtro padrão: as consultas de
+  // relatório sempre co-filtram por companyId, então não vaza dado de outra empresa,
+  // mas o usuário ficava com um padrão fantasma que silenciosamente zera os
+  // relatórios e não casa com nenhuma opção do seletor (que é escopado à empresa).
+  let clinicId: string | null = null;
+  if (raw) {
+    const [c] = await db
+      .select({ id: clinics.id })
+      .from(clinics)
+      .where(and(eq(clinics.id, raw), eq(clinics.companyId, user.companyId)))
+      .limit(1);
+    if (!c) return; // clínica fora da empresa: ignora em vez de gravar um id inválido
+    clinicId = c.id;
+  }
   await ensureReportPrefs(user);
   await db.update(reportPreferences).set({ defaultClinicId: clinicId, updatedAt: new Date() }).where(eq(reportPreferences.userId, user.id));
   revalidatePath("/relatorios");

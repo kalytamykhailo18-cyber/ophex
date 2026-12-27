@@ -10,6 +10,7 @@ import { db } from "@/db";
 import { whatsappChannels, clinics, teams } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { canManageIntegrations, last4 } from "@/lib/integrations";
+import { encryptSecret } from "@/lib/secrets";
 import { providerVerify } from "@/lib/whatsapp/provider";
 import { logAudit } from "@/lib/audit";
 
@@ -65,21 +66,33 @@ export async function connectChannel(formData: FormData): Promise<void> {
 
   const verify = await providerVerify({ mode: d.mode, phoneNumberId: d.phoneNumberId ?? null, accessToken: d.token ?? null });
 
-  await db.insert(whatsappChannels).values({
-    companyId: user.companyId,
-    clinicId,
-    label: d.label,
-    mode: d.mode,
-    phoneNumberId: d.phoneNumberId ?? null,
-    displayPhone: d.displayPhone ?? (d.mode === "sandbox" ? "+55 62 90000-0000" : null),
-    wabaId: d.wabaId ?? null,
-    accessTokenLast4: d.token ? last4(d.token) : null,
-    accessTokenHash: d.token ? await bcrypt.hash(d.token, 8) : null,
-    verifyToken: randomUUID().replace(/-/g, "").slice(0, 24),
-    status: verify.ok ? "connected" : "error",
-    statusDetail: verify.detail,
-    connectedAt: verify.ok ? new Date() : null,
-  });
+  // O índice único (empresa, rótulo) é checado acima (dup), mas a pré-checagem é
+  // read-then-insert: dois "Conectar" simultâneos com o MESMO rótulo passam os dois
+  // pela checagem e só o 2o insert viola o índice. Sem este catch, a corrida (ou um
+  // POST forjado) estourava um 500 em vez do aviso amigável de rótulo repetido —
+  // mesma classe que o createTeam (INC700) trata. Só o 23505 (unique_violation) vira
+  // "rotulo"; qualquer outro erro sobe para não mascarar falha real como duplicidade.
+  try {
+    await db.insert(whatsappChannels).values({
+      companyId: user.companyId,
+      clinicId,
+      label: d.label,
+      mode: d.mode,
+      phoneNumberId: d.phoneNumberId ?? null,
+      displayPhone: d.displayPhone ?? (d.mode === "sandbox" ? "+55 62 90000-0000" : null),
+      wabaId: d.wabaId ?? null,
+      accessTokenLast4: d.token ? last4(d.token) : null,
+      accessTokenHash: d.token ? await bcrypt.hash(d.token, 8) : null,
+      accessTokenEnc: d.token ? encryptSecret(d.token) : null,
+      verifyToken: randomUUID().replace(/-/g, "").slice(0, 24),
+      status: verify.ok ? "connected" : "error",
+      statusDetail: verify.detail,
+      connectedAt: verify.ok ? new Date() : null,
+    });
+  } catch (e) {
+    if (e && typeof e === "object" && (e as { code?: string }).code === "23505") return ret("rotulo");
+    throw e;
+  }
 
   await logAudit(user, { action: "whatsapp.channel.connect", targetType: "whatsapp_channel", targetLabel: d.label, detail: `Conectou um número de WhatsApp "${d.label}" (${d.mode}).` });
   revalidatePath(base);
@@ -143,10 +156,17 @@ export async function disconnectChannel(formData: FormData): Promise<void> {
   const user = await guard();
   const parsed = idSchema.safeParse({ id: formData.get("id") });
   if (!parsed.success) return;
-  const rows = await db.select({ id: whatsappChannels.id, label: whatsappChannels.label }).from(whatsappChannels).where(and(eq(whatsappChannels.id, parsed.data.id), eq(whatsappChannels.companyId, user.companyId))).limit(1);
-  if (!rows[0]) return;
-  await db.delete(whatsappChannels).where(eq(whatsappChannels.id, rows[0].id));
-  await logAudit(user, { action: "whatsapp.channel.disconnect", targetType: "whatsapp_channel", targetLabel: rows[0].label, detail: `Desconectou o número "${rows[0].label}".` });
+  // Reivindica a remoção com DELETE ... RETURNING e audita só quando uma linha foi de
+  // fato apagada (id válido no escopo), como deleteRoom/deleteTimeBlock/deleteHoliday.
+  // O select-then-delete-then-audit antigo gravava um "Desconectou o número" falso num
+  // duplo-clique/POST forjado: os dois liam a linha e ambos auditavam, mas o 2o DELETE
+  // nao apagava nada. O perdedor casa 0 linhas e sai sem auditar.
+  const removed = await db
+    .delete(whatsappChannels)
+    .where(and(eq(whatsappChannels.id, parsed.data.id), eq(whatsappChannels.companyId, user.companyId)))
+    .returning({ label: whatsappChannels.label });
+  if (!removed[0]) return;
+  await logAudit(user, { action: "whatsapp.channel.disconnect", targetType: "whatsapp_channel", targetLabel: removed[0].label, detail: `Desconectou o número "${removed[0].label}".` });
   revalidatePath(base);
   ret();
 }

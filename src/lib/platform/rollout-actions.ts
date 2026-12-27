@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, isNotNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { platformAnnouncements, featureFlags } from "@/db/schema";
 import { requireOperator } from "@/lib/platform/auth";
@@ -66,8 +66,21 @@ export async function publishAnnouncement(formData: FormData): Promise<void> {
   const row = (await db.select({ title: platformAnnouncements.title }).from(platformAnnouncements).where(eq(platformAnnouncements.id, id)).limit(1))[0];
   if (!row) redirect(LANC);
 
-  await db.update(platformAnnouncements).set({ publishedAt: new Date(), archivedAt: null, updatedAt: new Date() }).where(eq(platformAnnouncements.id, id));
-  await logPlatformAudit(op, { action: "announcement.publish", targetType: "announcement", targetLabel: row.title, detail: `Publicou o anúncio “${row.title}”.` });
+  // Publicar = tornar o anúncio visível ao inquilino. Gate (+ RETURNING): só age se
+  // AINDA não está no ar — rascunho (publishedAt null) OU arquivado (republicar
+  // desarquiva). Se já está publicado e não arquivado, é no-op: não re-carimba
+  // publishedAt (o que jogaria o anúncio de volta ao topo da lista do inquilino,
+  // ordenada por publishedAt desc em getActiveAnnouncements) nem grava uma 2a trilha
+  // "Publicou" num duplo-clique (artefato de compliance), como os demais handlers do
+  // back-office. Só o vencedor audita.
+  const published = await db
+    .update(platformAnnouncements)
+    .set({ publishedAt: new Date(), archivedAt: null, updatedAt: new Date() })
+    .where(and(eq(platformAnnouncements.id, id), or(isNull(platformAnnouncements.publishedAt), isNotNull(platformAnnouncements.archivedAt))))
+    .returning({ id: platformAnnouncements.id });
+  if (published.length > 0) {
+    await logPlatformAudit(op, { action: "announcement.publish", targetType: "announcement", targetLabel: row.title, detail: `Publicou o anúncio “${row.title}”.` });
+  }
   revalidatePath(LANC);
   redirect(`${LANC}?saved=anuncio-publicado`);
 }
@@ -79,8 +92,17 @@ export async function archiveAnnouncement(formData: FormData): Promise<void> {
   const row = (await db.select({ title: platformAnnouncements.title }).from(platformAnnouncements).where(eq(platformAnnouncements.id, id)).limit(1))[0];
   if (!row) redirect(LANC);
 
-  await db.update(platformAnnouncements).set({ archivedAt: new Date(), updatedAt: new Date() }).where(eq(platformAnnouncements.id, id));
-  await logPlatformAudit(op, { action: "announcement.archive", targetType: "announcement", targetLabel: row.title, detail: `Arquivou o anúncio “${row.title}”.` });
+  // Gate em NÃO arquivado (isNull(archivedAt)) + RETURNING: arquivar de novo num
+  // duplo-clique não re-carimba archivedAt nem grava uma 2a trilha "Arquivou". Só o
+  // vencedor audita; o estado final é idempotente de qualquer forma.
+  const archived = await db
+    .update(platformAnnouncements)
+    .set({ archivedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(platformAnnouncements.id, id), isNull(platformAnnouncements.archivedAt)))
+    .returning({ id: platformAnnouncements.id });
+  if (archived.length > 0) {
+    await logPlatformAudit(op, { action: "announcement.archive", targetType: "announcement", targetLabel: row.title, detail: `Arquivou o anúncio “${row.title}”.` });
+  }
   revalidatePath(LANC);
   redirect(`${LANC}?saved=anuncio-arquivado`);
 }

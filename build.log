@@ -1,0 +1,165 @@
+
+> medflow@0.1.0 build
+> next build
+
+▲ Next.js 16.5.0 (Turbopack)
+- Environments: .env
+✓ Running next.config.ts took 60ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 8.2s
+  Running TypeScript ...
+  Finished TypeScript in 17.8s ...
+  Collecting page data using 1 worker ...
+  Generating static pages using 1 worker (0/103) ...
+  Generating static pages using 1 worker (25/103) 
+  Generating static pages using 1 worker (51/103) 
+  Generating static pages using 1 worker (77/103) 
+✓ Generating static pages using 1 worker (103/103) in 1987ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ƒ /agenda
+├ ƒ /agenda/[id]
+├ ƒ /agenda/espera
+├ ƒ /agendar/[slug]
+├ ƒ /alertas
+├ ƒ /api/ai/transcribe
+├ ƒ /api/cron/automations
+├ ƒ /api/mensagens/messages
+├ ƒ /api/public/slots
+├ ƒ /api/webhooks/asaas/[token]
+├ ƒ /api/webhooks/gmail/[token]
+├ ƒ /api/webhooks/google-calendar/[token]
+├ ƒ /api/webhooks/instagram/[token]
+├ ƒ /api/webhooks/whatsapp/[channelId]
+├ ƒ /automacoes
+├ ƒ /automacoes/[id]
+├ ƒ /automacoes/execucoes
+├ ƒ /automacoes/execucoes/[id]
+├ ƒ /automacoes/execucoes/export
+├ ƒ /automacoes/lembretes
+├ ○ /cadastro
+├ ƒ /campanhas
+├ ƒ /campanhas/[id]
+├ ƒ /campanhas/nova
+├ ƒ /configuracoes
+├ ƒ /configuracoes/asaas
+├ ƒ /configuracoes/assinatura
+├ ƒ /configuracoes/assinatura/fatura
+├ ƒ /configuracoes/auditoria
+├ ƒ /configuracoes/campos
+├ ƒ /configuracoes/clinica
+├ ƒ /configuracoes/convenios
+├ ƒ /configuracoes/conversoes
+├ ƒ /configuracoes/disponibilidade
+├ ƒ /configuracoes/distribuicao
+├ ƒ /configuracoes/equipes
+├ ƒ /configuracoes/estoque
+├ ƒ /configuracoes/estoque/export
+├ ƒ /configuracoes/funil
+├ ƒ /configuracoes/importar
+├ ƒ /configuracoes/integracoes
+├ ƒ /configuracoes/lgpd
+├ ƒ /configuracoes/lgpd/export/[patientId]
+├ ƒ /configuracoes/modelos-clinicos
+├ ƒ /configuracoes/modelos-clinicos/[templateId]
+├ ƒ /configuracoes/modelos-documentos
+├ ƒ /configuracoes/papeis
+├ ƒ /configuracoes/permissoes
+├ ƒ /configuracoes/profissionais
+├ ƒ /configuracoes/respostas
+├ ƒ /configuracoes/servicos
+├ ƒ /configuracoes/usuarios
+├ ƒ /configuracoes/whatsapp
+├ ƒ /configuracoes/whatsapp/modelos
+├ ƒ /consulta/[token]
+├ ƒ /consulta/[token]/ics
+├ ƒ /conta
+├ ƒ /conta/notificacoes
+├ ƒ /copiloto
+├ ƒ /dashboard
+├ ƒ /dashboard/personalizar
+├ ƒ /financeiro
+├ ƒ /financeiro/[id]
+├ ƒ /financeiro/contas
+├ ƒ /financeiro/contas/export
+├ ƒ /financeiro/guias
+├ ƒ /financeiro/guias/[id]
+├ ƒ /financeiro/lotes
+├ ƒ /financeiro/lotes/[id]
+├ ƒ /funil
+├ ƒ /ia
+├ ƒ /ia/agentes
+├ ƒ /ia/agentes/[id]
+├ ƒ /ia/canais
+├ ƒ /ia/chatbot
+├ ƒ /ia/chatbot/[id]
+├ ƒ /ia/conhecimento
+├ ƒ /ia/conhecimento/[id]
+├ ƒ /ia/conversas
+├ ƒ /ia/conversas/[id]
+├ ƒ /ia/conversas/export
+├ ƒ /ia/roteamento
+├ ƒ /ia/uso
+├ ƒ /ia/uso/export
+├ ○ /login
+├ ƒ /mensagens
+├ ƒ /mensagens/novo
+├ ƒ /notificacoes
+├ ƒ /onboarding
+├ ƒ /operador
+├ ƒ /operador/custos
+├ ƒ /operador/custos/[id]
+├ ƒ /operador/faturamento
+├ ƒ /operador/faturamento/[id]
+├ ƒ /operador/lancamentos
+├ ƒ /operador/login
+├ ƒ /operador/planos
+├ ƒ /operador/planos/[key]
+├ ƒ /operador/saude
+├ ƒ /operador/suporte
+├ ƒ /operador/tenants/[id]
+├ ƒ /pacientes
+├ ƒ /pacientes/[id]
+├ ƒ /pacientes/[id]/pacotes
+├ ƒ /pacientes/[id]/prontuario
+├ ƒ /pacientes/[id]/prontuario/atendimento/[encId]
+├ ƒ /pacientes/[id]/prontuario/documentos
+├ ƒ /pacientes/[id]/prontuario/documentos-clinicos
+├ ƒ /pacientes/[id]/prontuario/encaminhamento/[referralId]
+├ ƒ /pacientes/[id]/prontuario/exame/[examId]
+├ ƒ /pacientes/[id]/prontuario/odontograma
+├ ƒ /pacientes/[id]/prontuario/procedimento/[procId]
+├ ƒ /pacientes/[id]/prontuario/receita/[rxId]
+├ ○ /privacidade
+├ ƒ /relatorios
+├ ƒ /relatorios/agenda
+├ ƒ /relatorios/agenda/export
+├ ƒ /relatorios/agendamentos
+├ ƒ /relatorios/clinico
+├ ƒ /relatorios/clinico/export
+├ ƒ /relatorios/comercial
+├ ƒ /relatorios/comercial/export
+├ ƒ /relatorios/comercial/pdf
+├ ƒ /relatorios/equipe
+├ ƒ /relatorios/equipe/export
+├ ƒ /relatorios/financeiro
+├ ƒ /relatorios/financeiro/export
+├ ƒ /relatorios/ia
+├ ƒ /relatorios/ia/export
+├ ƒ /relatorios/mrr
+├ ƒ /relatorios/mrr/export
+├ ƒ /relatorios/novo
+├ ƒ /relatorios/novo/export
+├ ƒ /sem-permissao
+├ ƒ /tarefas
+├ ƒ /tarefas/[id]
+└ ○ /termos
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

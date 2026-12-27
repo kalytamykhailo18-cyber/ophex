@@ -2,25 +2,64 @@
 
 // Fase 5 §5.2 — Compositor de campanha. Escolhe o público, o canal e a mensagem.
 // WhatsApp exige um modelo aprovado (regra da Meta); e-mail pede assunto e corpo.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { createAndSendCampaign } from "@/lib/actions/campaigns";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import { useUnsavedGuard } from "@/components/ui/UnsavedGuard";
 
 export default function CampaignComposer({
   segments,
   templates,
   preselectSegmentId,
 }: {
-  segments: { id: string; name: string }[];
+  segments: { id: string; name: string; count: number }[];
   templates: { id: string; name: string; bodyText: string }[];
   preselectSegmentId?: string;
 }) {
   const [channel, setChannel] = useState<"whatsapp" | "email">("whatsapp");
   const [templateId, setTemplateId] = useState<string>(templates[0]?.id ?? "");
+  const [segmentId, setSegmentId] = useState<string>(preselectSegmentId ?? "");
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  // Enviar agora vs. agendar para depois (§5.2): o motor dispara no horário.
+  const [sendMode, setSendMode] = useState<"now" | "schedule">("now");
+  const [scheduleAt, setScheduleAt] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
+  // Guarda contra sair com uma campanha meio-montada; inerte durante o envio
+  // (o próprio disparo navega para a campanha criada).
+  useUnsavedGuard(dirty && !sending);
   const noTemplates = templates.length === 0;
   const tplBody = templates.find((t) => t.id === templateId)?.bodyText ?? "";
+  const selectedSegment = segments.find((s) => s.id === segmentId);
+  const segmentName = selectedSegment?.name;
+  const recipientCount = selectedSegment?.count;
+  const recipients = (n: number) => `${n} ${n === 1 ? "paciente" : "pacientes"}`;
+
+  // Piso do seletor de horário: agora (não dá para agendar no passado). Recalcula
+  // a cada render — serve só de validação nativa (min) para o campo.
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const toLocalInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const minLocal = toLocalInput(new Date());
+  // Teto de 60 dias, igual ao MAX_SCHEDULE_DAYS do servidor: sem este `max`, agendar
+  // além disso passava na validação nativa mas o servidor retornava sem redirecionar,
+  // e o diálogo ficava preso em "enviando" para sempre. O max espelha a regra do
+  // servidor para o reportValidity barrar antes de abrir o diálogo.
+  const maxLocal = toLocalInput(new Date(Date.now() + 60 * 24 * 3600 * 1000));
+  const scheduleLabel = sendMode === "schedule" && scheduleAt ? new Date(scheduleAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : null;
+
+  // Disparar uma campanha é irreversível e alcança muitos pacientes de uma vez,
+  // então pedimos confirmação (§137) em vez de enviar num clique. As validações
+  // nativas (campos obrigatórios, horário futuro) rodam antes de abrir o diálogo.
+  function askToSend() {
+    const form = formRef.current;
+    if (!form) return;
+    if (!form.reportValidity()) return;
+    setConfirmOpen(true);
+  }
 
   return (
-    <form action={createAndSendCampaign} className="card card-pad space-y-4">
+    <form ref={formRef} action={createAndSendCampaign} onChange={() => { if (!dirty) setDirty(true); }} className="card card-pad space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="label">Nome da campanha</label>
@@ -28,10 +67,17 @@ export default function CampaignComposer({
         </div>
         <div>
           <label className="label">Público</label>
-          <select name="segmentId" required defaultValue={preselectSegmentId ?? ""} className="select">
+          <select name="segmentId" required value={segmentId} onChange={(e) => setSegmentId(e.target.value)} className="select">
             <option value="">Escolha um público</option>
-            {segments.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {segments.map((s) => <option key={s.id} value={s.id}>{s.name} ({recipients(s.count)})</option>)}
           </select>
+          {selectedSegment ? (
+            recipientCount === 0 ? (
+              <p className="mt-1 text-xs text-warn" data-recipient-count>Este público não tem nenhum contato elegível agora. Nada seria enviado.</p>
+            ) : (
+              <p className="mt-1 text-xs text-muted" data-recipient-count>Alcança <strong className="text-ink">{recipients(recipientCount ?? 0)}</strong> elegíveis agora (descadastrados já excluídos).</p>
+            )
+          ) : null}
         </div>
       </div>
 
@@ -64,7 +110,7 @@ export default function CampaignComposer({
               <div>
                 <label className="label">Mensagem</label>
                 <textarea name="body" rows={4} className="input" defaultValue={tplBody} key={templateId} placeholder="Use {nome} para o primeiro nome do paciente" />
-                <p className="mt-1 text-xs text-faint">Dica: use {"{nome}"} para personalizar com o primeiro nome do contato.</p>
+                <p className="mt-1 text-xs text-faint">Dica: use {"{nome}"} para o primeiro nome do contato e {"{agendamento}"} para inserir o link de agendamento online da unidade (quando ativo).</p>
               </div>
             </>
           )}
@@ -73,11 +119,13 @@ export default function CampaignComposer({
         <div className="space-y-3">
           <div>
             <label className="label">Assunto</label>
-            <input name="subject" className="input" placeholder="Assunto do e-mail" />
+            {/* required: o servidor recusa e-mail sem assunto/corpo (retorna sem
+                redirecionar). Sem estes required, o envio ficava preso em "enviando". */}
+            <input name="subject" required className="input" placeholder="Assunto do e-mail" />
           </div>
           <div>
             <label className="label">Mensagem</label>
-            <textarea name="body" rows={4} className="input" placeholder="Use {nome} para o primeiro nome do paciente" />
+            <textarea name="body" required rows={4} className="input" placeholder="Use {nome} para o primeiro nome do paciente" />
           </div>
           <p className="rounded-xl border border-line bg-surface-2 p-3 text-xs text-muted">
             O envio por e-mail depende de um provedor de disparo contratado. A campanha é registrada e os destinatários calculados; a entrega efetiva fica em espera até a contratação.
@@ -85,10 +133,99 @@ export default function CampaignComposer({
         </div>
       )}
 
-      <div className="flex items-center gap-3">
-        <button type="submit" className="btn btn-primary" disabled={channel === "whatsapp" && noTemplates}>Enviar agora</button>
-        <span className="text-xs text-faint">Contatos descadastrados são sempre excluídos do envio.</span>
+      <div className="space-y-3 border-t border-line pt-4">
+        <div>
+          <span className="label">Quando enviar</span>
+          <div className="seg" role="group" aria-label="Quando enviar" data-send-mode>
+            <button
+              type="button"
+              onClick={() => setSendMode("now")}
+              aria-pressed={sendMode === "now"}
+              data-active={sendMode === "now"}
+              data-mode="now"
+              className="seg-item"
+            >
+              Enviar agora
+            </button>
+            <button
+              type="button"
+              onClick={() => { setSendMode("schedule"); if (!dirty) setDirty(true); }}
+              aria-pressed={sendMode === "schedule"}
+              data-active={sendMode === "schedule"}
+              data-mode="schedule"
+              className="seg-item"
+            >
+              Agendar
+            </button>
+          </div>
+        </div>
+
+        {sendMode === "schedule" ? (
+          <div className="anim-field max-w-xs">
+            <label className="label" htmlFor="campaign-schedule-at">Data e hora do disparo</label>
+            <input
+              id="campaign-schedule-at"
+              type="datetime-local"
+              name="scheduledAt"
+              required
+              min={minLocal}
+              max={maxLocal}
+              value={scheduleAt}
+              onChange={(e) => setScheduleAt(e.target.value)}
+              className="input"
+              data-schedule-at
+            />
+            <p className="mt-1 text-xs text-faint">A campanha fica agendada e dispara sozinha nesse horário. Você pode cancelá-la antes.</p>
+          </div>
+        ) : null}
+
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={askToSend}
+            aria-haspopup="dialog"
+            className="btn btn-primary"
+            disabled={(channel === "whatsapp" && noTemplates) || sending || recipientCount === 0}
+            title={recipientCount === 0 ? "O público selecionado não tem contatos elegíveis" : undefined}
+            data-send-campaign
+          >
+            {sendMode === "schedule" ? "Agendar envio" : "Enviar agora"}
+          </button>
+          <span className="text-xs text-faint">Contatos descadastrados são sempre excluídos do envio.</span>
+        </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        pending={sending}
+        title={sendMode === "schedule" ? "Agendar esta campanha?" : "Enviar a campanha agora?"}
+        description={
+          sendMode === "schedule" ? (
+            <>
+              A campanha será agendada {segmentName ? <>para o público <strong>{segmentName}</strong></> : "para o público selecionado"}
+              {recipientCount != null ? <> (<strong>{recipients(recipientCount)}</strong> elegíveis agora, recalculados no disparo)</> : null} por{" "}
+              {channel === "whatsapp" ? "WhatsApp" : "e-mail"} e dispara sozinha {scheduleLabel ? <>em <strong>{scheduleLabel}</strong></> : "no horário escolhido"}.
+              Você pode cancelá-la até lá. Contatos descadastrados são sempre excluídos.
+            </>
+          ) : (
+            <>
+              A campanha será disparada {segmentName ? <>para o público <strong>{segmentName}</strong></> : "para o público selecionado"}
+              {recipientCount != null ? <> (<strong>{recipients(recipientCount)}</strong> elegíveis agora)</> : null} por{" "}
+              {channel === "whatsapp" ? "WhatsApp" : "e-mail"} assim que você confirmar. O envio não pode ser cancelado depois de iniciado.
+              Contatos descadastrados são sempre excluídos.
+            </>
+          )
+        }
+        confirmLabel={sendMode === "schedule" ? "Agendar" : "Enviar agora"}
+        cancelLabel="Revisar"
+        onConfirm={() => {
+          setSending(true);
+          formRef.current?.requestSubmit();
+        }}
+        onClose={() => {
+          if (!sending) setConfirmOpen(false);
+        }}
+      />
     </form>
   );
 }

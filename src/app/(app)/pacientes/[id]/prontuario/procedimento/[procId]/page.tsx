@@ -1,4 +1,5 @@
 import Link from "next/link";
+import BackButton from "@/components/BackButton";
 import { notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -13,12 +14,13 @@ import {
 import SafetyHeader from "@/components/pacientes/SafetyHeader";
 import { MaterialForm, ConsentForm, InstructionsForm } from "@/components/pacientes/ProcedureForms";
 import { PrintButton } from "@/components/pacientes/RxForms";
-import { IconChevron, IconX } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { IconX } from "@/components/icons";
 
 export const metadata = { title: "Procedimento" };
 
 const dtime = (d: Date) =>
-  d.toLocaleString("pt-BR", { day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  d.toLocaleString("pt-BR", { day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 
 const chargeLabel: Record<string, string> = { pending: "Pendente", paid: "Paga", canceled: "Cancelada", refunded: "Estornada" };
 
@@ -80,13 +82,13 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
   const isAuthor = user.role === "doctor" && proc.performedBy === user.id;
   const performerName = performerRow[0]?.name ?? "Profissional";
   const serviceName = serviceRow[0]?.name ?? null;
+  const chargeableCents = serviceRow[0]?.priceCents ?? 0;
+  const canCharge = chargeableCents > 0;
   const charge = chargeRow[0] ?? null;
   const hasShortfall = materials.some((m) => m.shortfall);
 
   const backLink = (
-    <Link href={`/pacientes/${id}/prontuario`} className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-      <IconChevron className="h-4 w-4 rotate-180" /> Voltar ao prontuário
-    </Link>
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
   );
 
   return (
@@ -146,7 +148,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
                       {m.stockItemId ? null : <span className="ml-1 text-[11px] text-faint">(fora do estoque)</span>}
                     </span>
                     {isAuthor ? (
-                      <form action={removeProcedureMaterial}><input type="hidden" name="materialId" value={m.id} /><button className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></button></form>
+                      <form action={removeProcedureMaterial}><input type="hidden" name="materialId" value={m.id} /><SubmitButton className="btn btn-sm btn-ghost" pendingLabel="" title="Remover" aria-label="Remover material"><IconX className="h-4 w-4" /></SubmitButton></form>
                     ) : null}
                   </li>
                 ))}
@@ -182,7 +184,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
             {isAuthor ? (
               <form action={sendProcedureInstructions} className="border-t border-line pt-3">
                 <input type="hidden" name="id" value={proc.id} />
-                <button className="btn btn-sm btn-outline">Enviar instruções ao paciente</button>
+                <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando...">Enviar instruções ao paciente</SubmitButton>
               </form>
             ) : null}
             {proc.instructionsSentAt ? <p className="text-xs text-success">Instruções enviadas · {dtime(proc.instructionsSentAt)}</p> : null}
@@ -193,7 +195,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
         {/* Trilho: situação e cobrança */}
         <div className="space-y-4">
           <div className="card card-pad">
-            <h3 className="text-sm font-semibold text-ink">Situação</h3>
+            <h2 className="text-sm font-semibold text-ink">Situação</h2>
             <dl className="mt-2 space-y-1.5 text-sm">
               <div className="flex justify-between gap-2"><dt className="text-faint">Consentimento</dt><dd className="text-ink">{proc.consentAttached ? "Anexado" : proc.requiresConsent ? "Pendente" : "Não exigido"}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-faint">Materiais</dt><dd className="text-ink">{materials.length}</dd></div>
@@ -201,7 +203,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
           </div>
 
           <div className="card card-pad space-y-2">
-            <h3 className="text-sm font-semibold text-ink">Cobrança</h3>
+            <h2 className="text-sm font-semibold text-ink">Cobrança</h2>
             {charge ? (
               <div className="text-sm">
                 <p className="text-ink">R$ {(charge.amountCents / 100).toFixed(2)} · <span className="text-muted">{chargeLabel[charge.status] ?? charge.status}</span></p>
@@ -211,10 +213,21 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
               <>
                 <p className="text-xs text-muted">Nenhuma cobrança vinculada. O procedimento fica registrado independentemente do pagamento.</p>
                 {isAuthor ? (
-                  <form action={generateProcedureCharge}>
-                    <input type="hidden" name="id" value={proc.id} />
-                    <button className="btn btn-sm btn-outline">Gerar cobrança</button>
-                  </form>
+                  canCharge ? (
+                    <form action={generateProcedureCharge}>
+                      <input type="hidden" name="id" value={proc.id} />
+                      <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Gerando..." data-generate-charge="yes">
+                        Gerar cobrança (R$ {(chargeableCents / 100).toFixed(2)})
+                      </SubmitButton>
+                    </form>
+                  ) : (
+                    <p className="text-xs text-warn" data-no-price="yes">
+                      {serviceName
+                        ? "O serviço do catálogo está sem preço particular definido, então não há valor para cobrar automaticamente."
+                        : "Procedimento sem serviço do catálogo vinculado, então não há valor para cobrar automaticamente."}{" "}
+                      Defina o preço em Serviços ou lance a cobrança manualmente no financeiro.
+                    </p>
+                  )
                 ) : null}
               </>
             )}

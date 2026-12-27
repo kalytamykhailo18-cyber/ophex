@@ -17,8 +17,40 @@ const PAGE_W = 595; // A4 em pontos
 const PAGE_H = 842;
 const MARGIN = 56;
 
-// Escapa os caracteres especiais de string literal do PDF.
-const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)").replace(/[\r\n]+/g, " ");
+// WinAnsiEncoding (CP1252) difere do latin1 na faixa 0x80-0x9F: lá moram as aspas
+// e travessões "inteligentes", reticências, etc. Como o conteúdo é escrito no
+// buffer em latin1, um ponto Unicode como “ (U+201C) ou … (U+2026) teria só o byte
+// baixo gravado (0x1C, um controle; 0x26, um "&") — o glifo some ou vira lixo no
+// PDF. Texto digitado pelo usuário (nome do funil, motivo de perda, valor de campo
+// personalizado) costuma trazer essa pontuação ao colar de outro lugar. Mapeamos
+// esses pontos para o BYTE correto do CP1252 antes de gravar.
+const WINANSI: Record<number, number> = {
+  0x20ac: 0x80, 0x201a: 0x82, 0x0192: 0x83, 0x201e: 0x84, 0x2026: 0x85,
+  0x2020: 0x86, 0x2021: 0x87, 0x02c6: 0x88, 0x2030: 0x89, 0x0160: 0x8a,
+  0x2039: 0x8b, 0x0152: 0x8c, 0x017d: 0x8e, 0x2018: 0x91, 0x2019: 0x92,
+  0x201c: 0x93, 0x201d: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97,
+  0x02dc: 0x98, 0x2122: 0x99, 0x0161: 0x9a, 0x203a: 0x9b, 0x0153: 0x9c,
+  0x017e: 0x9e, 0x0178: 0x9f,
+};
+
+// Converte para WinAnsi: mantém 0x00-0xFF (latin1 == CP1252 nessa faixa, exceto os
+// controles), traduz a pontuação Unicode conhecida para seu byte CP1252 e troca
+// qualquer outro ponto fora da faixa (emoji, caracteres de outros alfabetos) por
+// "?" — nunca deixa um byte de controle acidental no fluxo.
+function toWinAnsi(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    const cp = ch.codePointAt(0)!;
+    if (cp <= 0xff) out += ch;
+    else if (WINANSI[cp] !== undefined) out += String.fromCharCode(WINANSI[cp]);
+    else out += "?";
+  }
+  return out;
+}
+
+// Escapa os caracteres especiais de string literal do PDF (após normalizar o texto
+// para WinAnsi, para o byte gravado em latin1 bater com a codificação da fonte).
+const esc = (s: string) => toWinAnsi(s).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)").replace(/[\r\n]+/g, " ");
 
 export function textPdf(title: string, lines: PdfLine[]): Buffer {
   const all: PdfLine[] = [{ text: title, size: 17, bold: true, gap: 12 }, ...lines];

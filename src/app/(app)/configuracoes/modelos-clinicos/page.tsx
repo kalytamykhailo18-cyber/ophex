@@ -6,7 +6,8 @@ import { requireUser, requireCap } from "@/lib/guard";
 import { removeFavorite } from "@/lib/actions/templates";
 import { TemplateCreateForm, FavoriteForm } from "@/components/configuracoes/TemplateForms";
 import PageHeader from "@/components/PageHeader";
-import { IconChevron, IconArrowRight, IconX } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { IconArrowRight, IconX } from "@/components/icons";
 
 export const metadata = { title: "Modelos clínicos" };
 
@@ -38,12 +39,7 @@ export default async function TemplatesPage() {
 
   return (
     <div>
-      <Link href="/configuracoes" className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-brand">
-        <IconChevron className="h-4 w-4 rotate-180" /> Administração
-      </Link>
-      <div className="mt-3">
-        <PageHeader title="Modelos clínicos" subtitle="Monte, sem programar, como cada especialidade registra atendimentos, sinais vitais e favoritos." />
-      </div>
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Modelos clínicos" subtitle="Monte, sem programar, como cada especialidade registra atendimentos, sinais vitais e favoritos." />
 
       <div className="grid gap-5 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-4">
@@ -91,7 +87,7 @@ export default async function TemplatesPage() {
                 {meds.map((f) => (
                   <li key={f.id} className="flex items-center justify-between gap-2 text-sm">
                     <span className="text-ink">{f.name}{f.detail ? <span className="text-faint"> · {f.detail}</span> : null}</span>
-                    <form action={removeFavorite}><input type="hidden" name="id" value={f.id} /><button className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></button></form>
+                    <form action={removeFavorite}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-sm btn-ghost" title="Remover" aria-label={`Remover ${f.name}`}><IconX className="h-4 w-4" /></SubmitButton></form>
                   </li>
                 ))}
               </ul>
@@ -105,7 +101,7 @@ export default async function TemplatesPage() {
                 {procs.map((f) => (
                   <li key={f.id} className="flex items-center justify-between gap-2 text-sm">
                     <span className="text-ink">{f.name}{f.detail ? <span className="text-faint"> · {f.detail}</span> : null}</span>
-                    <form action={removeFavorite}><input type="hidden" name="id" value={f.id} /><button className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></button></form>
+                    <form action={removeFavorite}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-sm btn-ghost" title="Remover" aria-label={`Remover ${f.name}`}><IconX className="h-4 w-4" /></SubmitButton></form>
                   </li>
                 ))}
               </ul>

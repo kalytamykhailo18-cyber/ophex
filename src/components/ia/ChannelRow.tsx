@@ -1,21 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import { useFormStatus } from "react-dom";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { MODES, modeByKey, type Target } from "@/lib/ai-channels";
 import { saveChannelAssignment } from "@/lib/actions/ai-channels";
+import { idleResult } from "@/lib/form-result";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { useToast } from "@/components/ui/Toast";
 import type { AiChannelMode, AiUsageChannel } from "@/db/schema";
 
 type CellValue = { mode: AiChannelMode; agentId: string | null; flowId: string | null };
-
-function SaveButton() {
-  const { pending } = useFormStatus();
-  return (
-    <button type="submit" className="btn btn-sm btn-primary" disabled={pending}>
-      {pending ? "Salvando…" : "Salvar canal"}
-    </button>
-  );
-}
 
 function WindowControls({
   windowKey,
@@ -51,7 +44,7 @@ function WindowControls({
       <p className="mt-1 text-xs opacity-55">{def?.hint}</p>
 
       {def?.needsAgent && (
-        <select name={`${prefix}AgentId`} defaultValue={value.agentId ?? ""} className="input input-sm mt-2 w-full" aria-label={`Agente — ${label}`}>
+        <select name={`${prefix}AgentId`} required defaultValue={value.agentId ?? ""} className="input input-sm mt-2 w-full" aria-label={`Agente — ${label}`}>
           <option value="">— escolha um agente —</option>
           {agents.map((a) => (
             <option key={a.id} value={a.id}>{a.name}{a.published ? "" : " (rascunho)"}</option>
@@ -59,7 +52,7 @@ function WindowControls({
         </select>
       )}
       {def?.needsFlow && (
-        <select name={`${prefix}FlowId`} defaultValue={value.flowId ?? ""} className="input input-sm mt-2 w-full" aria-label={`Fluxo — ${label}`}>
+        <select name={`${prefix}FlowId`} required defaultValue={value.flowId ?? ""} className="input input-sm mt-2 w-full" aria-label={`Fluxo — ${label}`}>
           <option value="">— escolha um fluxo —</option>
           {flows.map((f) => (
             <option key={f.id} value={f.id}>{f.name}{f.published ? "" : " (rascunho)"}</option>
@@ -85,12 +78,25 @@ export default function ChannelRow({
   business: CellValue;
   after: CellValue;
 }) {
+  const toast = useToast();
+  const [state, formAction] = useActionState(saveChannelAssignment, idleResult);
+  const lastShown = useRef(idleResult);
+
+  useEffect(() => {
+    if (state === lastShown.current || state.idle) return;
+    lastShown.current = state;
+    if (state.ok) toast.success(state.message);
+    else if (state.message) toast.error(state.message);
+  }, [state, toast]);
+
   return (
-    <form action={saveChannelAssignment} className="card p-4">
+    <form action={formAction} className="card p-4">
       <input type="hidden" name="channel" value={channel} />
       <div className="mb-3 flex items-center justify-between gap-3">
         <h3 className="font-medium">{channelLabel}</h3>
-        <SaveButton />
+        <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando…">
+          Salvar canal
+        </SubmitButton>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <WindowControls windowKey="business" label="Horário comercial" value={business} agents={agents} flows={flows} />

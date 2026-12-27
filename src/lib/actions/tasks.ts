@@ -1,7 +1,8 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { db } from "@/db";
 import {
   tasks,
@@ -18,8 +19,10 @@ import {
 import { requireUser, assertCap, tenantFilter, assertClinicInScope } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { emitNotification } from "@/lib/notify";
+import { parseSaoPauloLocal } from "@/lib/tz";
 import {
   isOpenTask,
+  OPEN_TASK_STATUSES,
   advanceDueBy,
   extractMentions,
   canManageTeamTasks,
@@ -51,13 +54,15 @@ async function logTask(taskId: string, actorName: string, action: string, detail
 }
 
 // Converte o valor de um <input type="datetime-local"> ou date em Date | null.
-// Datas sem hora caem no fim do dia, para "vence hoje" não nascer atrasada.
+// Datas sem hora caem no fim do dia, para "vence hoje" não nascer atrasada. O
+// valor vem de <input datetime-local> (sem fuso): interpreta no fuso da clínica
+// (Brasília), senão o servidor (UTC) trataria "14:00" como 14:00Z = 11:00 BRT e
+// o prazo/lembrete/soneca ficaria ~3h adiantado ou no dia errado.
 function parseDue(raw: string): Date | null {
   const v = String(raw || "").trim();
   if (!v) return null;
   const withTime = /^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T23:59` : v;
-  const d = new Date(withTime);
-  return Number.isNaN(d.getTime()) ? null : d;
+  return parseSaoPauloLocal(withTime);
 }
 
 function normPriority(raw: string): TaskPriority {
@@ -146,6 +151,15 @@ async function notifyAssignment(
   const recipients = await assignmentRecipients(user.companyId, user.id, assigneeId, assignedTeamId);
   const target = assignedTeamId ? `team:${assignedTeamId}` : assigneeId;
   if (!target) return;
+  // Discriminador por ATRIBUIÇÃO no dedupeKey (como task_mentioned usa comment.id
+  // e os lembretes usam startsAt): a dedupe de notificações é PERMANENTE (unique em
+  // company+user+dedupeKey, onConflictDoNothing). Sem o carimbo, a chave
+  // task_assigned:${task}:${target} era fixa por (tarefa, responsável), então
+  // reatribuir uma tarefa a alguém que JÁ a teve antes (A->B->A) suprimia o aviso
+  // em silêncio — a pessoa recebia a tarefa de volta sem ser avisada. O no-op guard
+  // do assignTask (responsável inalterado = early return) já cobre o duplo-clique,
+  // então o carimbo não gera aviso dobrado numa reatribuição redundante.
+  const stamp = Date.now();
   for (const uid of recipients) {
     await emitNotification({
       userId: uid,
@@ -157,7 +171,7 @@ async function notifyAssignment(
       href: `/tarefas/${task.id}`,
       entityType: "task",
       entityId: task.id,
-      dedupeKey: `task_assigned:${task.id}:${target}`,
+      dedupeKey: `task_assigned:${task.id}:${target}:${stamp}`,
     });
   }
 }
@@ -197,30 +211,41 @@ async function loadVisibleTask(user: CurrentUser, id: string) {
 }
 
 // Converte @menções de um comentário em observadores da tarefa (colegas da empresa).
-async function addMentionWatchers(user: CurrentUser, taskId: string, body: string): Promise<string[]> {
+// Devolve quem foi mencionado (resolvido a um usuário real, sem repetir) e, por
+// item, se virou observador agora — o chamador usa os recém-adicionados no
+// histórico e o conjunto todo para avisar cada mencionado.
+async function addMentionWatchers(
+  user: CurrentUser,
+  taskId: string,
+  body: string,
+): Promise<{ id: string; name: string; added: boolean }[]> {
   const mentions = extractMentions(body);
   if (mentions.length === 0) return [];
   const company = await db
     .select({ id: users.id, name: users.name, email: users.email })
     .from(users)
     .where(and(eq(users.companyId, user.companyId), eq(users.active, true)));
-  const added: string[] = [];
+  const resolved: { id: string; name: string; added: boolean }[] = [];
+  const seen = new Set<string>();
   for (const m of mentions) {
     const hit = company.find(
       (u) => u.name.toLowerCase().split(/\s+/)[0] === m || u.email.toLowerCase().split("@")[0] === m,
     );
-    if (!hit) continue;
+    if (!hit || seen.has(hit.id)) continue;
+    seen.add(hit.id);
     const exists = await db
       .select({ id: taskWatchers.id })
       .from(taskWatchers)
       .where(and(eq(taskWatchers.taskId, taskId), eq(taskWatchers.userId, hit.id)))
       .limit(1);
+    let added = false;
     if (!exists[0]) {
       await db.insert(taskWatchers).values({ taskId, userId: hit.id });
-      added.push(hit.name);
+      added = true;
     }
+    resolved.push({ id: hit.id, name: hit.name, added });
   }
-  return added;
+  return resolved;
 }
 
 // --- ações ------------------------------------------------------------------
@@ -280,7 +305,16 @@ export async function completeTask(formData: FormData): Promise<void> {
   const t = await loadVisibleTask(user, id);
   if (!t || !isOpenTask(t.status)) return;
 
-  await db.update(tasks).set({ status: "done", completedAt: new Date(), completedBy: user.id, updatedAt: new Date() }).where(eq(tasks.id, id));
+  // Transição atômica com trava de status: só prossegue quem de fato virou a
+  // tarefa de aberta -> concluída. Sem isto, dois cliques simultâneos em
+  // "Concluir" passavam os dois pela checagem acima e, numa tarefa recorrente,
+  // CADA um gerava a próxima ocorrência -> instâncias duplicadas na fila.
+  const claimed = await db
+    .update(tasks)
+    .set({ status: "done", completedAt: new Date(), completedBy: user.id, updatedAt: new Date() })
+    .where(and(eq(tasks.id, id), inArray(tasks.status, OPEN_TASK_STATUSES)))
+    .returning({ id: tasks.id });
+  if (claimed.length === 0) return; // outra chamada já concluiu: não duplica
   await logTask(id, user.name, "completed", "Tarefa concluída");
 
   // Recorrência: ao concluir, gera a PRÓXIMA instância (uma por vez), avançando
@@ -300,6 +334,10 @@ export async function completeTask(formData: FormData): Promise<void> {
         recurrence: t.recurrence,
         dueAt: nextDue,
         assigneeId: t.assigneeId,
+        // Preserva o responsável de EQUIPE: sem isto, uma tarefa recorrente
+        // atribuída a uma equipe virava "sem responsável" a cada ocorrência,
+        // sumindo da fila da equipe.
+        assignedTeamId: t.assignedTeamId,
         createdBy: user.id,
         source: t.source,
         sourceLabel: t.sourceLabel,
@@ -309,6 +347,12 @@ export async function completeTask(formData: FormData): Promise<void> {
         linkConversationId: t.linkConversationId,
       })
       .returning({ id: tasks.id });
+    // Mantém os seguidores da ocorrência anterior, para quem acompanhava não
+    // perder a próxima de vista (a instância nova nascia sem nenhum watcher).
+    const prevWatchers = await db.select({ userId: taskWatchers.userId }).from(taskWatchers).where(eq(taskWatchers.taskId, id));
+    if (prevWatchers.length) {
+      await db.insert(taskWatchers).values(prevWatchers.map((w) => ({ taskId: next.id, userId: w.userId }))).onConflictDoNothing();
+    }
     await logTask(next.id, user.name, "created", "Gerada pela recorrência da tarefa anterior");
     await logTask(id, user.name, "recurred", "Próxima ocorrência gerada");
   }
@@ -322,7 +366,17 @@ export async function reopenTask(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const t = await loadVisibleTask(user, id);
   if (!t || t.status !== "done") return;
-  await db.update(tasks).set({ status: "todo", completedAt: null, completedBy: null, updatedAt: new Date() }).where(eq(tasks.id, id));
+  // Transição condicionada ao status OBSERVADO (eq status "done" + RETURNING): o
+  // status lido é anterior à escrita. Sem isto, dois cliques em "Reabrir" (ou um
+  // POST repetido) gravavam DUAS entradas "reaberta" no histórico da tarefa e duas
+  // auditorias sem nada mudar. Só o vencedor escreve e audita — mesmo cuidado do
+  // claim atômico do completeTask (irmão).
+  const reopened = await db
+    .update(tasks)
+    .set({ status: "todo", completedAt: null, completedBy: null, updatedAt: new Date() })
+    .where(and(eq(tasks.id, id), eq(tasks.status, "done")))
+    .returning({ id: tasks.id });
+  if (reopened.length === 0) return;
   await logTask(id, user.name, "reopened", "Tarefa reaberta");
   await logAudit(actor(user), { action: "task.reopen", targetType: "task", targetId: id, targetLabel: t.title, detail: `Reabriu a tarefa "${t.title}"` });
   revalidateTasks(id);
@@ -339,7 +393,17 @@ export async function setTaskStatus(formData: FormData): Promise<void> {
   const t = await loadVisibleTask(user, id);
   if (!t || t.status === status) return;
   const reopening = t.status === "done";
-  await db.update(tasks).set({ status, completedAt: reopening ? null : t.completedAt, completedBy: reopening ? null : t.completedBy, updatedAt: new Date() }).where(eq(tasks.id, id));
+  // Transição condicionada ao status OBSERVADO (eq status lido + RETURNING), como
+  // reopenTask/completeTask (irmãos): o status lido é anterior à escrita. Sem isto,
+  // dois movimentos simultâneos no quadro (ou um POST repetido) passavam os dois
+  // pela guarda "sem mudança" e gravavam DUAS entradas "Status: ..." na linha do
+  // tempo da tarefa e DUAS auditorias "Mudou o status". Só o vencedor escreve.
+  const moved = await db
+    .update(tasks)
+    .set({ status, completedAt: reopening ? null : t.completedAt, completedBy: reopening ? null : t.completedBy, updatedAt: new Date() })
+    .where(and(eq(tasks.id, id), eq(tasks.status, t.status)))
+    .returning({ id: tasks.id });
+  if (moved.length === 0) return; // outra ação já mudou o status: não duplica
   await logTask(id, user.name, "status", `Status: ${taskStatusLabel[status] ?? status}`);
   await logAudit(actor(user), { action: "task.status", targetType: "task", targetId: id, targetLabel: t.title, detail: `Mudou o status para ${taskStatusLabel[status] ?? status}` });
   revalidateTasks(id);
@@ -392,6 +456,13 @@ export async function setTaskDue(formData: FormData): Promise<void> {
   const t = await loadVisibleTask(user, id);
   if (!t) return;
   const dueAt = parseDue(String(formData.get("dueAt") ?? ""));
+  // Paridade com setTaskStatus/setTaskPriority (guarda "sem mudança"): reenviar o
+  // MESMO prazo (ou limpar um que já estava vazio) não deve gravar um evento ruidoso
+  // "Prazo definido/removido" repetido na linha do tempo da tarefa.
+  if ((t.dueAt?.getTime() ?? null) === (dueAt?.getTime() ?? null)) {
+    revalidateTasks(id);
+    return;
+  }
   await db.update(tasks).set({ dueAt, updatedAt: new Date() }).where(eq(tasks.id, id));
   await logTask(id, user.name, "due", dueAt ? `Prazo definido` : "Prazo removido");
   revalidateTasks(id);
@@ -405,9 +476,16 @@ export async function snoozeTask(formData: FormData): Promise<void> {
   const t = await loadVisibleTask(user, id);
   if (!t || !isOpenTask(t.status)) return;
   const until = parseDue(String(formData.get("until") ?? ""));
-  if (!until) return;
+  // Precisa ser no futuro: um "adiar" para o passado não adia nada (snoozedUntil
+  // <= agora já conta como não adiada) e deixaria um "adiada até ..." enganoso no
+  // histórico. Recusa em silêncio (o campo tem min=agora no cliente).
+  if (!until || until.getTime() <= Date.now()) return;
+  const reason = String(formData.get("reason") ?? "").trim().slice(0, 200);
   await db.update(tasks).set({ snoozedUntil: until, updatedAt: new Date() }).where(eq(tasks.id, id));
-  await logTask(id, user.name, "snoozed", "Tarefa adiada (soneca)");
+  const untilLabel = until.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
+  // "Nada vence em silêncio": registra o adiamento no histórico, com o motivo
+  // quando informado — o banner de atraso convida a adiar com um motivo.
+  await logTask(id, user.name, "snoozed", `Tarefa adiada até ${untilLabel}${reason ? `. Motivo: ${reason}` : ""}`);
   revalidateTasks(id);
 }
 
@@ -438,6 +516,9 @@ export async function deleteTask(formData: FormData): Promise<void> {
   await db.delete(tasks).where(eq(tasks.id, id));
   await logAudit(actor(user), { action: "task.delete", targetType: "task", targetId: id, targetLabel: t.title, detail: `Excluiu a tarefa "${t.title}"` });
   revalidatePath("/tarefas");
+  // Exclusão a partir da tela da própria tarefa: volta para a lista (a tela de
+  // detalhe deixaria de existir). O botão confirma antes via ConfirmFormButton.
+  redirect("/tarefas");
 }
 
 // --- checklist ---------------------------------------------------------------
@@ -489,9 +570,33 @@ export async function addComment(formData: FormData): Promise<void> {
   const body = String(formData.get("body") ?? "").trim();
   const t = await loadVisibleTask(user, taskId);
   if (!t || !body) return;
-  await db.insert(taskComments).values({ taskId, authorId: user.id, authorName: user.name, body });
-  const added = await addMentionWatchers(user, taskId, body);
-  await logTask(taskId, user.name, "comment", added.length ? `Comentou e mencionou ${added.join(", ")}` : "Comentou");
+  const [comment] = await db
+    .insert(taskComments)
+    .values({ taskId, authorId: user.id, authorName: user.name, body })
+    .returning({ id: taskComments.id });
+  const mentioned = await addMentionWatchers(user, taskId, body);
+  const addedNames = mentioned.filter((m) => m.added).map((m) => m.name);
+  await logTask(taskId, user.name, "comment", addedNames.length ? `Comentou e mencionou ${addedNames.join(", ")}` : "Comentou");
+  // Avisa cada colega mencionado (menos o próprio autor): uma @menção numa tarefa
+  // é um "puxão" explícito — antes, o mencionado virava observador em silêncio e
+  // nunca ficava sabendo. Espelha a menção em nota do inbox. A dedupeKey inclui o
+  // id do comentário, então cada comentário gera um aviso novo (e menção repetida
+  // no MESMO comentário não duplica).
+  for (const m of mentioned) {
+    if (m.id === user.id) continue;
+    await emitNotification({
+      userId: m.id,
+      companyId: user.companyId,
+      clinicId: t.clinicId,
+      event: "task_mentioned",
+      title: "Você foi mencionado numa tarefa",
+      body: t.title,
+      href: `/tarefas/${taskId}`,
+      entityType: "task",
+      entityId: taskId,
+      dedupeKey: `task_mentioned:${comment.id}:${m.id}`,
+    });
+  }
   revalidateTasks(taskId);
 }
 
@@ -503,7 +608,13 @@ export async function toggleWatch(formData: FormData): Promise<void> {
   const t = await loadVisibleTask(user, taskId);
   if (!t) return;
   const existing = await db.select({ id: taskWatchers.id }).from(taskWatchers).where(and(eq(taskWatchers.taskId, taskId), eq(taskWatchers.userId, user.id))).limit(1);
+  // O insert condiciona ao índice único (task_id,user_id) via onConflictDoNothing,
+  // como TODOS os outros inserts de taskWatchers neste arquivo: sem ele, um duplo
+  // clique concorrente em "Observar" fazia os dois pedidos lerem "sem watcher" e
+  // inserirem a mesma linha — o 2o estourava violação da task_watchers_unique
+  // (erro não tratado para o usuário). Com o guard, o 2o vira no-op e o estado final
+  // é "observando". O ramo de delete já é idempotente (apagar linha ausente é no-op).
   if (existing[0]) await db.delete(taskWatchers).where(eq(taskWatchers.id, existing[0].id));
-  else await db.insert(taskWatchers).values({ taskId, userId: user.id });
+  else await db.insert(taskWatchers).values({ taskId, userId: user.id }).onConflictDoNothing();
   revalidateTasks(taskId);
 }

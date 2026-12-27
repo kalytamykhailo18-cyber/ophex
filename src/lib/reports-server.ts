@@ -1,6 +1,6 @@
 // Helper de servidor (NÃO é "use server"): carrega/garante as preferências de
 // relatórios do usuário e registra o "visto recentemente". Chamado pelas páginas.
-import { and, asc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { reportPreferences, patients, waConversations, waMessages, payments, patientTags } from "@/db/schema";
 import { MAX_RECENT, reportByKey } from "@/lib/reports";
@@ -131,34 +131,42 @@ export async function responseTimesByUser(
   user: CurrentUser,
   opts: { start: Date | null; end: Date; clinicFilter: string | null },
 ): Promise<Map<string, ResponseStat>> {
+  // Uma única varredura ordenada por (conversa, tempo), em vez de uma consulta por
+  // conversa (N+1): com muitas conversas, o laço antigo disparava milhares de
+  // round-trips e podia estourar o tempo do relatório. O JOIN com waConversations
+  // aplica o escopo de inquilino/clínica; limitamos a mensagens até o fim do período
+  // (nada depois dele conta) sem perder a espera iniciada antes do início. O
+  // agrupamento por conversa é feito ao detectar a troca do conversationId na ordem.
   const convConds = [tenantFilter(user, waConversations.companyId, waConversations.clinicId)];
   if (opts.clinicFilter) convConds.push(eq(waConversations.clinicId, opts.clinicFilter));
-  const convs = await db.select({ id: waConversations.id }).from(waConversations).where(and(...convConds));
-  if (convs.length === 0) return new Map();
+  const msgs = await db
+    .select({ conversationId: waMessages.conversationId, direction: waMessages.direction, senderUserId: waMessages.senderUserId, createdAt: waMessages.createdAt })
+    .from(waMessages)
+    .innerJoin(waConversations, eq(waMessages.conversationId, waConversations.id))
+    .where(and(...convConds, lte(waMessages.createdAt, opts.end)))
+    .orderBy(asc(waMessages.conversationId), asc(waMessages.createdAt));
 
   const agg = new Map<string, { replies: number; sumSeconds: number }>();
-  for (const c of convs) {
-    const msgs = await db
-      .select({ direction: waMessages.direction, senderUserId: waMessages.senderUserId, createdAt: waMessages.createdAt })
-      .from(waMessages)
-      .where(eq(waMessages.conversationId, c.id))
-      .orderBy(asc(waMessages.createdAt));
-    let waitStart: Date | null = null;
-    for (const m of msgs) {
-      if (m.direction === "in") {
-        if (waitStart === null) waitStart = m.createdAt;
-      } else {
-        if (waitStart !== null) {
-          const inPeriod = (!opts.start || m.createdAt >= opts.start) && m.createdAt <= opts.end;
-          if (m.senderUserId && inPeriod) {
-            const sec = Math.max(0, Math.round((m.createdAt.getTime() - waitStart.getTime()) / 1000));
-            const a = agg.get(m.senderUserId) ?? { replies: 0, sumSeconds: 0 };
-            a.replies += 1;
-            a.sumSeconds += sec;
-            agg.set(m.senderUserId, a);
-          }
-          waitStart = null; // qualquer saída fecha a espera
+  let currentConv: string | null = null;
+  let waitStart: Date | null = null;
+  for (const m of msgs) {
+    if (m.conversationId !== currentConv) {
+      currentConv = m.conversationId;
+      waitStart = null; // nova conversa: zera a espera
+    }
+    if (m.direction === "in") {
+      if (waitStart === null) waitStart = m.createdAt;
+    } else {
+      if (waitStart !== null) {
+        const inPeriod = !opts.start || m.createdAt >= opts.start; // createdAt <= end já garantido pelo filtro
+        if (m.senderUserId && inPeriod) {
+          const sec = Math.max(0, Math.round((m.createdAt.getTime() - waitStart.getTime()) / 1000));
+          const a = agg.get(m.senderUserId) ?? { replies: 0, sumSeconds: 0 };
+          a.replies += 1;
+          a.sumSeconds += sec;
+          agg.set(m.senderUserId, a);
         }
+        waitStart = null; // qualquer saída fecha a espera
       }
     }
   }

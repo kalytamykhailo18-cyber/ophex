@@ -4,16 +4,18 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, dentalEntries } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
-import { addDentalEntry } from "@/lib/actions/dental";
+import { addDentalEntry, removeDentalEntry } from "@/lib/actions/dental";
 import {
   PERMANENT_UPPER_RIGHT, PERMANENT_UPPER_LEFT, PERMANENT_LOWER_LEFT, PERMANENT_LOWER_RIGHT,
   DECIDUOUS_UPPER, DECIDUOUS_LOWER, isValidTooth, conditionLabel, conditionTone, CONDITION_ORDER, type ToothCondition,
 } from "@/lib/dental";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 
 export const metadata = { title: "Odontograma" };
 
-const dtime = (d: Date) => d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+const dtime = (d: Date) => d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 
 export default async function OdontogramaPage({
   params,
@@ -63,7 +65,9 @@ export default async function OdontogramaPage({
         href={`${base}?tooth=${code}`}
         data-tooth={code}
         data-tooth-condition={cond ?? ""}
-        className={`flex h-10 w-9 flex-col items-center justify-center rounded border text-xs font-medium ${tone} ${isSel ? "ring-2 ring-brand ring-offset-1" : ""}`}
+        aria-label={`Dente ${code}, ${cond ? conditionLabel[cond] : "sem registro"}`}
+        aria-current={isSel || undefined}
+        className={`flex h-10 w-9 cursor-pointer flex-col items-center justify-center rounded border text-xs font-medium shadow-[0_1px_1px_rgba(16,24,40,0.05)] transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-brand hover:shadow-[var(--shadow-card)] active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${tone} ${isSel ? "-translate-y-0.5 ring-2 ring-brand ring-offset-1" : ""}`}
         title={cond ? conditionLabel[cond] : "Sem registro"}
       >
         {code}
@@ -79,9 +83,7 @@ export default async function OdontogramaPage({
 
   return (
     <div data-odontograma>
-      <PageHeader title="Odontograma" subtitle={patient.name}>
-        <Link href={`/pacientes/${id}/prontuario`} className="btn btn-outline">Voltar ao prontuário</Link>
-      </PageHeader>
+      <PageHeader backHref={`/pacientes/${id}/prontuario`} backLabel="Voltar ao prontuário" title="Odontograma" subtitle={patient.name} />
 
       {errMsg ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
 
@@ -131,7 +133,7 @@ export default async function OdontogramaPage({
                 <input name="note" maxLength={500} placeholder="Observação do lançamento" className="input input-sm w-full" data-dental-note />
               </label>
               <div className="sm:col-span-4">
-                <button type="submit" className="btn btn-sm btn-primary" data-dental-save>Registrar no dente {selected}</button>
+                <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Registrando..." data-dental-save>Registrar no dente {selected}</SubmitButton>
               </div>
             </form>
           ) : (
@@ -145,9 +147,24 @@ export default async function OdontogramaPage({
             <ul className="space-y-2" data-tooth-history>
               {selectedHistory.map((e) => (
                 <li key={e.id} className="rounded-lg border border-line p-3 text-sm" data-tooth-history-item>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-ink">{conditionLabel[e.condition as ToothCondition]}{e.surface ? ` · ${e.surface}` : ""}</span>
-                    <span className="text-xs text-faint">{dtime(e.createdAt)}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-faint">{dtime(e.createdAt)}</span>
+                      {canAuthor ? (
+                        <ConfirmSubmitButton
+                          action={removeDentalEntry}
+                          fields={{ patientId: id, entryId: e.id }}
+                          triggerLabel="Remover"
+                          triggerTitle="Remover este lançamento"
+                          triggerProps={{ "data-dental-remove": e.id }}
+                          title="Remover lançamento do odontograma?"
+                          description={`Isto apaga o registro de "${conditionLabel[e.condition as ToothCondition]}" no dente ${e.tooth}. Para registrar uma evolução (ex.: tratamento concluído), adicione um novo lançamento em vez de remover.`}
+                          confirmLabel="Remover"
+                          successMessage="Lançamento removido."
+                        />
+                      ) : null}
+                    </div>
                   </div>
                   {e.note ? <p className="mt-1 text-muted">{e.note}</p> : null}
                   <p className="mt-1 text-xs text-faint">{e.performedByName ?? "—"}</p>

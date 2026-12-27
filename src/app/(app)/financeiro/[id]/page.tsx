@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { payments, paymentEvents, patients, appointments } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { brl, paymentMethodLabel, paymentStatusLabel, paymentStatusBadge } from "@/lib/format";
+import { daysOverdue } from "@/lib/books";
 import {
   markPaid,
   sendChargeLink,
@@ -14,16 +15,23 @@ import {
   simulateCardDeclined,
   expireCharge,
   cancelCharge,
-  refundCharge,
   openDispute,
+  resolveDispute,
 } from "@/lib/actions/payments";
+import RefundChargeForm from "@/components/financeiro/RefundChargeForm";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import ConfirmReasonButton from "@/components/ui/ConfirmReasonButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import { IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Cobrança" };
 
 const OPEN = new Set(["pending", "sent", "awaiting", "partially_paid", "failed"]);
+// Floating appointment slot: render in process UTC to match the agenda (no timeZone).
 const dt = (d: Date) => d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+// True instant (event timestamps): render in the clinic timezone.
+const dtInstant = (d: Date) => d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 
 export default async function ChargeDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
@@ -73,9 +81,10 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
     .where(eq(paymentEvents.paymentId, id))
     .orderBy(asc(paymentEvents.createdAt));
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const overdue = c.status === "pending" && c.dueDate != null && new Date(`${c.dueDate}T00:00:00`) < today;
+  // Vencida pelo calendário de Brasília (daysOverdue), não pela meia-noite do
+  // servidor (UTC): perto da virada do dia em SP a cobrança com vencimento hoje
+  // não deve constar como vencida antes da hora.
+  const overdue = c.status === "pending" && c.dueDate != null && daysOverdue(new Date(`${c.dueDate}T00:00:00`)) > 0;
   const isManagement = user.role === "owner" || user.role === "admin" || user.role === "manager";
   const isOpen = OPEN.has(c.status);
   const balanceCents = Math.max(0, c.amountCents - c.amountPaidCents);
@@ -117,8 +126,7 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
 
   return (
     <div>
-      <PageHeader title={c.description} subtitle={`${brl(c.amountCents)} · ${paymentMethodLabel[c.method]}`}>
-        <Link href="/financeiro" className="btn btn-outline">Voltar ao financeiro</Link>
+      <PageHeader backHref="/financeiro" backLabel="Voltar ao financeiro" title={c.description} subtitle={`${brl(c.amountCents)} · ${paymentMethodLabel[c.method]}`}>
       </PageHeader>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -134,14 +142,14 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
           <div className="card card-pad">
             <h2 className="section-title mb-3">Dados da cobrança</h2>
             <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-sm">
-              <div><dt className="text-faint">Paciente</dt><dd className="text-ink">{c.patientName ? <Link href={`/pacientes/${c.patientId}`} className="text-brand hover:underline">{c.patientName}</Link> : "—"}</dd></div>
+              <div><dt className="text-faint">Paciente</dt><dd className="text-ink">{c.patientName ? <Link href={`/pacientes/${c.patientId}`} className="link">{c.patientName}</Link> : "—"}</dd></div>
               <div><dt className="text-faint">Valor</dt><dd className="font-semibold text-ink">{brl(c.amountCents)}</dd></div>
               <div><dt className="text-faint">Forma</dt><dd className="text-ink">{paymentMethodLabel[c.method]}</dd></div>
               <div>
                 <dt className="text-faint">Consulta vinculada</dt>
                 <dd className="text-ink">
                   {c.appointmentId && c.apptStart ? (
-                    <Link href={`/agenda/${c.appointmentId}`} className="text-brand hover:underline">{dt(c.apptStart)} <IconArrowRight className="inline h-3.5 w-3.5" /></Link>
+                    <Link href={`/agenda/${c.appointmentId}`} className="link inline-flex items-center gap-1">{dt(c.apptStart)} <IconArrowRight className="inline h-3.5 w-3.5" /></Link>
                   ) : "Nenhuma"}
                 </dd>
               </div>
@@ -156,7 +164,7 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                   <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-brand" aria-hidden />
                   <div>
                     <div className="text-sm text-ink">{e.label}</div>
-                    <div className="text-xs text-faint">{dt(e.at)}{e.note ? ` · ${e.note}` : ""}{e.who ? ` · ${e.who}` : ""}</div>
+                    <div className="text-xs text-faint">{dtInstant(e.at)}{e.note ? ` · ${e.note}` : ""}{e.who ? ` · ${e.who}` : ""}</div>
                   </div>
                 </li>
               ))}
@@ -175,13 +183,13 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                   <label className="label">Enviar link de pagamento</label>
                   <select name="channel" className="select"><option value="whatsapp">WhatsApp</option><option value="email">E-mail</option></select>
                   <div className="flex gap-2">
-                    <button type="submit" className="btn btn-sm btn-outline flex-1">Enviar link</button>
-                    <button type="submit" name="simulate" value="fail" className="btn btn-sm btn-ghost" title="Demonstra o tratamento de falha de entrega">Simular falha</button>
+                    <SubmitButton className="btn btn-sm btn-outline flex-1" pendingLabel="Enviando...">Enviar link</SubmitButton>
+                    <SubmitButton name="simulate" value="fail" className="btn btn-sm btn-ghost" title="Demonstra o tratamento de falha de entrega" pendingLabel="Enviando...">Simular falha</SubmitButton>
                   </div>
                 </form>
                 <form action={markViewed} className="border-t border-line pt-3">
                   <input type="hidden" name="id" value={c.id} />
-                  <button type="submit" className="btn btn-sm btn-ghost w-full">Registrar visualização do paciente</button>
+                  <SubmitButton className="btn btn-sm btn-ghost w-full" pendingLabel="Registrando...">Registrar visualização do paciente</SubmitButton>
                 </form>
 
                 {/* Recebimento manual + webhook pago (fonte da verdade). */}
@@ -189,12 +197,12 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                   <input type="hidden" name="id" value={c.id} />
                   <label htmlFor="pay-reason" className="label">Registrar recebimento</label>
                   <input id="pay-reason" name="reason" type="text" placeholder="Observação (opcional)" className="input" />
-                  <button type="submit" className="btn btn-sm btn-primary w-full">Marcar como pago</button>
+                  <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Registrando...">Marcar como pago</SubmitButton>
                   {c.appointmentId && c.apptStatus === "pending_payment" ? <p className="text-[11px] text-faint">Isto confirma automaticamente a consulta vinculada.</p> : null}
                 </form>
                 <form action={simulatePaidWebhook}>
                   <input type="hidden" name="id" value={c.id} />
-                  <button type="submit" className="btn btn-sm btn-outline w-full">Simular webhook pago (Asaas)</button>
+                  <SubmitButton className="btn btn-sm btn-outline w-full" pendingLabel="Simulando...">Simular webhook pago (Asaas)</SubmitButton>
                 </form>
 
                 {/* Pagamento parcial. */}
@@ -202,7 +210,7 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                   <input type="hidden" name="id" value={c.id} />
                   <label htmlFor="partial-amount" className="label">Pagamento parcial</label>
                   <input id="partial-amount" name="amount" type="text" inputMode="decimal" placeholder="Ex.: 50,00" className="input" />
-                  <button type="submit" className="btn btn-sm btn-outline w-full">Registrar pagamento parcial</button>
+                  <SubmitButton className="btn btn-sm btn-outline w-full" pendingLabel="Registrando...">Registrar pagamento parcial</SubmitButton>
                 </form>
 
                 {/* Cartão recusado (razão específica). */}
@@ -215,48 +223,85 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                     <option value="incorrect_data">Dados do cartão incorretos</option>
                     <option value="expired_card">Cartão expirado</option>
                   </select>
-                  <button type="submit" className="btn btn-sm btn-ghost w-full">Simular recusa</button>
+                  <SubmitButton className="btn btn-sm btn-ghost w-full" pendingLabel="Simulando...">Simular recusa</SubmitButton>
                 </form>
 
-                {/* Expirar reserva + cancelar. */}
-                <form action={expireCharge} className="border-t border-line pt-3">
-                  <input type="hidden" name="id" value={c.id} />
-                  <button type="submit" className="btn btn-sm btn-ghost w-full">Expirar reserva (liberar horário)</button>
-                </form>
-                <form action={cancelCharge} className="space-y-2 border-t border-line pt-3">
-                  <input type="hidden" name="id" value={c.id} />
-                  <label htmlFor="cancel-reason" className="label">Cancelar cobrança</label>
-                  <input id="cancel-reason" name="reason" type="text" required placeholder="Motivo (obrigatório)" className="input" />
-                  <button type="submit" className="btn btn-sm btn-danger-ghost w-full">Cancelar cobrança</button>
-                </form>
+                {/* Expirar reserva + cancelar. Expirar libera o horário reservado
+                    na agenda — o mesmo efeito do cancelamento —, então confirma
+                    antes (§137), em vez de liberar a vaga num clique só. */}
+                <div className="border-t border-line pt-3">
+                  <ConfirmSubmitButton
+                    action={expireCharge}
+                    fields={{ id: c.id }}
+                    triggerLabel="Expirar reserva (liberar horário)"
+                    triggerClassName="btn btn-sm btn-ghost w-full"
+                    title="Expirar esta reserva?"
+                    description={
+                      c.appointmentId && c.apptStatus === "pending_payment"
+                        ? <>A cobrança passa a <strong>expirada</strong> e o horário reservado para esta consulta é <strong>liberado na agenda</strong>. A ação fica registrada para auditoria.</>
+                        : <>A cobrança passa a <strong>expirada</strong> e deixa de valer. A ação fica registrada para auditoria.</>
+                    }
+                    confirmLabel="Expirar reserva"
+                    successMessage="Reserva expirada."
+                  />
+                </div>
+                <div className="border-t border-line pt-3">
+                  <ConfirmReasonButton
+                    action={cancelCharge}
+                    fields={{ id: c.id }}
+                    triggerLabel="Cancelar cobrança"
+                    triggerClassName="btn btn-sm btn-danger-ghost w-full"
+                    title="Cancelar esta cobrança?"
+                    description={<>A cobrança deixa de valer (e é cancelada no provedor, se houver). O registro é mantido para auditoria. Informe o motivo.</>}
+                    confirmLabel="Cancelar cobrança"
+                    successMessage="Cobrança cancelada."
+                  />
+                </div>
               </div>
             ) : c.status === "paid" || c.status === "partially_refunded" ? (
               isManagement ? (
                 <div className="space-y-3">
-                  <form action={refundCharge} className="space-y-2">
-                    <input type="hidden" name="id" value={c.id} />
-                    <label htmlFor="refund-reason" className="label">Estornar cobrança</label>
-                    <input id="refund-reason" name="reason" type="text" required placeholder="Motivo (obrigatório)" className="input" />
-                    <input name="amount" type="text" inputMode="decimal" placeholder="Valor (vazio = total restante)" className="input" />
-                    {c.appointmentId ? (
-                      <label className="flex items-center gap-2 text-sm text-muted">
-                        <input type="checkbox" name="cancelAppointment" value="1" className="h-4 w-4 rounded border-line-strong" />
-                        Cancelar também a consulta vinculada
-                      </label>
-                    ) : null}
-                    <button type="submit" className="btn btn-sm btn-danger-ghost w-full">Estornar</button>
-                  </form>
+                  <RefundChargeForm id={c.id} hasAppointment={!!c.appointmentId} remainingLabel={brl(c.amountCents - c.amountRefundedCents)} />
                   {c.status === "paid" ? (
                     <form action={openDispute} className="space-y-2 border-t border-line pt-3">
                       <input type="hidden" name="id" value={c.id} />
                       <label htmlFor="dispute-reason" className="label">Registrar disputa/chargeback</label>
                       <input id="dispute-reason" name="reason" type="text" placeholder="Motivo do provedor (opcional)" className="input" />
-                      <button type="submit" className="btn btn-sm btn-ghost w-full">Abrir disputa</button>
+                      <SubmitButton className="btn btn-sm btn-ghost w-full" pendingLabel="Abrindo...">Abrir disputa</SubmitButton>
                     </form>
                   ) : null}
                 </div>
               ) : (
                 <p className="text-sm text-muted">Esta cobrança está paga. O estorno é uma ação da gestão.</p>
+              )
+            ) : c.status === "in_dispute" ? (
+              isManagement ? (
+                <div className="space-y-3">
+                  <p className="text-sm text-muted">Quando o provedor encerrar a disputa, registre o desfecho para reconciliar o valor.</p>
+                  <form action={resolveDispute} className="space-y-2">
+                    <input type="hidden" name="id" value={c.id} />
+                    <input type="hidden" name="outcome" value="won" />
+                    <label htmlFor="dispute-won-reason" className="label">Disputa ganha (valor mantido)</label>
+                    <input id="dispute-won-reason" name="reason" type="text" placeholder="Observação do provedor (opcional)" className="input" />
+                    <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Reconciliando...">Marcar como ganha</SubmitButton>
+                  </form>
+                  <div className="border-t border-line pt-3">
+                    <ConfirmReasonButton
+                      action={resolveDispute}
+                      fields={{ id: c.id, outcome: "lost" }}
+                      triggerLabel="Marcar como perdida (chargeback)"
+                      triggerClassName="btn btn-sm btn-danger w-full"
+                      title="Confirmar disputa perdida"
+                      description={`O valor recebido (${brl(c.amountPaidCents)}) foi revertido pelo provedor. A cobrança passará a estornada. Esta ação não pode ser desfeita aqui.`}
+                      reasonLabel="Motivo do provedor (obrigatório)"
+                      reasonPlaceholder="Motivo informado pelo provedor"
+                      confirmLabel="Registrar perda"
+                      successMessage="Disputa registrada como perdida."
+                    />
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-muted">Disputa/chargeback em aberto. O desfecho é registrado pela gestão.</p>
               )
             ) : (
               <p className="text-sm text-faint">Cobrança {(paymentStatusLabel[c.status] ?? c.status).toLowerCase()}. Nenhuma ação disponível.</p>

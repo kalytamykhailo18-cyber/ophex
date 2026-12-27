@@ -52,9 +52,18 @@ export async function saveNotificationPrefs(formData: FormData): Promise<void> {
 
 export async function resetNotificationPrefs(): Promise<void> {
   const user = await requireUser();
-  await db.delete(notificationPrefs).where(and(eq(notificationPrefs.companyId, user.companyId), eq(notificationPrefs.userId, user.id)));
-  await logAudit(user, { action: "notifications.reset", targetType: "notification_prefs", targetId: user.id, detail: "Restaurou as preferências de notificação para o padrão." });
-  revalidatePath(CFG);
+  // Só audita quando havia de fato preferências pessoais a restaurar; sem o
+  // RETURNING, um reset sobre quem já está no padrão (sem linha pessoal) gravava uma
+  // trilha falsa "Restaurou as preferências" sem nada mudar (mesmo gap de
+  // resetUserLayout em dashboard.ts).
+  const removed = await db
+    .delete(notificationPrefs)
+    .where(and(eq(notificationPrefs.companyId, user.companyId), eq(notificationPrefs.userId, user.id)))
+    .returning({ id: notificationPrefs.id });
+  if (removed.length) {
+    await logAudit(user, { action: "notifications.reset", targetType: "notification_prefs", targetId: user.id, detail: "Restaurou as preferências de notificação para o padrão." });
+    revalidatePath(CFG);
+  }
   ret("reset=1");
 }
 

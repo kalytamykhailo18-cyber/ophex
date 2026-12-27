@@ -35,6 +35,12 @@ function presentNode(node: FlowNode): string {
 function matchOption(node: FlowNode, text: string): Option | null {
   const t = text.trim().toLowerCase();
   if (!node.options || !node.options.length) return null;
+  // Texto vazio (mensagem só de espaços — o guard da entrada deixa passar "   "
+  // porque é truthy) NÃO casa opção: sem isto, `label.includes("")` é sempre
+  // verdadeiro e a PRIMEIRA opção era auto-selecionada, podendo disparar um nó de
+  // AÇÃO (agendar/cobrar/mover etapa) que o paciente nunca escolheu. Vazio vira
+  // "não entendi" (ou handoff), que é o correto para uma mensagem sem conteúdo.
+  if (!t) return null;
   const num = /^(\d{1,2})/.exec(t);
   if (num) {
     const i = Number(num[1]) - 1;
@@ -79,6 +85,8 @@ export async function runMenuChatbot(channel: WebhookChannel, ctx: InboundContex
     plan,
     patientId: ctx.patientId,
     patientName: ctx.patientName,
+    // O chatbot de menu não negocia desconto; teto 0 (nenhum desconto autorizado).
+    discountCeilingPct: 0,
   };
 
   // Processa um nó para o qual estamos indo: ação → executa a ferramenta real;

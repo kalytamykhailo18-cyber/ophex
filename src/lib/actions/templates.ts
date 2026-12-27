@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -39,6 +39,36 @@ async function bumpVersion(id: string, patch: Partial<typeof clinicalTemplates.$
     .update(clinicalTemplates)
     .set({ ...patch, version: sql`${clinicalTemplates.version} + 1`, updatedAt: new Date() })
     .where(eq(clinicalTemplates.id, id));
+}
+
+// Muta um array JSON do modelo (sections/vitals) sob trava da linha (FOR UPDATE) e
+// relendo o array FRESCO dentro da transação. As edições de seções/sinais vitais
+// liam o array via loadTemplate FORA de qualquer transação e o regravavam inteiro:
+// dois edits concorrentes (ou um duplo-submit) liam o mesmo array, cada um
+// anexava/removia sobre a própria cópia e o 2o UPDATE sobrescrevia o 1o — uma
+// seção/sinal recém-adicionado sumia em silêncio (lost update). O version bump não
+// detectava isso. Relê sob a trava e aplica a mutação sobre o estado committed mais
+// recente (mesmo cuidado de moveField/moveStage e do array de passos em
+// automation-runs). O mutator devolve o patch, ou null para não gravar nada.
+async function mutateTemplate(
+  companyId: string,
+  id: string,
+  mutate: (row: typeof clinicalTemplates.$inferSelect) => Partial<typeof clinicalTemplates.$inferInsert> | null,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(clinicalTemplates)
+      .where(and(eq(clinicalTemplates.id, id), eq(clinicalTemplates.companyId, companyId)))
+      .for("update");
+    if (!row) return;
+    const patch = mutate(row);
+    if (!patch) return;
+    await tx
+      .update(clinicalTemplates)
+      .set({ ...patch, version: sql`${clinicalTemplates.version} + 1`, updatedAt: new Date() })
+      .where(eq(clinicalTemplates.id, id));
+  });
 }
 
 const createSchema = z.object({
@@ -126,7 +156,8 @@ export async function addSection(_prev: TemplateState, formData: FormData): Prom
       ? parsed.data.options.split(",").map((s) => s.trim()).filter(Boolean)
       : undefined,
   };
-  await bumpVersion(tpl.id, { sections: [...tpl.sections, section] });
+  // Relê as seções sob a trava e anexa sobre o estado fresco (evita lost update).
+  await mutateTemplate(user.companyId, tpl.id, (row) => ({ sections: [...row.sections, section] }));
   revalidateTemplates(tpl.id);
   return { ok: true };
 }
@@ -136,9 +167,13 @@ export async function removeSection(formData: FormData): Promise<void> {
   const tpl = await loadTemplate(user, String(formData.get("id") ?? ""));
   if (!tpl) return;
   const idx = Number(formData.get("index") ?? -1);
-  if (idx < 0 || idx >= tpl.sections.length) return;
-  const sections = tpl.sections.filter((_, i) => i !== idx);
-  await bumpVersion(tpl.id, { sections });
+  if (idx < 0) return;
+  // O índice é resolvido contra o array FRESCO sob a trava: remover por índice lido
+  // fora da transação podia apagar a seção errada se outra edição tivesse reordenado
+  // ou alterado o array nesse meio-tempo.
+  await mutateTemplate(user.companyId, tpl.id, (row) =>
+    idx >= row.sections.length ? null : { sections: row.sections.filter((_, i) => i !== idx) },
+  );
   revalidateTemplates(tpl.id);
 }
 
@@ -169,7 +204,8 @@ export async function addVital(_prev: TemplateState, formData: FormData): Promis
     min: toNum(parsed.data.min),
     max: toNum(parsed.data.max),
   };
-  await bumpVersion(tpl.id, { vitals: [...tpl.vitals, vital] });
+  // Relê os sinais vitais sob a trava e anexa sobre o estado fresco (evita lost update).
+  await mutateTemplate(user.companyId, tpl.id, (row) => ({ vitals: [...row.vitals, vital] }));
   revalidateTemplates(tpl.id);
   return { ok: true };
 }
@@ -179,9 +215,11 @@ export async function removeVital(formData: FormData): Promise<void> {
   const tpl = await loadTemplate(user, String(formData.get("id") ?? ""));
   if (!tpl) return;
   const idx = Number(formData.get("index") ?? -1);
-  if (idx < 0 || idx >= tpl.vitals.length) return;
-  const vitals = tpl.vitals.filter((_, i) => i !== idx);
-  await bumpVersion(tpl.id, { vitals });
+  if (idx < 0) return;
+  // Índice resolvido contra o array fresco sob a trava (mesmo cuidado de removeSection).
+  await mutateTemplate(user.companyId, tpl.id, (row) =>
+    idx >= row.vitals.length ? null : { vitals: row.vitals.filter((_, i) => i !== idx) },
+  );
   revalidateTemplates(tpl.id);
 }
 
@@ -217,10 +255,19 @@ export async function setTemplateActive(formData: FormData): Promise<void> {
   const tpl = await loadTemplate(user, String(formData.get("id") ?? ""));
   if (!tpl) return;
   const active = String(formData.get("active") ?? "") === "1";
-  await db
+  // Transição condicionada ao estado OBSERVADO (ne(active) + RETURNING): o tpl.active
+  // lido é anterior à escrita. Sem isto, reenviar o mesmo estado (duplo-clique ou dois
+  // POSTs) gravava DUAS trilhas "Reativou/Aposentou um modelo" sem nada mudar. Só o
+  // vencedor audita.
+  const changed = await db
     .update(clinicalTemplates)
     .set({ active, isDefault: active ? tpl.isDefault : false, updatedAt: new Date() })
-    .where(eq(clinicalTemplates.id, tpl.id));
+    .where(and(eq(clinicalTemplates.id, tpl.id), ne(clinicalTemplates.active, active)))
+    .returning({ id: clinicalTemplates.id });
+  if (changed.length === 0) {
+    revalidateTemplates(tpl.id);
+    return;
+  }
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: active ? "template.reactivate" : "template.retire", targetType: "template", targetId: tpl.id, targetLabel: tpl.name, detail: active ? "Reativou um modelo" : "Aposentou um modelo (histórico preservado)" },
@@ -233,12 +280,57 @@ export async function setDefaultTemplate(formData: FormData): Promise<void> {
   const user = await requireConfig();
   const tpl = await loadTemplate(user, String(formData.get("id") ?? ""));
   if (!tpl || !tpl.active) return;
-  // Limpa o padrão anterior do mesmo tipo e marca este.
-  await db
-    .update(clinicalTemplates)
-    .set({ isDefault: false })
-    .where(and(eq(clinicalTemplates.companyId, user.companyId), eq(clinicalTemplates.kind, tpl.kind)));
-  await db.update(clinicalTemplates).set({ isDefault: true }).where(eq(clinicalTemplates.id, tpl.id));
+  // Já é o padrão (reclicar "Definir como padrão" no modelo que já é o padrão do
+  // balde): no-op rápido. Sem isto, re-limpava o balde e marcava-o de novo, gravando
+  // uma trilha falsa "Definiu X como modelo padrão" sem nada mudar. Este check é só o
+  // caminho rápido pela leitura — a guarda AUTORITATIVA é o re-read FOR UPDATE abaixo.
+  if (tpl.isDefault) {
+    revalidateTemplates(tpl.id);
+    return;
+  }
+  // O padrão é por combinação kind + tipo de consulta: limpar só por kind
+  // apagaria o padrão de OUTRO tipo de consulta do mesmo kind (o médico define
+  // um padrão para "Primeira consulta" e outro para "Retorno"). appointmentType
+  // é nullable, então o grupo "sem tipo" (NULL) é o seu próprio balde.
+  //
+  // Limpar-o-balde + marcar-este tem de ser TUDO OU NADA (mesma classe da
+  // reconciliação de equipes): fora de uma transação, se o 2o UPDATE falhar após o
+  // 1o já ter comitado, o balde fica SEM nenhum padrão — o padrão anterior some em
+  // silêncio e o prontuário daquele tipo de consulta abre sem modelo pré-selecionado
+  // até alguém redefinir. Na transação, a falha do set desfaz o clear.
+  //
+  // Re-leitura do alvo SOB TRAVA (FOR UPDATE) como guarda autoritativa do no-op:
+  // o tpl.isDefault lido no topo é anterior à escrita. Um gate eq(isDefault,false) no
+  // set final NÃO bastaria aqui — o clear-do-balde na MESMA tx zera a flag antes do
+  // set re-checá-la, então os dois "Definir como padrão" simultâneos passariam. Com o
+  // FOR UPDATE, o 2o pedido espera na trava, relê isDefault=true (já é o padrão) e
+  // desiste sem re-limpar o balde nem gravar uma 2a trilha para uma única mudança.
+  const changed = await db.transaction(async (tx) => {
+    const [cur] = await tx
+      .select({ isDefault: clinicalTemplates.isDefault })
+      .from(clinicalTemplates)
+      .where(eq(clinicalTemplates.id, tpl.id))
+      .for("update");
+    if (!cur || cur.isDefault) return false;
+    await tx
+      .update(clinicalTemplates)
+      .set({ isDefault: false })
+      .where(
+        and(
+          eq(clinicalTemplates.companyId, user.companyId),
+          eq(clinicalTemplates.kind, tpl.kind),
+          tpl.appointmentType === null
+            ? isNull(clinicalTemplates.appointmentType)
+            : eq(clinicalTemplates.appointmentType, tpl.appointmentType),
+        ),
+      );
+    await tx.update(clinicalTemplates).set({ isDefault: true }).where(eq(clinicalTemplates.id, tpl.id));
+    return true;
+  });
+  if (!changed) {
+    revalidateTemplates(tpl.id);
+    return;
+  }
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "template.set_default", targetType: "template", targetId: tpl.id, targetLabel: tpl.name, detail: `Definiu ${tpl.name} como modelo padrão (${tpl.kind})` },

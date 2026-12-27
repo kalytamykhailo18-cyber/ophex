@@ -1,32 +1,36 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { addProblem, addMedication, updateSafety } from "@/lib/actions/clinical";
+import { useToast } from "@/components/ui/Toast";
 import { IconPlus } from "@/components/icons";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
 
 // Formulário para adicionar um problema/condição à lista de problemas (spec 8.1).
 export function ProblemForm({ patientId }: { patientId: string }) {
   const [state, action, pending] = useActionState(addProblem, undefined);
   const [open, setOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open);
+  const toast = useToast();
 
   useEffect(() => {
     if (state?.ok) {
-      formRef.current?.reset();
+      panelRef.current?.reset();
       setOpen(false);
+      toast.success("Problema adicionado à lista.");
     }
-  }, [state]);
+  }, [state, toast, panelRef]);
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-outline w-full">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-outline w-full">
         <IconPlus className="h-4 w-4" /> Adicionar problema
       </button>
     );
   }
 
   return (
-    <form ref={formRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="patientId" value={patientId} />
       <div>
         <label className="label">Problema / condição</label>
@@ -42,7 +46,7 @@ export function ProblemForm({ patientId }: { patientId: string }) {
           <input name="onsetDate" type="date" className="input" />
         </div>
       </div>
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
           {pending ? "Salvando..." : "Salvar"}
@@ -57,25 +61,27 @@ export function ProblemForm({ patientId }: { patientId: string }) {
 export function MedicationForm({ patientId }: { patientId: string }) {
   const [state, action, pending] = useActionState(addMedication, undefined);
   const [open, setOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open);
+  const toast = useToast();
 
   useEffect(() => {
     if (state?.ok) {
-      formRef.current?.reset();
+      panelRef.current?.reset();
       setOpen(false);
+      toast.success("Medicação registrada.");
     }
-  }, [state]);
+  }, [state, toast, panelRef]);
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-outline w-full">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-outline w-full">
         <IconPlus className="h-4 w-4" /> Adicionar medicação
       </button>
     );
   }
 
   return (
-    <form ref={formRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="patientId" value={patientId} />
       <div>
         <label className="label">Medicação</label>
@@ -91,7 +97,7 @@ export function MedicationForm({ patientId }: { patientId: string }) {
           <input name="frequency" placeholder="8/8h" className="input" />
         </div>
       </div>
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
           {pending ? "Salvando..." : "Salvar"}
@@ -116,21 +122,26 @@ export function SafetyForm({
 }) {
   const [state, action, pending] = useActionState(updateSafety, undefined);
   const [open, setOpen] = useState(false);
+  const { triggerRef, panelRef } = useRevealFocus(open);
+  const toast = useToast();
 
   useEffect(() => {
-    if (state?.ok) setOpen(false);
-  }, [state]);
+    if (state?.ok) {
+      setOpen(false);
+      toast.success("Alergias e risco atualizados.");
+    }
+  }, [state, toast]);
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-outline">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-outline">
         Editar alergias e risco
       </button>
     );
   }
 
   return (
-    <form action={action} className="mt-3 space-y-2 rounded-xl border border-line bg-surface p-3">
+    <form ref={panelRef} action={action} className="mt-3 space-y-2 rounded-xl border border-line bg-surface p-3">
       <input type="hidden" name="patientId" value={patientId} />
       <div>
         <label className="label">Alergias conhecidas</label>
@@ -149,7 +160,7 @@ export function SafetyForm({
           <option value="other">Outro</option>
         </select>
       </div>
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
           {pending ? "Salvando..." : "Salvar"}

@@ -81,7 +81,7 @@ export default function SafetyHeader({
                 <span className="text-faint">{sexLabel[patient.sex] ?? sexLabel.unspecified}</span>
                 {patient.birthDate ? (
                   <span className="text-faint">
-                    {new Date(patient.birthDate).toLocaleDateString("pt-BR")}
+                    {new Date(patient.birthDate).toLocaleDateString("pt-BR", { timeZone: "UTC" })}
                     {age !== null ? ` (${age} anos)` : ""}
                   </span>
                 ) : (

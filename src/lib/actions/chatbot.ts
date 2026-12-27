@@ -1,10 +1,10 @@
 "use server";
 
-import { and, eq, asc } from "drizzle-orm";
+import { and, eq, ne, asc, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { chatbotFlows, chatbotNodes, chatbotFlowVersions, subscriptions } from "@/db/schema";
+import { chatbotFlows, chatbotNodes, chatbotFlowVersions, subscriptions, aiChannelAssignments } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { validateFlow, CHATBOT_ACTION_KEYS, CHANNEL_OPTIONS, type FlowNode } from "@/lib/chatbot";
@@ -43,26 +43,37 @@ export async function createFlow(formData: FormData): Promise<void> {
   await assertCap(user, AI);
   const name = String(formData.get("name") ?? "").trim() || "Novo fluxo";
   const template = String(formData.get("template") ?? "");
-  const [flow] = await db.insert(chatbotFlows).values({ companyId: user.companyId, clinicId: user.clinicId, name, status: "draft", createdBy: user.id, lastEditedBy: user.id, lastEditedByName: user.name }).returning({ id: chatbotFlows.id });
 
-  if (template === "reception") {
-    // Blocos reutilizáveis: menu de abertura + agendamento + info + humano.
-    const mk = async (kind: ChatbotNodeKind, title: string, message: string, position: number, action: string | null = null) => {
-      const [n] = await db.insert(chatbotNodes).values({ companyId: user.companyId, flowId: flow.id, kind, title, message, action, position }).returning({ id: chatbotNodes.id });
-      return n.id;
-    };
-    const agendaMsg = await mk("message", "Agendamento confirmado", "Perfeito! Um atendente confirma seu horário em instantes.", 4);
-    const agenda = await mk("action", "Ver horários", "Deixa eu verificar os horários disponíveis.", 1, "check_availability");
-    const info = await mk("message", "Horário e endereço", "Atendemos de segunda a sexta, das 8h às 18h. Rua Exemplo, 123, Centro.", 2);
-    const humano = await mk("handoff", "Falar com atendente", "Vou te passar para um atendente da recepção.", 3);
-    const start = await mk("message", "Menu inicial", "Olá! Como posso ajudar? Escolha uma opção:", 0);
-    await db.update(chatbotNodes).set({ options: [{ label: "Agendar uma consulta", targetNodeId: agenda }, { label: "Horário e endereço", targetNodeId: info }, { label: "Falar com um atendente", targetNodeId: humano }] as ChatbotOption[] }).where(eq(chatbotNodes.id, start));
-    await db.update(chatbotNodes).set({ nextNodeId: agendaMsg }).where(eq(chatbotNodes.id, agenda));
-    await db.update(chatbotFlows).set({ startNodeId: start }).where(eq(chatbotFlows.id, flow.id));
-  }
+  // Fluxo + nós do modelo + ligações numa ÚNICA transação (tudo-ou-nada, igual a
+  // createPipeline/duplicateFlow). O modelo "recepção" monta vários nós e as opções
+  // que apontam entre eles; fora de uma transação, uma falha no meio deixaria um
+  // fluxo pela metade (nó inicial sem opções, opções apontando para nós que não
+  // existem, ou o flow sem startNodeId) que abre quebrado no editor. O redirect fica
+  // FORA da transação: ele lança o sinal de controle do Next e, dentro do callback,
+  // seria lido como erro e reverteria o fluxo recém-criado.
+  const flowId = await db.transaction(async (tx) => {
+    const [flow] = await tx.insert(chatbotFlows).values({ companyId: user.companyId, clinicId: user.clinicId, name, status: "draft", createdBy: user.id, lastEditedBy: user.id, lastEditedByName: user.name }).returning({ id: chatbotFlows.id });
 
-  await logAudit(actor(user), { action: "chatbot_flow.create", targetType: "chatbot_flow", targetId: flow.id, targetLabel: name, detail: `Criou o fluxo de chatbot "${name}"${template ? " (modelo recepção)" : ""}` });
-  redirect(`/ia/chatbot/${flow.id}`);
+    if (template === "reception") {
+      // Blocos reutilizáveis: menu de abertura + agendamento + info + humano.
+      const mk = async (kind: ChatbotNodeKind, title: string, message: string, position: number, action: string | null = null) => {
+        const [n] = await tx.insert(chatbotNodes).values({ companyId: user.companyId, flowId: flow.id, kind, title, message, action, position }).returning({ id: chatbotNodes.id });
+        return n.id;
+      };
+      const agendaMsg = await mk("message", "Agendamento confirmado", "Perfeito! Um atendente confirma seu horário em instantes.", 4);
+      const agenda = await mk("action", "Ver horários", "Deixa eu verificar os horários disponíveis.", 1, "check_availability");
+      const info = await mk("message", "Horário e endereço", "Atendemos de segunda a sexta, das 8h às 18h. Rua Exemplo, 123, Centro.", 2);
+      const humano = await mk("handoff", "Falar com atendente", "Vou te passar para um atendente da recepção.", 3);
+      const start = await mk("message", "Menu inicial", "Olá! Como posso ajudar? Escolha uma opção:", 0);
+      await tx.update(chatbotNodes).set({ options: [{ label: "Agendar uma consulta", targetNodeId: agenda }, { label: "Horário e endereço", targetNodeId: info }, { label: "Falar com um atendente", targetNodeId: humano }] as ChatbotOption[] }).where(eq(chatbotNodes.id, start));
+      await tx.update(chatbotNodes).set({ nextNodeId: agendaMsg }).where(eq(chatbotNodes.id, agenda));
+      await tx.update(chatbotFlows).set({ startNodeId: start }).where(eq(chatbotFlows.id, flow.id));
+    }
+    return flow.id;
+  });
+
+  await logAudit(actor(user), { action: "chatbot_flow.create", targetType: "chatbot_flow", targetId: flowId, targetLabel: name, detail: `Criou o fluxo de chatbot "${name}"${template ? " (modelo recepção)" : ""}` });
+  redirect(`/ia/chatbot/${flowId}`);
 }
 
 export async function renameFlow(formData: FormData): Promise<void> {
@@ -105,22 +116,29 @@ export async function duplicateFlow(formData: FormData): Promise<void> {
   await assertCap(user, AI);
   const src = await loadFlow(user, String(formData.get("id") ?? ""));
   if (!src) return;
-  const [flow] = await db.insert(chatbotFlows).values({ companyId: src.companyId, clinicId: src.clinicId, name: `${src.name} (cópia)`, status: "draft", fallback: src.fallback, channels: [], createdBy: user.id, lastEditedBy: user.id, lastEditedByName: user.name }).returning({ id: chatbotFlows.id });
-  const nodes = await db.select().from(chatbotNodes).where(eq(chatbotNodes.flowId, src.id)).orderBy(asc(chatbotNodes.position));
-  // Recria nós preservando a topologia via mapa de ids antigos→novos.
-  const idMap = new Map<string, string>();
-  for (const n of nodes) {
-    const [c] = await db.insert(chatbotNodes).values({ companyId: src.companyId, flowId: flow.id, kind: n.kind, title: n.title, message: n.message, action: n.action, position: n.position }).returning({ id: chatbotNodes.id });
-    idMap.set(n.id, c.id);
-  }
-  for (const n of nodes) {
-    const newId = idMap.get(n.id)!;
-    const options = (n.options ?? []).map((o) => ({ label: o.label, targetNodeId: o.targetNodeId ? idMap.get(o.targetNodeId) ?? null : null }));
-    await db.update(chatbotNodes).set({ options, nextNodeId: n.nextNodeId ? idMap.get(n.nextNodeId) ?? null : null }).where(eq(chatbotNodes.id, newId));
-  }
-  if (src.startNodeId) await db.update(chatbotFlows).set({ startNodeId: idMap.get(src.startNodeId) ?? null }).where(eq(chatbotFlows.id, flow.id));
-  await logAudit(actor(user), { action: "chatbot_flow.duplicate", targetType: "chatbot_flow", targetId: flow.id, targetLabel: src.name, detail: `Duplicou o fluxo "${src.name}"` });
-  redirect(`/ia/chatbot/${flow.id}`);
+  // Cópia inteira (fluxo + todos os nós + religação da topologia) numa ÚNICA
+  // transação (tudo-ou-nada): fora dela, uma falha no meio do laço deixaria uma
+  // cópia com nós faltando ou opções/startNode apontando para o nada. O redirect
+  // fica FORA da transação (lança o controle do Next; dentro reverteria a cópia).
+  const flowId = await db.transaction(async (tx) => {
+    const [flow] = await tx.insert(chatbotFlows).values({ companyId: src.companyId, clinicId: src.clinicId, name: `${src.name} (cópia)`, status: "draft", fallback: src.fallback, channels: [], createdBy: user.id, lastEditedBy: user.id, lastEditedByName: user.name }).returning({ id: chatbotFlows.id });
+    const nodes = await tx.select().from(chatbotNodes).where(eq(chatbotNodes.flowId, src.id)).orderBy(asc(chatbotNodes.position));
+    // Recria nós preservando a topologia via mapa de ids antigos→novos.
+    const idMap = new Map<string, string>();
+    for (const n of nodes) {
+      const [c] = await tx.insert(chatbotNodes).values({ companyId: src.companyId, flowId: flow.id, kind: n.kind, title: n.title, message: n.message, action: n.action, position: n.position }).returning({ id: chatbotNodes.id });
+      idMap.set(n.id, c.id);
+    }
+    for (const n of nodes) {
+      const newId = idMap.get(n.id)!;
+      const options = (n.options ?? []).map((o) => ({ label: o.label, targetNodeId: o.targetNodeId ? idMap.get(o.targetNodeId) ?? null : null }));
+      await tx.update(chatbotNodes).set({ options, nextNodeId: n.nextNodeId ? idMap.get(n.nextNodeId) ?? null : null }).where(eq(chatbotNodes.id, newId));
+    }
+    if (src.startNodeId) await tx.update(chatbotFlows).set({ startNodeId: idMap.get(src.startNodeId) ?? null }).where(eq(chatbotFlows.id, flow.id));
+    return flow.id;
+  });
+  await logAudit(actor(user), { action: "chatbot_flow.duplicate", targetType: "chatbot_flow", targetId: flowId, targetLabel: src.name, detail: `Duplicou o fluxo "${src.name}"` });
+  redirect(`/ia/chatbot/${flowId}`);
 }
 
 export async function pauseFlow(formData: FormData): Promise<void> {
@@ -128,7 +146,16 @@ export async function pauseFlow(formData: FormData): Promise<void> {
   await assertCap(user, AI);
   const f = await loadFlow(user, String(formData.get("id") ?? ""));
   if (!f) return;
-  await db.update(chatbotFlows).set({ status: "paused", updatedAt: new Date() }).where(eq(chatbotFlows.id, f.id));
+  // Transicao condicionada a uma MUDANCA real de status (ne "paused" + RETURNING): o
+  // status lido e anterior a escrita. Sem o gate, um duplo clique em "Pausar" - ou
+  // pausar um fluxo ja arquivado (archiveFlow ja deixa status="paused") - gravava uma
+  // trilha "Pausou o fluxo" falsa sem nada mudar. So o vencedor da transicao audita.
+  const paused = await db
+    .update(chatbotFlows)
+    .set({ status: "paused", updatedAt: new Date() })
+    .where(and(eq(chatbotFlows.id, f.id), ne(chatbotFlows.status, "paused")))
+    .returning({ id: chatbotFlows.id });
+  if (!paused[0]) { revalidateFlow(f.id); return; }
   await logAudit(actor(user), { action: "chatbot_flow.pause", targetType: "chatbot_flow", targetId: f.id, targetLabel: f.name, detail: `Pausou o fluxo "${f.name}"` });
   revalidateFlow(f.id);
 }
@@ -138,7 +165,34 @@ export async function resumeFlow(formData: FormData): Promise<void> {
   await assertCap(user, AI);
   const f = await loadFlow(user, String(formData.get("id") ?? ""));
   if (!f) return;
-  await db.update(chatbotFlows).set({ status: f.publishedVersion > 0 ? "published" : "draft", updatedAt: new Date() }).where(eq(chatbotFlows.id, f.id));
+  if (f.archivedAt) return; // arquivar é terminal: retomar não ressuscita um fluxo arquivado
+  // Retomar = tirar da pausa: vai para "publicado" se já houve publicação (volta ao
+  // ar), senão volta a "rascunho". Condicionado a estar REALMENTE pausado (eq status
+  // "paused" + isNull(archivedAt) + RETURNING), espelhando o gate de pauseFlow: sem ele,
+  // um duplo clique — ou retomar um fluxo que já não estava pausado — fazia uma escrita
+  // à toa e gravaria uma trilha "Retomou o fluxo" falsa sem nada mudar. O perdedor casa
+  // 0 linhas e sai sem auditar. O isNull(archivedAt) na escrita fecha a janela entre o
+  // load e o update (um arquivamento concorrente não pode ser "retomado").
+  const status: "published" | "draft" = f.publishedVersion > 0 ? "published" : "draft";
+  const resumed = await db
+    .update(chatbotFlows)
+    .set({ status, updatedAt: new Date() })
+    .where(and(eq(chatbotFlows.id, f.id), eq(chatbotFlows.status, "paused"), isNull(chatbotFlows.archivedAt)))
+    .returning({ id: chatbotFlows.id });
+  if (!resumed[0]) { revalidateFlow(f.id); return; }
+  // Retomar um fluxo é tão auditável quanto pausá-lo (simetria com pauseFlow): a
+  // trilha precisa registrar quando um fluxo voltou a atender. A mensagem diz se ele
+  // voltou AO AR ou apenas a rascunho, para a trilha não sugerir que um rascunho atende.
+  await logAudit(actor(user), {
+    action: "chatbot_flow.resume",
+    targetType: "chatbot_flow",
+    targetId: f.id,
+    targetLabel: f.name,
+    detail:
+      status === "published"
+        ? `Retomou o fluxo "${f.name}" (voltou ao ar)`
+        : `Retomou o fluxo "${f.name}" (continua como rascunho, ainda não atende)`,
+  });
   revalidateFlow(f.id);
 }
 
@@ -147,8 +201,41 @@ export async function archiveFlow(formData: FormData): Promise<void> {
   await assertCap(user, AI);
   const f = await loadFlow(user, String(formData.get("id") ?? ""));
   if (!f) return;
-  await db.update(chatbotFlows).set({ status: "paused", archivedAt: new Date(), channels: [], updatedAt: new Date() }).where(eq(chatbotFlows.id, f.id));
-  await logAudit(actor(user), { action: "chatbot_flow.archive", targetType: "chatbot_flow", targetId: f.id, targetLabel: f.name, detail: `Arquivou o fluxo "${f.name}"` });
+  // Arquivar tira o fluxo de atividade; se ele estava atribuído a um canal em modo
+  // "menu_chatbot", deixar a atribuição apontando para um fluxo arquivado (que não
+  // roda) é um estado incoerente que silenciosamente para de atender — a mesma
+  // classe que deleteFlow e archiveAgent já tratam. Devolve qualquer janela
+  // (comercial / fora do horário) que usava este fluxo ao modo "unassigned" (cai
+  // para a fila humana, a lacuna fica à vista em /ia/canais), na MESMA transação
+  // do arquivamento para não deixar um estado parcial.
+  //
+  // Arquivamento condicionado a AINDA não estar arquivado (isNull(archivedAt) +
+  // RETURNING), espelhando o archiveAgent (INC685): o archivedAt lido no loadFlow é
+  // anterior à escrita. Sem o gate, um 2o "Arquivar" (duplo clique) sobrescrevia o
+  // archivedAt com um carimbo mais recente E gravava uma 2a trilha "Arquivou o fluxo"
+  // para uma única ação. Só o 1o arquivamento reseta os canais e audita; o 2o vê 0
+  // linhas e desiste (os resets de canal já seriam no-ops, nenhum canal ainda aponta
+  // para o fluxo arquivado).
+  const archived = await db.transaction(async (tx) => {
+    const done = await tx
+      .update(chatbotFlows)
+      .set({ status: "paused", archivedAt: new Date(), channels: [], updatedAt: new Date() })
+      .where(and(eq(chatbotFlows.id, f.id), isNull(chatbotFlows.archivedAt)))
+      .returning({ id: chatbotFlows.id });
+    if (done.length === 0) return false;
+    await tx
+      .update(aiChannelAssignments)
+      .set({ businessMode: "unassigned", businessFlowId: null, updatedBy: user.id, updatedAt: new Date() })
+      .where(and(eq(aiChannelAssignments.companyId, f.companyId), eq(aiChannelAssignments.businessFlowId, f.id)));
+    await tx
+      .update(aiChannelAssignments)
+      .set({ afterMode: "unassigned", afterFlowId: null, updatedBy: user.id, updatedAt: new Date() })
+      .where(and(eq(aiChannelAssignments.companyId, f.companyId), eq(aiChannelAssignments.afterFlowId, f.id)));
+    return true;
+  });
+  if (archived) {
+    await logAudit(actor(user), { action: "chatbot_flow.archive", targetType: "chatbot_flow", targetId: f.id, targetLabel: f.name, detail: `Arquivou o fluxo "${f.name}"` });
+  }
   redirect("/ia/chatbot");
 }
 
@@ -157,7 +244,22 @@ export async function deleteFlow(formData: FormData): Promise<void> {
   await assertCap(user, AI);
   const f = await loadFlow(user, String(formData.get("id") ?? ""));
   if (!f) return;
-  await db.delete(chatbotFlows).where(eq(chatbotFlows.id, f.id));
+  // Se o fluxo estava atribuído a um canal, a FK (set null) zera só o flowId e
+  // deixaria o canal em modo "menu_chatbot" SEM fluxo — um estado incoerente que
+  // silenciosamente para de atender. Antes de excluir, devolve qualquer slot
+  // (horário comercial / fora do horário) que apontava para este fluxo ao modo
+  // "unassigned", para a configuração do canal ficar coerente.
+  await db.transaction(async (tx) => {
+    await tx
+      .update(aiChannelAssignments)
+      .set({ businessMode: "unassigned", businessFlowId: null, updatedBy: user.id, updatedAt: new Date() })
+      .where(and(eq(aiChannelAssignments.companyId, f.companyId), eq(aiChannelAssignments.businessFlowId, f.id)));
+    await tx
+      .update(aiChannelAssignments)
+      .set({ afterMode: "unassigned", afterFlowId: null, updatedBy: user.id, updatedAt: new Date() })
+      .where(and(eq(aiChannelAssignments.companyId, f.companyId), eq(aiChannelAssignments.afterFlowId, f.id)));
+    await tx.delete(chatbotFlows).where(eq(chatbotFlows.id, f.id));
+  });
   await logAudit(actor(user), { action: "chatbot_flow.delete", targetType: "chatbot_flow", targetId: f.id, targetLabel: f.name, detail: `Excluiu o fluxo "${f.name}"` });
   redirect("/ia/chatbot");
 }
@@ -252,12 +354,23 @@ export async function publishFlow(formData: FormData): Promise<void> {
   await assertCap(user, AI);
   const f = await loadFlow(user, String(formData.get("id") ?? ""));
   if (!f) return;
+  if (f.archivedAt) return; // arquivar é terminal: não republica um fluxo arquivado (ressuscitaria como atribuível ao canal)
   const nodes = await flowNodes(user, f.id);
   const plan = await companyPlan(user.companyId);
   if (validateFlow({ startNodeId: f.startNodeId, fallback: f.fallback }, nodes, plan).length > 0) return;
-  const version = f.publishedVersion + 1;
-  await db.insert(chatbotFlowVersions).values({ companyId: f.companyId, flowId: f.id, version, snapshot: { flow: { name: f.name, fallback: f.fallback, channels: f.channels, startNodeId: f.startNodeId }, nodes }, note: version === 1 ? "Primeira publicação" : "Publicação de alteração", publishedBy: user.id, publishedByName: user.name });
-  await db.update(chatbotFlows).set({ status: "published", publishedVersion: version, hasUnpublishedChanges: false, updatedAt: new Date() }).where(eq(chatbotFlows.id, f.id));
+  // Serializa publicações concorrentes do MESMO fluxo (advisory lock por fluxo):
+  // version = publishedVersion+1 era read-then-insert sem trava e o índice
+  // (flow_id, version) NÃO é único — dois cliques em "Publicar" gravavam DUAS
+  // entradas com o mesmo número; e snapshot + ponteiro ficavam fora de transação
+  // (falha no meio = versão órfã). Mesmo padrão do publishAgent (INC453).
+  const version = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`chatbot-flow-version:${f.id}`}, 0))`);
+    const [cur] = await tx.select({ publishedVersion: chatbotFlows.publishedVersion }).from(chatbotFlows).where(eq(chatbotFlows.id, f.id)).limit(1);
+    const v = (cur?.publishedVersion ?? f.publishedVersion) + 1;
+    await tx.insert(chatbotFlowVersions).values({ companyId: f.companyId, flowId: f.id, version: v, snapshot: { flow: { name: f.name, fallback: f.fallback, channels: f.channels, startNodeId: f.startNodeId }, nodes }, note: v === 1 ? "Primeira publicação" : "Publicação de alteração", publishedBy: user.id, publishedByName: user.name });
+    await tx.update(chatbotFlows).set({ status: "published", publishedVersion: v, hasUnpublishedChanges: false, updatedAt: new Date() }).where(eq(chatbotFlows.id, f.id));
+    return v;
+  });
   await logAudit(actor(user), { action: "chatbot_flow.publish", targetType: "chatbot_flow", targetId: f.id, targetLabel: f.name, detail: `Publicou o fluxo "${f.name}" (versão ${version})` });
   revalidateFlow(f.id);
 }
@@ -268,26 +381,59 @@ export async function rollbackFlow(formData: FormData): Promise<void> {
   const f = await loadFlow(user, String(formData.get("id") ?? ""));
   const version = parseInt(String(formData.get("version") ?? ""), 10);
   if (!f || !Number.isFinite(version)) return;
+  if (f.archivedAt) return; // arquivar é terminal: rollback re-publica, não ressuscita um fluxo arquivado
   const vRows = await db.select().from(chatbotFlowVersions).where(and(eq(chatbotFlowVersions.flowId, f.id), eq(chatbotFlowVersions.version, version))).limit(1);
   const snap = vRows[0]?.snapshot as { flow?: Record<string, unknown>; nodes?: FlowNode[] } | undefined;
   if (!snap?.nodes) return;
-  // Recria os nós do snapshot (mapa de ids) e aponta o início.
-  await db.delete(chatbotNodes).where(eq(chatbotNodes.flowId, f.id));
-  const idMap = new Map<string, string>();
-  let pos = 0;
-  for (const n of snap.nodes) {
-    const [c] = await db.insert(chatbotNodes).values({ companyId: f.companyId, flowId: f.id, kind: n.kind, title: n.title, message: n.message, action: n.action, position: pos++ }).returning({ id: chatbotNodes.id });
-    idMap.set(n.id, c.id);
+  // Reverter RE-PUBLICA o fluxo (status "published", vira o que atende ao vivo),
+  // então precisa passar na mesma validação que publishFlow exige (início
+  // definido, nós alcançáveis, sem beco sem saída, dentro do plano). Sem isto,
+  // reverter para uma versão publicada antes das travas (ou sob um plano que
+  // caiu) reativava um fluxo quebrado que o produto se recusa a publicar. O
+  // grafo do snapshot é autoconsistente (ids originais), dá pra validar antes de
+  // recriar os nós. A página já esconde o botão nesses casos; guarda de servidor.
+  {
+    const plan = await companyPlan(user.companyId);
+    const snapFlow = { startNodeId: (snap.flow?.startNodeId as string | null) ?? null, fallback: String(snap.flow?.fallback ?? "") };
+    if (validateFlow(snapFlow, snap.nodes, plan).length > 0) return;
   }
-  for (const n of snap.nodes) {
-    const newId = idMap.get(n.id)!;
-    const options = (n.options ?? []).map((o) => ({ label: o.label, targetNodeId: o.targetNodeId ? idMap.get(o.targetNodeId) ?? null : null }));
-    await db.update(chatbotNodes).set({ options, nextNodeId: n.nextNodeId ? idMap.get(n.nextNodeId) ?? null : null }).where(eq(chatbotNodes.id, newId));
-  }
+  // Recria os nós do snapshot (mapa de ids) e aponta o início — TUDO numa só
+  // transação sob advisory lock por fluxo. Antes, apagar todos os nós e recriá-los
+  // eram passos soltos: uma leitura concorrente (ou o runtime) podia pegar o fluxo
+  // com o grafo pela metade/zerado; e o número de versão colidia com um publish
+  // concorrente (índice (flow_id, version) não é único). Sob a trava, relê
+  // publishedVersion já comitado e tudo vira junto. Mesmo padrão do publishFlow.
+  const snapNodes = snap.nodes;
   const snapStart = snap.flow?.startNodeId as string | undefined;
-  const nextVersion = f.publishedVersion + 1;
-  await db.update(chatbotFlows).set({ startNodeId: snapStart ? idMap.get(snapStart) ?? null : null, status: "published", publishedVersion: nextVersion, hasUnpublishedChanges: false, updatedAt: new Date() }).where(eq(chatbotFlows.id, f.id));
-  await db.insert(chatbotFlowVersions).values({ companyId: f.companyId, flowId: f.id, version: nextVersion, snapshot: { ...snap, rolledBackFrom: version }, note: `Rollback para a versão ${version}`, publishedBy: user.id, publishedByName: user.name });
+  // Reverter precisa restaurar TAMBÉM os metadados do fluxo que o snapshot
+  // congelou (nome, fallback, canais), não só o nó inicial e os nós. O runtime do
+  // chatbot lê fallback e a ligação de canais da LINHA VIVA (não de um snapshot por
+  // mensagem, diferente do agente de IA), então deixá-los sem reverter fazia o
+  // rollback "restaurar a versão N" mas manter o fallback e os canais ATUAIS — o
+  // fluxo revertido seguia atendendo nos canais errados / com o fallback errado.
+  // Paridade com o que o publishFlow congela e com o updateFlowMeta grava.
+  const snapName = typeof snap.flow?.name === "string" && snap.flow.name.trim() ? (snap.flow.name as string) : f.name;
+  const snapFallback = snap.flow?.fallback === "ai" || snap.flow?.fallback === "human" ? (snap.flow.fallback as string) : f.fallback;
+  const snapChannels = Array.isArray(snap.flow?.channels) ? (snap.flow.channels as string[]).filter((c) => CHANNEL_OPTIONS.includes(c as (typeof CHANNEL_OPTIONS)[number])) : f.channels;
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`chatbot-flow-version:${f.id}`}, 0))`);
+    await tx.delete(chatbotNodes).where(eq(chatbotNodes.flowId, f.id));
+    const idMap = new Map<string, string>();
+    let pos = 0;
+    for (const n of snapNodes) {
+      const [c] = await tx.insert(chatbotNodes).values({ companyId: f.companyId, flowId: f.id, kind: n.kind, title: n.title, message: n.message, action: n.action, position: pos++ }).returning({ id: chatbotNodes.id });
+      idMap.set(n.id, c.id);
+    }
+    for (const n of snapNodes) {
+      const newId = idMap.get(n.id)!;
+      const options = (n.options ?? []).map((o) => ({ label: o.label, targetNodeId: o.targetNodeId ? idMap.get(o.targetNodeId) ?? null : null }));
+      await tx.update(chatbotNodes).set({ options, nextNodeId: n.nextNodeId ? idMap.get(n.nextNodeId) ?? null : null }).where(eq(chatbotNodes.id, newId));
+    }
+    const [cur] = await tx.select({ publishedVersion: chatbotFlows.publishedVersion }).from(chatbotFlows).where(eq(chatbotFlows.id, f.id)).limit(1);
+    const nextVersion = (cur?.publishedVersion ?? f.publishedVersion) + 1;
+    await tx.update(chatbotFlows).set({ name: snapName, fallback: snapFallback, channels: snapChannels, startNodeId: snapStart ? idMap.get(snapStart) ?? null : null, status: "published", publishedVersion: nextVersion, hasUnpublishedChanges: false, updatedAt: new Date() }).where(eq(chatbotFlows.id, f.id));
+    await tx.insert(chatbotFlowVersions).values({ companyId: f.companyId, flowId: f.id, version: nextVersion, snapshot: { ...snap, rolledBackFrom: version }, note: `Rollback para a versão ${version}`, publishedBy: user.id, publishedByName: user.name });
+  });
   await logAudit(actor(user), { action: "chatbot_flow.rollback", targetType: "chatbot_flow", targetId: f.id, targetLabel: f.name, detail: `Reverteu o fluxo "${f.name}" para a versão ${version}` });
   revalidateFlow(f.id);
 }

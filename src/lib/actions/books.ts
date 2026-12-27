@@ -1,22 +1,31 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne, isNull, isNotNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { payables, settlements, payments, paymentEvents, clinics } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter, assertClinicInScope } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
-import { brl } from "@/lib/format";
+import { brl, parseAmountCents } from "@/lib/format";
 import { advanceByRecurrence } from "@/lib/books";
 import type { CurrentUser } from "@/lib/auth";
 
 const BOOKS = "finance.books" as const;
 
-function parseAmountCents(raw: string): number {
-  return Math.round(parseFloat(String(raw).replace(/\./g, "").replace(",", ".")) * 100);
-}
+// dueDate/nextRunDate/settledAt são colunas `date` do Postgres, que REJEITA uma
+// data impossível ('2026-02-30'::date estoura). O shape \d{4}-\d{2}-\d{2} não basta:
+// precisa ser uma data de calendário real, senão o insert cai no 500 (as ações aqui
+// retornam void, não dá para mostrar erro). Valida por round-trip em UTC (mesmo
+// critério de clinical isCalendarDate / custom-fields / import normDate); impossível
+// vira null, tratado como "sem data" pelos chamadores (como já acontecia com shape
+// inválido).
 function isoOrNull(raw: string): string | null {
-  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!m) return null;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return raw;
 }
 
 // Resolve a clínica do lançamento: a do usuário quando fixa; senão a informada,
@@ -77,7 +86,16 @@ export async function markPayablePaid(formData: FormData): Promise<void> {
   const rows = await db.select({ id: payables.id, status: payables.status, amountCents: payables.amountCents }).from(payables).where(and(eq(payables.id, id), tenantFilter(user, payables.companyId, payables.clinicId))).limit(1);
   const p = rows[0];
   if (!p || p.status !== "open") return;
-  await db.update(payables).set({ status: "paid", paidAt: new Date(), updatedAt: new Date() }).where(eq(payables.id, id));
+  // Escrita condicionada ao estado lido (RETURNING): se a conta foi cancelada entre
+  // a leitura e a escrita (ex.: noutra aba), NÃO a marca como paga — registrar
+  // pagamento sobre uma conta cancelada é inconsistência financeira. Só audita se
+  // esta chamada efetivamente pagou.
+  const paid = await db
+    .update(payables)
+    .set({ status: "paid", paidAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(payables.id, id), eq(payables.status, "open")))
+    .returning({ id: payables.id });
+  if (!paid[0]) return;
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payable.paid", targetType: "payable", targetId: id, detail: `Pagou uma conta de ${brl(p.amountCents)}` });
   revalidateBooks();
 }
@@ -90,7 +108,16 @@ export async function cancelPayable(formData: FormData): Promise<void> {
   if (!reason) return;
   const rows = await db.select({ id: payables.id, status: payables.status }).from(payables).where(and(eq(payables.id, id), tenantFilter(user, payables.companyId, payables.clinicId))).limit(1);
   if (!rows[0] || rows[0].status === "canceled") return;
-  await db.update(payables).set({ status: "canceled", statusReason: reason, updatedAt: new Date() }).where(eq(payables.id, id));
+  // Cancelar uma conta recorrente encerra a série: zera a próxima execução para
+  // não continuar gerando instâncias de uma conta que foi cancelada. Condicionado
+  // ao estado (RETURNING): não cancela (nem re-audita) uma conta já cancelada em
+  // paralelo; só o primeiro cancelamento vence.
+  const canceled = await db
+    .update(payables)
+    .set({ status: "canceled", statusReason: reason, nextRunDate: null, updatedAt: new Date() })
+    .where(and(eq(payables.id, id), ne(payables.status, "canceled")))
+    .returning({ id: payables.id });
+  if (!canceled[0]) return;
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payable.cancel", targetType: "payable", targetId: id, detail: `Cancelou uma conta: ${reason}` });
   revalidateBooks();
 }
@@ -103,23 +130,44 @@ export async function generateNextPayable(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const rows = await db.select().from(payables).where(and(eq(payables.id, id), tenantFilter(user, payables.companyId, payables.clinicId))).limit(1);
   const src = rows[0];
-  if (!src || src.recurrence === "none" || !src.nextRunDate) return;
+  // Uma conta cancelada não gera mais ocorrências (rede de segurança para linhas
+  // já canceladas antes de a próxima execução passar a ser zerada no cancelamento).
+  if (!src || src.recurrence === "none" || !src.nextRunDate || src.status === "canceled") return;
 
   const dueDate = src.nextRunDate;
-  await db.insert(payables).values({
-    companyId: src.companyId,
-    clinicId: src.clinicId,
-    category: src.category,
-    supplier: src.supplier,
-    description: src.description,
-    amountCents: src.amountCents,
-    dueDate,
-    recurrence: src.recurrence,
-    nextRunDate: advanceByRecurrence(dueDate, src.recurrence),
-    createdBy: user.id,
+  // A instância gerada é uma conta AVULSA (recurrence "none", sem nextRunDate): a
+  // recorrência mora só na conta de origem (a âncora da série), que avança sua
+  // própria nextRunDate abaixo. Se a instância herdasse recurrence+nextRunDate, ela
+  // também viraria uma geradora (o botão "Gerar próxima" aparece para toda conta
+  // com recurrence!=none e nextRunDate) e a série se duplicaria a cada clique.
+  //
+  // CLAIM atômico contra duplo-clique/execução concorrente: antes era
+  // ler→inserir→avançar (check-then-act); dois cliques liam a MESMA nextRunDate e
+  // cada um inseria uma instância (conta duplicada para o mesmo vencimento). Agora
+  // o avanço da origem é condicionado a nextRunDate AINDA ser dueDate (RETURNING);
+  // só quem de fato avançou insere a instância. O perdedor sai sem inserir nada.
+  const generated = await db.transaction(async (tx) => {
+    const claimed = await tx
+      .update(payables)
+      .set({ nextRunDate: advanceByRecurrence(dueDate, src.recurrence), updatedAt: new Date() })
+      .where(and(eq(payables.id, id), eq(payables.nextRunDate, dueDate)))
+      .returning({ id: payables.id });
+    if (claimed.length === 0) return false;
+    await tx.insert(payables).values({
+      companyId: src.companyId,
+      clinicId: src.clinicId,
+      category: src.category,
+      supplier: src.supplier,
+      description: src.description,
+      amountCents: src.amountCents,
+      dueDate,
+      recurrence: "none",
+      nextRunDate: null,
+      createdBy: user.id,
+    });
+    return true;
   });
-  // A origem avança sua própria próxima execução para não regerar a mesma data.
-  await db.update(payables).set({ nextRunDate: advanceByRecurrence(dueDate, src.recurrence), updatedAt: new Date() }).where(eq(payables.id, id));
+  if (!generated) return;
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payable.recur_next", targetType: "payable", targetId: id, detail: `Gerou a próxima instância recorrente (venc. ${dueDate})` });
   revalidateBooks();
 }
@@ -166,11 +214,32 @@ export async function reconcilePayment(formData: FormData): Promise<void> {
   const paymentId = String(formData.get("paymentId") ?? "");
   const settlementId = String(formData.get("settlementId") ?? "");
   if (!paymentId || !settlementId) return;
-  // Pagamento pago, no escopo, e repasse da mesma empresa.
+  // Pagamento pago, no escopo, e repasse no MESMO escopo do usuário. O pagamento já
+  // passa por tenantFilter (empresa + clínica, para quem é preso a uma clínica), mas
+  // o repasse só checava a empresa — assimetria de escopo: um financeiro preso à
+  // clínica A podia vincular o pagamento da clínica A a um repasse da clínica B (mesma
+  // empresa) via POST forjado, cruzando a fronteira de clínica e contaminando o total
+  // conciliado do repasse de outra unidade. tenantFilter alinha os dois lados: o dono
+  // (sem clínica) concilia em toda a empresa; o usuário de clínica, só na sua.
   const payRows = await db.select({ id: payments.id, status: payments.status, amountCents: payments.amountCents }).from(payments).where(and(eq(payments.id, paymentId), tenantFilter(user, payments.companyId, payments.clinicId))).limit(1);
-  const setRows = await db.select({ id: settlements.id }).from(settlements).where(and(eq(settlements.id, settlementId), eq(settlements.companyId, user.companyId))).limit(1);
+  const setRows = await db.select({ id: settlements.id }).from(settlements).where(and(eq(settlements.id, settlementId), tenantFilter(user, settlements.companyId, settlements.clinicId))).limit(1);
   if (!payRows[0] || payRows[0].status !== "paid" || !setRows[0]) return;
-  await db.update(payments).set({ settlementId }).where(eq(payments.id, paymentId));
+  // Vínculo atômico condicionado a AINDA estar SEM repasse (settlementId IS NULL) +
+  // RETURNING. A UI só oferece conciliar pagamentos não conciliados (e "desfazer"
+  // para os já vinculados), então esta é a rede de segurança para um POST
+  // direto/repetido: sem ela, (a) um duplo-clique gravava um 2o paymentEvent
+  // "reconciled" e auditava de novo (o "ruído de reconciliação") e (b) um POST
+  // forjado movia o pagamento de um repasse para OUTRO em silêncio, sem rastro —
+  // para trocar de repasse é preciso desfazer primeiro (unreconcilePayment).
+  const linked = await db
+    .update(payments)
+    .set({ settlementId })
+    .where(and(eq(payments.id, paymentId), isNull(payments.settlementId)))
+    .returning({ id: payments.id });
+  if (!linked[0]) {
+    revalidateBooks();
+    return;
+  }
   await db.insert(paymentEvents).values({ companyId: user.companyId, paymentId, type: "reconciled", label: "Conciliado com repasse", detail: `Vinculado ao repasse do provedor`, actorId: user.id, actorName: user.name });
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.reconcile", targetType: "payment", targetId: paymentId, detail: `Conciliou um pagamento de ${brl(payRows[0].amountCents)} a um repasse` });
   revalidateBooks();
@@ -181,10 +250,26 @@ export async function unreconcilePayment(formData: FormData): Promise<void> {
   const user = await requireUser();
   await assertCap(user, BOOKS);
   const paymentId = String(formData.get("paymentId") ?? "");
-  const rows = await db.select({ id: payments.id }).from(payments).where(and(eq(payments.id, paymentId), tenantFilter(user, payments.companyId, payments.clinicId))).limit(1);
+  const rows = await db.select({ id: payments.id, amountCents: payments.amountCents }).from(payments).where(and(eq(payments.id, paymentId), tenantFilter(user, payments.companyId, payments.clinicId))).limit(1);
   if (!rows[0]) return;
-  await db.update(payments).set({ settlementId: null }).where(eq(payments.id, paymentId));
-  await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.unreconcile", targetType: "payment", targetId: paymentId, detail: "Desfez a conciliação de um pagamento" });
+  // Desvínculo atômico condicionado a AINDA ter repasse (settlementId IS NOT NULL) +
+  // RETURNING: desfazer sobre um pagamento SEM conciliação (ou um duplo-clique) não
+  // deve gravar auditoria/evento falsos de "desfez" sem nada ter mudado. E, espelhando
+  // o reconcilePayment (que grava um paymentEvent ao vincular), o desfazer passa a
+  // registrar o evento na linha do tempo — sem ele, o histórico do pagamento mostrava
+  // "Conciliado com repasse" e nunca o desfazer. Usa o tipo genérico "note" (não há
+  // valor de enum "unreconciled" e criá-lo exigiria DDL na base viva).
+  const unlinked = await db
+    .update(payments)
+    .set({ settlementId: null })
+    .where(and(eq(payments.id, paymentId), isNotNull(payments.settlementId)))
+    .returning({ id: payments.id });
+  if (!unlinked[0]) {
+    revalidateBooks();
+    return;
+  }
+  await db.insert(paymentEvents).values({ companyId: user.companyId, paymentId, type: "note", label: "Conciliação desfeita", detail: "Desvinculado do repasse do provedor", actorId: user.id, actorName: user.name });
+  await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.unreconcile", targetType: "payment", targetId: paymentId, detail: `Desfez a conciliação de um pagamento de ${brl(rows[0].amountCents)}` });
   revalidateBooks();
 }
 

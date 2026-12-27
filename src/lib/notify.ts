@@ -6,8 +6,16 @@
 // passa pelo mesmo despacho, mas só entrega quando houver provedor provisionado.
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { notifications, notificationPrefs, users } from "@/db/schema";
+import { notifications, notificationPrefs, users, roles, type Role } from "@/db/schema";
 import { notifEvent, isCriticalFor, type NotifPref } from "@/lib/notifications";
+import {
+  ALL_CAPABILITIES,
+  defaultCapabilitiesFor,
+  sanitizeCapabilities,
+  isCapability,
+  hasCap,
+  type Capability,
+} from "@/lib/rbac";
 
 export type EmitInput = {
   userId: string;
@@ -86,4 +94,64 @@ export async function emitNotification(input: EmitInput): Promise<void> {
 // um envio que não aconteceu.
 async function dispatchEmail(_input: EmitInput): Promise<void> {
   return;
+}
+
+// Resolve o conjunto efetivo de permissões de um usuário — gêmeo de
+// resolveCapabilities (auth.ts): owner tem tudo; um papel personalizado vale
+// exatamente sua lista (sanitizada); senão a matriz padrão do papel-base. Vive
+// aqui para o leque de destinatários não depender do módulo de sessão.
+function effectiveCaps(role: Role, customCaps: string[] | null): Capability[] {
+  if (role === "owner") return ALL_CAPABILITIES;
+  if (customCaps) return sanitizeCapabilities(customCaps);
+  return defaultCapabilitiesFor(role);
+}
+
+export type FanoutInput = Omit<EmitInput, "userId"> & { companyId: string };
+
+// Entrega um aviso a TODA pessoa ativa da empresa cuja permissão EFETIVA inclui a
+// capability registrada do evento. É a entrega dos eventos de audiência por papel
+// (appointment_request / payment_received / dispute): a capability declarada no
+// catálogo (notifications.ts) É a audiência. Escopo de unidade: quem não tem
+// unidade (visão de empresa, ex. dono) sempre recebe; quem tem unidade só recebe
+// quando o evento é da sua unidade. Cada destinatário passa pelo emitNotification
+// idempotente (o índice único inclui o userId, então a mesma dedupeKey vale por
+// pessoa). Nunca lança: o aviso é efeito colateral.
+export async function emitNotificationByCap(input: FanoutInput): Promise<void> {
+  try {
+    const ev = notifEvent(input.event);
+    const cap = ev?.cap;
+    // Um evento sem capability declarada não tem audiência por papel definida —
+    // nada a fazer aqui (evita um leque para a empresa inteira por engano).
+    if (!cap || !isCapability(cap)) return;
+    const rows = await db
+      .select({
+        id: users.id,
+        role: users.role,
+        clinicId: users.clinicId,
+        customRoleId: users.customRoleId,
+        customCaps: roles.capabilities,
+      })
+      .from(users)
+      .leftJoin(roles, eq(users.customRoleId, roles.id))
+      .where(and(eq(users.companyId, input.companyId), eq(users.active, true)));
+    for (const u of rows) {
+      if (input.clinicId && u.clinicId && u.clinicId !== input.clinicId) continue;
+      const customCaps = u.customRoleId && u.customCaps ? u.customCaps : null;
+      if (!hasCap(effectiveCaps(u.role, customCaps), cap)) continue;
+      await emitNotification({
+        userId: u.id,
+        companyId: input.companyId,
+        clinicId: input.clinicId ?? null,
+        event: input.event,
+        title: input.title,
+        body: input.body ?? null,
+        href: input.href ?? null,
+        entityType: input.entityType ?? null,
+        entityId: input.entityId ?? null,
+        dedupeKey: input.dedupeKey,
+      });
+    }
+  } catch {
+    // Silencioso de propósito: o aviso é um efeito colateral, não a operação.
+  }
 }

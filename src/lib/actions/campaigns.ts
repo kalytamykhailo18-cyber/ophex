@@ -4,7 +4,7 @@
 // modelo aprovado (regra da Meta para mensagem fora da janela de 24h). E-mail usa
 // assunto + corpo. O disparo materializa os destinatários e começa a enviar já
 // (o restante segue no tick do motor), sempre excluindo quem se descadastrou.
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
@@ -12,8 +12,11 @@ import { campaigns, segments, whatsappTemplates } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { isEmptyDef, sanitizeDef } from "@/lib/segments";
 import { processCampaigns } from "@/lib/automation/campaigns";
+import { parseSaoPauloLocal } from "@/lib/tz";
 
 const CAP = "automations.view" as const;
+// Teto de agendamento (§5.2), igual ao da mensagem agendada da caixa de entrada.
+const MAX_SCHEDULE_DAYS = 60;
 
 export async function createAndSendCampaign(formData: FormData): Promise<void> {
   const user = await requireUser();
@@ -26,6 +29,23 @@ export async function createAndSendCampaign(formData: FormData): Promise<void> {
   const subject = String(formData.get("subject") ?? "").trim() || null;
   const body = String(formData.get("body") ?? "").trim();
   if (!name || !segmentId) return;
+
+  // Agendamento opcional (§5.2): o motor (processCampaigns) já dispara a campanha
+  // quando `scheduledAt` chega; aqui só gravamos como "scheduled" em vez de enviar
+  // na hora. Precisa ser no futuro e no máximo 60 dias à frente — se vier um valor
+  // inválido, abortamos em vez de disparar na hora (não transformamos um
+  // agendamento pretendido num envio imediato por engano).
+  const scheduledRaw = String(formData.get("scheduledAt") ?? "").trim();
+  let scheduledAt: Date | null = null;
+  if (scheduledRaw) {
+    // O <input datetime-local> manda "YYYY-MM-DDTHH:MM" sem fuso: interpreta no
+    // fuso da clínica (Brasília), senão new Date() no servidor (UTC) trataria
+    // "14:00" como 14:00Z = 11:00 BRT e a campanha dispararia 3h antes.
+    const d = parseSaoPauloLocal(scheduledRaw);
+    const now = Date.now();
+    if (!d || d.getTime() <= now || d.getTime() > now + MAX_SCHEDULE_DAYS * 24 * 3600 * 1000) return;
+    scheduledAt = d;
+  }
 
   // Público precisa existir, ser do inquilino e ter critérios.
   const [seg] = await db
@@ -65,17 +85,21 @@ export async function createAndSendCampaign(formData: FormData): Promise<void> {
       body,
       segmentId: seg.id,
       segmentSnapshot: def as Record<string, unknown>,
-      status: "sending",
-      startedAt: new Date(),
+      status: scheduledAt ? "scheduled" : "sending",
+      scheduledAt,
+      startedAt: scheduledAt ? null : new Date(),
       createdBy: user.id,
     })
     .returning({ id: campaigns.id });
 
-  // Começa a enviar já (melhor esforço); o tick do motor continua o que sobrar.
-  try {
-    await processCampaigns(new Date());
-  } catch {
-    // silencioso: o tick do cron retoma o envio.
+  // Envio imediato: começa a enviar já (melhor esforço) e o tick do motor continua
+  // o que sobrar. Agendada: não dispara agora — o tick a captura quando a hora chega.
+  if (!scheduledAt) {
+    try {
+      await processCampaigns(new Date());
+    } catch {
+      // silencioso: o tick do cron retoma o envio.
+    }
   }
 
   revalidatePath("/campanhas");
@@ -87,10 +111,17 @@ export async function cancelCampaign(formData: FormData): Promise<void> {
   await assertCap(user, CAP);
   const id = String(formData.get("id") ?? "").trim();
   if (!id) return;
-  // Só cancela o que ainda não terminou; preserva o histórico do que já saiu.
+  // Cancela o que ainda não terminou: uma AGENDADA (nada sai) ou uma EM ENVIO
+  // (interrompe os disparos restantes; quem já recebeu não é afetado). Antes só
+  // "scheduled" era cancelável, então uma campanha grande, que fica "sending" por
+  // vários ticks do motor, não tinha como ser parada — um disparo errado para uma
+  // lista grande seguia até o fim. O motor (processCampaigns) respeita este estado:
+  // ao reivindicar relê o status e pula o que foi cancelado, e a escrita final de
+  // "sent" é condicionada a "sending", então não ressuscita uma cancelada.
   await db
     .update(campaigns)
     .set({ status: "canceled", finishedAt: new Date() })
-    .where(and(eq(campaigns.id, id), eq(campaigns.companyId, user.companyId), eq(campaigns.status, "scheduled")));
+    .where(and(eq(campaigns.id, id), eq(campaigns.companyId, user.companyId), inArray(campaigns.status, ["scheduled", "sending"])));
   revalidatePath("/campanhas");
+  revalidatePath(`/campanhas/${id}`);
 }

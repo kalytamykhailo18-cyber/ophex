@@ -13,6 +13,7 @@ import {
   platformSupportNotes,
 } from "@/db/schema";
 import { isPlan, PLANS, type PlanId } from "@/lib/billing";
+import { likeContains } from "@/lib/sql-like";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -118,7 +119,7 @@ export async function searchTenants(query: string): Promise<SupportSearchRow[]> 
     .select({ id: companies.id, name: companies.name, plan: subscriptions.plan, status: subscriptions.status })
     .from(companies)
     .leftJoin(subscriptions, eq(subscriptions.companyId, companies.id))
-    .where(q ? ilike(companies.name, `%${q}%`) : sql`true`)
+    .where(q ? ilike(companies.name, likeContains(q)) : sql`true`)
     .orderBy(companies.name)
     .limit(20);
   return rows.map((r) => ({

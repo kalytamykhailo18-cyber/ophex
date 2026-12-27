@@ -7,6 +7,7 @@ import { createCollection } from "@/lib/actions/knowledge";
 import { sourceStatusLabel, sourceStatusBadge, sourceTypeLabel, sourceIsActive } from "@/lib/knowledge";
 import { PLANS, type PlanId } from "@/lib/billing";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { IconSparkles, IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Base de conhecimento" };
@@ -40,7 +41,7 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
 
   return (
     <div>
-      <PageHeader title="Base de conhecimento" subtitle="As informações reais da clínica que a IA usa para responder. Atualize sem depender de programador.">
+      <PageHeader backHref="/ia" backLabel="Inteligência" title="Base de conhecimento" subtitle="As informações reais da clínica que a IA usa para responder. Atualize sem depender de programador.">
         <Link href="/ia" className="btn btn-outline">Visão geral</Link>
       </PageHeader>
 
@@ -60,19 +61,30 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
           <h2 className="section-title mb-2">Resultados para “{query}”</h2>
           {matches.length === 0 ? <p className="text-sm text-faint">Nenhuma fonte corresponde.</p> : (
             <ul className="space-y-1 text-sm">
-              {matches.map((m) => (
-                <li key={m.id} className="flex items-center justify-between gap-2 border-b border-line pb-1 last:border-0">
-                  <span className="text-ink">{m.title} <span className="text-xs text-faint">· {sourceTypeLabel[m.type]} · {colName.get(m.collectionId) ?? "—"}</span></span>
-                  <Link href={`/ia/conhecimento/${m.collectionId}`} className="text-xs text-brand hover:underline">abrir</Link>
-                </li>
-              ))}
+              {matches.map((m) => {
+                // Um acerto numa fonte não-ativa (em processamento, desatualizada,
+                // com falha ou desativada) engana: a IA ainda NÃO responde com ela.
+                // Mostramos o status para o acerto não passar por "a IA já sabe".
+                const active = sourceIsActive(m.status, m.enabled);
+                return (
+                  <li key={m.id} className="flex items-center justify-between gap-2 border-b border-line pb-1 last:border-0">
+                    <span className="min-w-0 text-ink">
+                      {m.title}{" "}
+                      <span className="text-xs text-faint">· {sourceTypeLabel[m.type]} · {colName.get(m.collectionId) ?? "—"}</span>{" "}
+                      <span className={`badge ${active ? "badge-success" : sourceStatusBadge[m.status] ?? "badge-muted"}`} data-source-status>{!m.enabled && m.status === "ready" ? "Desativada" : sourceStatusLabel[m.status]}</span>
+                      {!active ? <span className="ml-1 text-xs text-warn" data-source-inactive-hint>a IA ainda não usa</span> : null}
+                    </span>
+                    <Link href={`/ia/conhecimento/${m.collectionId}`} className="link shrink-0 text-xs">abrir</Link>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
       ) : null}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <div className="space-y-3 lg:col-span-2">
+        <div className="stagger-cards space-y-3 lg:col-span-2">
           {collections.length === 0 ? (
             <div className="empty">
               <IconSparkles className="mx-auto h-8 w-8 text-accent" />
@@ -82,10 +94,10 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
           ) : collections.map((c) => {
             const n = byCollection.get(c.id) ?? { total: 0, ready: 0 };
             return (
-              <div key={c.id} className="card card-pad">
+              <div key={c.id} className="card card-pad group transition-colors hover:border-brand-100">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <Link href={`/ia/conhecimento/${c.id}`} className="font-medium text-ink hover:underline">{c.name}</Link>
+                    <Link href={`/ia/conhecimento/${c.id}`} className="font-medium text-brand underline decoration-brand/30 decoration-1 underline-offset-2 transition-colors group-hover:decoration-brand">{c.name}</Link>
                     {c.description ? <p className="mt-0.5 text-xs text-faint">{c.description}</p> : null}
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-faint">
                       <span>{n.total} fontes</span>
@@ -111,7 +123,7 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
                 <option value="tenant">Toda a empresa (todos os agentes)</option>
               </select>
             </div>
-            <button className="btn btn-sm btn-primary w-full">Criar coleção</button>
+            <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Criando...">Criar coleção</SubmitButton>
           </form>
         </div>
       </div>

@@ -3,6 +3,7 @@ import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { integrations, waConversations, waMessages, patients, clinics } from "@/db/schema";
 import { resolveInboundAssignment } from "@/lib/assignment-server";
+import { withContactLock, type ContactTx } from "@/lib/inbox/contact-lock";
 
 // Fase 7 §1.2 — E-mail (Gmail) no mesmo inbox. A conta Google da clínica recebe;
 // um push/poll entrega o e-mail a /api/webhooks/gmail/<webhookToken>. No DEV o
@@ -34,13 +35,22 @@ async function clinicForCompany(companyId: string): Promise<string> {
   return rows[0].id;
 }
 
-const norm = (e: string | null | undefined) => (e ?? "").trim().toLowerCase();
+// Extrai o endereço cru de um cabeçalho From ("Nome <user@x.com>" → "user@x.com")
+// antes de normalizar. Sem isto, um From com nome de exibição (o formato comum do
+// Gmail) não casava com patients.email (sempre criava lead novo), amarrava a
+// conversa pelo cabeçalho inteiro (threading quebrado por variação de nome) e
+// gravava o cabeçalho completo em patients.email. Idempotente num e-mail já cru.
+const norm = (e: string | null | undefined) => {
+  const raw = (e ?? "").trim();
+  const m = raw.match(/<([^>]+)>/);
+  return (m ? m[1] : raw).trim().toLowerCase();
+};
 
 // Casa o e-mail com um contato (paciente) existente da empresa; senão null.
-async function matchPatientByEmail(companyId: string, email: string) {
+async function matchPatientByEmail(companyId: string, email: string, exec: ContactTx | typeof db = db) {
   const want = norm(email);
   if (!want) return null;
-  const rows = await db
+  const rows = await exec
     .select({ id: patients.id, name: patients.name, email: patients.email })
     .from(patients)
     .where(and(eq(patients.companyId, companyId), isNotNull(patients.email), sql`lower(${patients.email}) = ${want}`))
@@ -69,49 +79,60 @@ export async function handleEmailPayload(conn: EmailConnection, payload: EmailPa
   for (const m of batch) {
     const from = norm(m.from);
     if (!from) continue;
+    // Idempotência (entrega/poll at-least-once): um re-poll do mailbox reentrega o
+    // mesmo e-mail; o Message-Id (RFC 5322) é único. Se já há uma mensagem de
+    // ENTRADA com esse id nesta empresa, a reentrega é um no-op (não duplica o inbox).
+    if (m.messageId) {
+      const dup = await db
+        .select({ id: waMessages.id })
+        .from(waMessages)
+        .where(and(eq(waMessages.companyId, conn.companyId), eq(waMessages.providerMessageId, m.messageId), eq(waMessages.direction, "in")))
+        .limit(1);
+      if (dup[0]) continue;
+    }
     const subject = (m.subject ?? "").trim();
     const text = (m.text ?? "").trim();
     const body = subject ? `Assunto: ${subject}\n\n${text}` : text;
     const now = new Date();
 
-    const existing = await db
-      .select()
-      .from(waConversations)
-      .where(
-        and(
-          eq(waConversations.companyId, conn.companyId),
-          eq(waConversations.platform, "email"),
-          eq(waConversations.externalId, from),
-        ),
-      )
-      .limit(1);
-
-    let conversationId: string;
-    if (existing[0]) {
-      conversationId = existing[0].id;
-      await db
-        .update(waConversations)
-        .set({ lastMessageAt: now, unread: true, status: "open" })
-        .where(eq(waConversations.id, conversationId));
-    } else {
+    // Resolve a conversa + o lead sob o advisory lock por (empresa, e-mail): dois
+    // e-mails concorrentes do MESMO remetente novo não criam dois leads nem duas
+    // conversas. Só o re-check + os inserts ficam no lock; a mensagem e o CAPI
+    // (efeito externo) ficam fora.
+    const resolved = await withContactLock(conn.companyId, `email:${from}`, async (tx) => {
+      const existing = await tx
+        .select()
+        .from(waConversations)
+        .where(
+          and(
+            eq(waConversations.companyId, conn.companyId),
+            eq(waConversations.platform, "email"),
+            eq(waConversations.externalId, from),
+          ),
+        )
+        .limit(1);
+      if (existing[0]) {
+        await tx
+          .update(waConversations)
+          .set({ lastMessageAt: now, unread: true, status: "open", snoozedUntil: null })
+          .where(eq(waConversations.id, existing[0].id));
+        return { conversationId: existing[0].id, isNew: false, newLeadId: null as string | null };
+      }
       // Casa com um paciente existente pelo e-mail (§1.3) ou cria um lead.
-      const pat = await matchPatientByEmail(conn.companyId, from);
+      const pat = await matchPatientByEmail(conn.companyId, from, tx);
       let patientId = pat?.id ?? null;
+      let newLeadId: string | null = null;
       const contactName = pat?.name ?? (m.fromName?.trim() || from);
       if (!patientId) {
-        const [created] = await db
+        const [created] = await tx
           .insert(patients)
           .values({ companyId: conn.companyId, clinicId, name: contactName, email: from, stage: "lead", source: "E-mail" })
           .returning({ id: patients.id });
         patientId = created.id;
-        // Fase 7 §1.5: um lead novo vindo de e-mail é uma conversão Lead (CAPI).
-        try {
-          const { enqueueCapiEvent } = await import("@/lib/marketing/capi");
-          await enqueueCapiEvent(conn.companyId, { eventName: "Lead", patientId, sourceType: "contact", sourceId: patientId });
-        } catch { /* silencioso */ }
+        newLeadId = created.id;
       }
       const routed = await resolveInboundAssignment(conn.companyId, clinicInfo, { businessTeamId: null, afterTeamId: null });
-      const [conv] = await db
+      const [conv] = await tx
         .insert(waConversations)
         .values({
           companyId: conn.companyId,
@@ -128,22 +149,41 @@ export async function handleEmailPayload(conn: EmailConnection, payload: EmailPa
           unread: true,
         })
         .returning({ id: waConversations.id });
-      conversationId = conv.id;
+      return { conversationId: conv.id, isNew: true, newLeadId };
+    });
+    const conversationId = resolved.conversationId;
+    // Fase 7 §1.5: um lead novo vindo de e-mail é uma conversão Lead (CAPI).
+    // Fora do lock (efeito externo); só quando o lead nasceu agora.
+    if (resolved.newLeadId) {
+      try {
+        const { enqueueCapiEvent } = await import("@/lib/marketing/capi");
+        await enqueueCapiEvent(conn.companyId, { eventName: "Lead", patientId: resolved.newLeadId, sourceType: "contact", sourceId: resolved.newLeadId });
+      } catch { /* silencioso */ }
     }
 
-    await db.insert(waMessages).values({
-      companyId: conn.companyId,
-      conversationId,
-      channelId: null,
-      direction: "in",
-      kind: "text",
-      body,
-      mediaUrl: null,
-      mediaType: null,
-      fileName: null,
-      providerMessageId: m.messageId ?? null,
-      status: "delivered",
-    });
+    // Claim atômico de idempotência (mesmo do WhatsApp/INC292): a checagem de
+    // messageId acima só blinda a reentrega SEQUENCIAL; numa concorrente as duas
+    // inseririam o e-mail. onConflictDoNothing contra o índice único parcial do
+    // inbound; a reentrega perdedora (sem linha) é no-op. Sem isso, o índice
+    // lançaria violação de unicidade na 2a entrega concorrente.
+    const inserted = await db
+      .insert(waMessages)
+      .values({
+        companyId: conn.companyId,
+        conversationId,
+        channelId: null,
+        direction: "in",
+        kind: "text",
+        body,
+        mediaUrl: null,
+        mediaType: null,
+        fileName: null,
+        providerMessageId: m.messageId ?? null,
+        status: "delivered",
+      })
+      .onConflictDoNothing({ target: [waMessages.companyId, waMessages.providerMessageId], where: sql`direction = 'in' AND provider_message_id IS NOT NULL` })
+      .returning({ id: waMessages.id });
+    if (inserted.length === 0) continue;
     messages++;
   }
 

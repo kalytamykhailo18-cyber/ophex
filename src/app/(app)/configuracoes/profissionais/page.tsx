@@ -4,13 +4,16 @@ import { and, asc, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
 import { users, services, serviceProfessionals, availabilityRules, appointments } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { saoPauloWallNow } from "@/lib/tz";
 import PageHeader from "@/components/PageHeader";
 import { ProfessionalForm, ProfessionalDeactivate } from "@/components/configuracoes/ProfessionalForms";
 import { reactivateProfessional } from "@/lib/actions/professionals";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Profissionais" };
 
-export default async function ProfissionaisPage() {
+export default async function ProfissionaisPage({ searchParams }: { searchParams: Promise<{ err?: string }> }) {
+  const { err } = await searchParams;
   const user = await requireUser();
   await requireCap(user, "agenda.view");
   // Gestão de profissionais é owner/admin (spec 14.7).
@@ -41,7 +44,7 @@ export default async function ProfissionaisPage() {
     db
       .select({ doctorId: appointments.doctorId, status: appointments.status })
       .from(appointments)
-      .where(and(gte(appointments.startsAt, new Date()), tenantFilter(user, appointments.companyId, appointments.clinicId))),
+      .where(and(gte(appointments.startsAt, saoPauloWallNow()), tenantFilter(user, appointments.companyId, appointments.clinicId))),
   ]);
 
   const servicesByDoctor = new Map<string, string[]>();
@@ -61,9 +64,21 @@ export default async function ProfissionaisPage() {
 
   return (
     <div>
-      <PageHeader title="Profissionais" subtitle="Quem atende, o que realizam e como aparecem na agenda.">
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Profissionais" subtitle="Quem atende, o que realizam e como aparecem na agenda.">
         <Link href="/configuracoes/usuarios" className="btn btn-outline">Adicionar pela Equipe</Link>
       </PageHeader>
+
+      {err === "limite" ? (
+        <div role="alert" data-reactivate-error className="anim-pop card card-pad mb-5 border-danger/40 bg-danger/5 text-sm text-danger">
+          Limite de usuários do plano atingido. Para reativar este profissional, desative outro usuário ativo ou faça upgrade do plano.
+        </div>
+      ) : null}
+
+      {err === "conflito" ? (
+        <div role="alert" data-reassign-conflict className="anim-pop card card-pad mb-5 border-danger/40 bg-danger/5 text-sm text-danger">
+          Não foi possível reatribuir as consultas: ao menos uma conflita com a agenda do profissional de destino (horário ocupado, bloqueado ou fora da agenda dele). Escolha outro profissional de destino, ajuste a agenda dele, ou use a opção de cancelar as consultas. O profissional segue ativo.
+        </div>
+      ) : null}
 
       {doctors.length === 0 ? (
         <p className="card card-pad text-sm text-muted">
@@ -105,7 +120,7 @@ export default async function ProfissionaisPage() {
                     ) : (
                       <form action={reactivateProfessional} className="inline">
                         <input type="hidden" name="doctorId" value={d.id} />
-                        <button type="submit" className="btn btn-sm btn-ghost">Reativar</button>
+                        <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Reativando...">Reativar</SubmitButton>
                       </form>
                     )}
                   </div>

@@ -5,6 +5,7 @@ import { canOp } from "@/lib/platform/rbac";
 import { getOperationalStatus, searchTenants, getTenantSupportView, type Incident } from "@/lib/platform/support-server";
 import { addSupportNote, openSupportAccessFromConsole } from "@/lib/platform/support-actions";
 import { PLANS, subStatusLabel, subStatusBadge } from "@/lib/billing";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Suporte e operação — Ophex" };
 
@@ -97,7 +98,7 @@ export default async function SuportePage({ searchParams }: { searchParams: Prom
         <form method="get" className="flex flex-wrap items-center gap-2">
           {sp.tenant && <input type="hidden" name="tenant" value={sp.tenant} />}
           <input type="search" name="q" defaultValue={q} placeholder="Nome da clínica" className="input input-sm max-w-xs" aria-label="Buscar inquilino" />
-          <button type="submit" className="btn btn-sm btn-outline">Buscar</button>
+          <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Buscando...">Buscar</SubmitButton>
         </form>
         {q && (
           results.length === 0 ? (
@@ -158,7 +159,7 @@ export default async function SuportePage({ searchParams }: { searchParams: Prom
               <p className="text-xs text-muted">Exige um motivo, fica registrado e auditado. Não expõe conteúdo de prontuários.</p>
               <input type="hidden" name="id" value={tenant.id} />
               <textarea name="reason" rows={2} placeholder="Motivo do acesso" className="textarea w-full" aria-label="Motivo do acesso" />
-              <button type="submit" className="btn btn-sm btn-outline">Registrar acesso</button>
+              <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Registrando...">Registrar acesso</SubmitButton>
             </form>
 
             <form action={addSupportNote} className="space-y-2" data-note-form>
@@ -166,7 +167,7 @@ export default async function SuportePage({ searchParams }: { searchParams: Prom
               <p className="text-xs text-muted">O que foi feito, combinados e próximos passos. Metadados do atendimento, não conteúdo clínico.</p>
               <input type="hidden" name="id" value={tenant.id} />
               <textarea name="body" rows={2} placeholder="Escreva a nota" className="textarea w-full" aria-label="Nota de suporte" />
-              <button type="submit" className="btn btn-sm btn-primary">Salvar nota</button>
+              <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar nota</SubmitButton>
             </form>
           </div>
 

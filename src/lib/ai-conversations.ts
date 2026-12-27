@@ -2,6 +2,7 @@
 // Rótulos/badges de desfecho e as agregações da visão geral (taxa de handoff,
 // principais motivos de handoff, perguntas sem resposta). Nada aqui lê banco.
 import type { AiConversationOutcome, AiUsageChannel } from "@/db/schema";
+import { saoPauloMonthStart, saoPauloDayStart } from "@/lib/tz";
 
 export const OUTCOME_ORDER: AiConversationOutcome[] = [
   "booked",
@@ -110,4 +111,32 @@ export function isOutcome(v: string | undefined): v is AiConversationOutcome {
 }
 export function isChannel(v: string | undefined): v is AiUsageChannel {
   return v === "whatsapp" || v === "instagram" || v === "email";
+}
+
+// Períodos de análise, compartilhados pela lista e pela exportação (para o CSV
+// sair do mesmo recorte que está na tela). "month" = mês corrente, "prev" = mês
+// anterior (com limite superior), "7d" = últimos 7 dias.
+export const CONV_PERIODS = ["month", "prev", "7d"] as const;
+export type ConvPeriod = (typeof CONV_PERIODS)[number];
+export function isConvPeriod(v: unknown): v is ConvPeriod {
+  return typeof v === "string" && (CONV_PERIODS as readonly string[]).includes(v);
+}
+export const CONV_PERIOD_LABEL: Record<ConvPeriod, string> = {
+  month: "Este mês",
+  prev: "Mês passado",
+  "7d": "Últimos 7 dias",
+};
+export function convPeriodRange(p: ConvPeriod, now = new Date()): { start: Date; end: Date | null } {
+  // Fronteiras no fuso da clínica (Brasília), não no do servidor (UTC): senão
+  // "Este mês"/"Mês passado" e a janela de 7 dias ficavam ~3h defasados perto da
+  // virada, divergindo do resto dos relatórios (reports-server bucketiza em SP).
+  const thisMonth = saoPauloMonthStart(now);
+  if (p === "prev") {
+    const prevMonth = saoPauloMonthStart(new Date(thisMonth.getTime() - 1));
+    return { start: prevMonth, end: thisMonth };
+  }
+  if (p === "7d") {
+    return { start: saoPauloDayStart(new Date(now.getTime() - 7 * 86400000)), end: null };
+  }
+  return { start: thisMonth, end: null };
 }

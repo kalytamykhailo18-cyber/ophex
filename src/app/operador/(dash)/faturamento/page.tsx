@@ -7,6 +7,7 @@ import { INVOICE_LABEL, INVOICE_BADGE, dunningLabel } from "@/lib/platform/billi
 import { recordFailedPayment, resolveDunning } from "@/lib/platform/billing-actions";
 import { PLANS } from "@/lib/billing";
 import { brl } from "@/lib/format";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Faturamento — Ophex" };
 
@@ -14,7 +15,7 @@ function pct(n: number): string {
   return `${(n * 100).toFixed(0)}%`;
 }
 function fmtDate(d: Date | null): string {
-  return d ? d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" }) : "—";
+  return d ? d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Sao_Paulo" }) : "—";
 }
 
 export default async function FaturamentoPage() {
@@ -53,8 +54,8 @@ export default async function FaturamentoPage() {
                   <div className="text-xs text-faint">{d.plan ? PLANS[d.plan].name : "—"} · {brl(d.netCents)}/mês · {dunningLabel(d.dunningStage)} · desde {fmtDate(d.pastDueSince)}</div>
                 </div>
                 <div className="flex shrink-0 gap-1.5">
-                  <form action={recordFailedPayment}><input type="hidden" name="companyId" value={d.companyId} /><button type="submit" className="btn btn-xs btn-danger-ghost">Avançar cobrança</button></form>
-                  <form action={resolveDunning}><input type="hidden" name="companyId" value={d.companyId} /><button type="submit" className="btn btn-xs btn-outline">Resolver</button></form>
+                  <form action={recordFailedPayment}><input type="hidden" name="companyId" value={d.companyId} /><SubmitButton className="btn btn-xs btn-danger-ghost" pendingLabel="Avançando...">Avançar cobrança</SubmitButton></form>
+                  <form action={resolveDunning}><input type="hidden" name="companyId" value={d.companyId} /><SubmitButton className="btn btn-xs btn-outline" pendingLabel="Resolvendo...">Resolver</SubmitButton></form>
                 </div>
               </li>
             ))}

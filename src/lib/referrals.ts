@@ -9,7 +9,7 @@ export function isClinicalRole(role: string): boolean {
   return CLINICAL_ROLES.has(role);
 }
 
-export type ReferralStatus = "sent" | "accepted" | "completed" | "declined" | "returned";
+export type ReferralStatus = "sent" | "accepted" | "completed" | "declined" | "returned" | "cancelled";
 export type ReferralType = "internal" | "external";
 
 export const REFERRAL_STATUS_LABEL: Record<ReferralStatus, string> = {
@@ -18,6 +18,7 @@ export const REFERRAL_STATUS_LABEL: Record<ReferralStatus, string> = {
   completed: "Concluído",
   declined: "Recusado",
   returned: "Devolvido",
+  cancelled: "Cancelado",
 };
 
 export const REFERRAL_STATUS_BADGE: Record<ReferralStatus, string> = {
@@ -26,6 +27,7 @@ export const REFERRAL_STATUS_BADGE: Record<ReferralStatus, string> = {
   completed: "badge-success",
   declined: "badge-danger",
   returned: "badge-danger",
+  cancelled: "badge-muted",
 };
 
 export function referralStatusLabel(s: string): string {

@@ -30,8 +30,8 @@ export async function GET(req: Request) {
     `Referência: ${inv.id}`,
     `Valor: ${brl(inv.amountCents)}`,
     `Situação: ${statusLabel[inv.status] ?? inv.status}`,
-    `Emitida em: ${inv.issuedAt.toLocaleString("pt-BR")}`,
-    inv.paidAt ? `Paga em: ${inv.paidAt.toLocaleString("pt-BR")}` : "",
+    `Emitida em: ${inv.issuedAt.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`,
+    inv.paidAt ? `Paga em: ${inv.paidAt.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : "",
     inv.periodStart && inv.periodEnd ? `Período: ${inv.periodStart} a ${inv.periodEnd}` : "",
     "",
     "Cobrança da assinatura Ophex (via Stripe). Documento gerado pelo sistema.",
@@ -41,6 +41,6 @@ export async function GET(req: Request) {
 
   return new Response(lines.join("\r\n"), {
     status: 200,
-    headers: { "Content-Type": "text/plain; charset=utf-8", "Content-Disposition": `attachment; filename="fatura-${inv.id.slice(0, 8)}.txt"` },
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": `attachment; filename="fatura-${inv.id.slice(0, 8)}.txt"` },
   });
 }

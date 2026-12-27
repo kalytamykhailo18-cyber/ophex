@@ -35,17 +35,26 @@ import {
   canManageTeamTasks,
 } from "@/lib/tasks";
 import PageHeader from "@/components/PageHeader";
+import ConfirmFormButton from "@/components/ui/ConfirmFormButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { IconCheck, IconClock, IconX } from "@/components/icons";
 
 export const metadata = { title: "Tarefa" };
 
-const fmtDateTime = (d: Date | null) => (d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "medium", timeStyle: "short" }) : "—");
-// Valor para <input type="datetime-local"> no fuso local.
+const fmtDateTime = (d: Date | null) => (d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "medium", timeStyle: "short", timeZone: "America/Sao_Paulo" }) : "—");
+// Formata um instante como "YYYY-MM-DDTHH:MM" no fuso da clínica (Brasília) para
+// o <input datetime-local>. Roda no servidor (UTC), então usa partes em SP — não
+// os getters locais — senão o campo viria ~3h deslocado e o round-trip com
+// parseDue (que lê como SP) ficaria errado.
 function toLocalInput(d: Date | null): string {
   if (!d) return "";
-  const x = new Date(d);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}T${pad(x.getHours())}:${pad(x.getMinutes())}`;
+  const p: Record<string, string> = {};
+  for (const part of new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(d))) {
+    if (part.type !== "literal") p[part.type] = part.value;
+  }
+  const hour = p.hour === "24" ? "00" : p.hour;
+  return `${p.year}-${p.month}-${p.day}T${hour}:${p.minute}`;
 }
 
 export default async function TarefaDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -99,11 +108,11 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
   const done = t.status === "done";
   const isWatching = watcherIds.has(user.id);
   const checklistDone = checklist.filter((c) => c.done).length;
+  const checklistOpen = checklist.length - checklistDone;
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title={t.title} subtitle={`${taskTypeLabel[t.type]} · criada por ${row.creatorName ?? t.sourceLabel ?? taskSourceLabel[t.source]}`}>
-        <Link href="/tarefas" className="btn btn-outline">Voltar</Link>
+      <PageHeader backHref="/tarefas" backLabel="Voltar" title={t.title} subtitle={`${taskTypeLabel[t.type]} · criada por ${row.creatorName ?? t.sourceLabel ?? taskSourceLabel[t.source]}`}>
       </PageHeader>
 
       {/* Banner de estado */}
@@ -129,17 +138,33 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
             <span className={`badge ${taskStatusBadge[t.status]}`}>{taskStatusLabel[t.status]}</span>
             {!done ? (
               <>
-                <form action={completeTask}><input type="hidden" name="id" value={t.id} /><button className="btn btn-sm btn-primary"><IconCheck className="h-4 w-4" /> Concluir</button></form>
-                {t.status === "todo" ? (
-                  <form action={setTaskStatus}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="status" value="doing" /><button className="btn btn-sm btn-outline">Iniciar</button></form>
+                {checklistOpen > 0 ? (
+                  <ConfirmSubmitButton
+                    action={completeTask}
+                    fields={{ id: t.id }}
+                    triggerLabel={<><IconCheck className="h-4 w-4" /> Concluir</>}
+                    triggerClassName="btn btn-sm btn-primary"
+                    triggerProps={{ "data-complete-task": "yes" }}
+                    danger={false}
+                    title="Concluir com itens em aberto?"
+                    description={<>Ainda {checklistOpen === 1 ? "há 1 item" : `há ${checklistOpen} itens`} do checklist {checklistOpen === 1 ? "em aberto" : "em aberto"} ({checklistDone}/{checklist.length} concluídos). Você pode concluir assim mesmo, mas confira se nada ficou pendente.</>}
+                    confirmLabel="Concluir mesmo assim"
+                    cancelLabel="Voltar"
+                    successMessage="Tarefa concluída."
+                  />
                 ) : (
-                  <form action={setTaskStatus}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="status" value="todo" /><button className="btn btn-sm btn-ghost">Voltar p/ a fazer</button></form>
+                  <form action={completeTask}><input type="hidden" name="id" value={t.id} /><SubmitButton className="btn btn-sm btn-primary" pendingLabel="Concluindo..."><IconCheck className="h-4 w-4" /> Concluir</SubmitButton></form>
+                )}
+                {t.status === "todo" ? (
+                  <form action={setTaskStatus}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="status" value="doing" /><SubmitButton className="btn btn-sm btn-outline">Iniciar</SubmitButton></form>
+                ) : (
+                  <form action={setTaskStatus}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="status" value="todo" /><SubmitButton className="btn btn-sm btn-ghost">Voltar p/ a fazer</SubmitButton></form>
                 )}
               </>
             ) : (
-              <form action={reopenTask}><input type="hidden" name="id" value={t.id} /><button className="btn btn-sm btn-outline">Reabrir</button></form>
+              <form action={reopenTask}><input type="hidden" name="id" value={t.id} /><SubmitButton className="btn btn-sm btn-outline">Reabrir</SubmitButton></form>
             )}
-            <form action={toggleWatch}><input type="hidden" name="taskId" value={t.id} /><button className="btn btn-sm btn-ghost">{isWatching ? "Deixar de acompanhar" : "Acompanhar"}</button></form>
+            <form action={toggleWatch}><input type="hidden" name="taskId" value={t.id} /><SubmitButton className="btn btn-sm btn-ghost">{isWatching ? "Deixar de acompanhar" : "Acompanhar"}</SubmitButton></form>
           </div>
 
           {/* Editor */}
@@ -162,7 +187,7 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
                 </select>
               </div>
             </div>
-            <button type="submit" className="btn btn-sm btn-primary">Salvar detalhes</button>
+            <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar detalhes</SubmitButton>
           </form>
 
           {/* Checklist */}
@@ -182,7 +207,7 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
                       </button>
                       <span className={c.done ? "text-sm text-faint line-through" : "text-sm text-ink"}>{c.label}</span>
                     </form>
-                    <form action={deleteChecklistItem}><input type="hidden" name="itemId" value={c.id} /><button className="text-faint hover:text-danger" aria-label="Remover item"><IconX className="h-4 w-4" /></button></form>
+                    <form action={deleteChecklistItem}><input type="hidden" name="itemId" value={c.id} /><SubmitButton className="text-faint hover:text-danger" pendingLabel="" aria-label="Remover item"><IconX className="h-4 w-4" /></SubmitButton></form>
                   </li>
                 ))}
               </ul>
@@ -190,7 +215,7 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
             <form action={addChecklistItem} className="flex items-center gap-2">
               <input type="hidden" name="taskId" value={t.id} />
               <input name="label" required className="input input-sm flex-1" placeholder="Novo item do checklist" />
-              <button className="btn btn-sm btn-outline">Adicionar</button>
+              <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Adicionando...">Adicionar</SubmitButton>
             </form>
           </div>
 
@@ -210,7 +235,7 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
             <form action={addComment} className="space-y-2">
               <input type="hidden" name="taskId" value={t.id} />
               <textarea name="body" required rows={2} className="input" placeholder="Escreva um comentário. Use @nome para marcar um colega como observador." />
-              <button className="btn btn-sm btn-primary">Comentar</button>
+              <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Enviando...">Comentar</SubmitButton>
             </form>
           </div>
         </div>
@@ -225,7 +250,7 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
               <select name="priority" defaultValue={t.priority} className="select">
                 {Object.entries(taskPriorityLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
-              <button className="btn btn-sm btn-outline">Definir</button>
+              <SubmitButton className="btn btn-sm btn-outline">Definir</SubmitButton>
             </div>
             <span className={`badge ${taskPriorityBadge[t.priority]}`}>{taskPriorityLabel[t.priority]}</span>
           </form>
@@ -236,15 +261,19 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
               <label className="label">Prazo</label>
               <input type="hidden" name="id" value={t.id} />
               <input name="dueAt" type="datetime-local" defaultValue={toLocalInput(t.dueAt)} className="input" />
-              <button className="btn btn-sm btn-outline w-full">Salvar prazo</button>
+              <SubmitButton className="btn btn-sm btn-outline w-full" pendingLabel="Salvando...">Salvar prazo</SubmitButton>
               {t.dueAt ? <p className={`text-xs ${overdue ? "font-semibold text-danger" : "text-faint"}`}><IconClock className="mr-0.5 inline h-3 w-3" />{dueLabel(t.dueAt, now)}</p> : null}
             </form>
             {!done ? (
               <form action={snoozeTask} className="space-y-2 border-t border-line pt-3">
                 <label className="label">Adiar (soneca)</label>
                 <input type="hidden" name="id" value={t.id} />
-                <input name="until" type="datetime-local" required className="input" />
-                <button className="btn btn-sm btn-ghost w-full">Adiar</button>
+                {/* min=agora: adiar para o passado não adiaria nada (snoozedUntil
+                    <= agora já conta como não adiada) e geraria um "adiada até ..."
+                    enganoso. A validação nativa evita o engano antes de enviar. */}
+                <input name="until" type="datetime-local" required min={toLocalInput(new Date())} className="input" data-snooze-until />
+                <input name="reason" type="text" maxLength={200} placeholder="Motivo (opcional, fica no histórico)" className="input" data-snooze-reason />
+                <SubmitButton className="btn btn-sm btn-ghost w-full" pendingLabel="Adiando...">Adiar</SubmitButton>
               </form>
             ) : null}
           </div>
@@ -260,11 +289,11 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
                   <option value="">Sem responsável</option>
                   {teammates.map((m) => <option key={m.id} value={m.id}>{m.id === user.id ? `${m.name} (eu)` : m.name}</option>)}
                 </select>
-                <button className="btn btn-sm btn-outline">Atribuir</button>
+                <SubmitButton className="btn btn-sm btn-outline">Atribuir</SubmitButton>
               </form>
             ) : (
               t.assigneeId !== user.id ? (
-                <form action={assignTask}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="assigneeId" value={user.id} /><button className="btn btn-sm btn-ghost">Assumir</button></form>
+                <form action={assignTask}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="assigneeId" value={user.id} /><SubmitButton className="btn btn-sm btn-ghost">Assumir</SubmitButton></form>
               ) : null
             )}
           </div>
@@ -308,10 +337,17 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
 
           {/* Excluir (gestão ou criador) */}
           {manage || t.createdBy === user.id ? (
-            <form action={deleteTask} className="card card-pad">
-              <input type="hidden" name="id" value={t.id} />
-              <button className="btn btn-sm btn-danger-ghost w-full">Excluir tarefa</button>
-            </form>
+            <div className="card card-pad">
+              <ConfirmFormButton
+                action={deleteTask}
+                fields={{ id: t.id }}
+                triggerLabel="Excluir tarefa"
+                triggerClassName="btn btn-sm btn-danger-ghost w-full"
+                title="Excluir esta tarefa?"
+                description={<>A tarefa <strong>{t.title}</strong> será removida com seu checklist, comentários e histórico. Esta ação não pode ser desfeita.</>}
+                confirmLabel="Excluir tarefa"
+              />
+            </div>
           ) : null}
         </div>
       </div>

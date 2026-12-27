@@ -16,6 +16,8 @@ import { hashPassword, createSession } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
 import { DEFAULT_SYSTEM_STAGES } from "@/lib/pipelines";
 import { PLANS } from "@/lib/billing";
+import { rateLimit, clientIp } from "@/lib/rate-limit";
+import { headers } from "next/headers";
 
 export type SignupState = { error?: string } | undefined;
 
@@ -27,6 +29,15 @@ const signupSchema = z.object({
 });
 
 export async function signupAction(_prev: SignupState, formData: FormData): Promise<SignupState> {
+  // Cadastro é público e sem login: cada chamada aceita cria uma empresa, uma
+  // clínica, um usuário dono e uma assinatura em teste. Sem teto por IP, um
+  // script criaria contas em massa (lixo no banco, abuso do trial). Limite baixo
+  // (criar conta é raro e intencional): 5 tentativas por 10 min por IP, antes de
+  // qualquer trabalho. O índice único de e-mail já barra duplicidade de conta.
+  const ip = clientIp(await headers());
+  const rl = rateLimit(`signup:${ip}`, 5, 10 * 60_000);
+  if (!rl.ok) return { error: "Muitas tentativas de cadastro. Aguarde alguns minutos e tente novamente." };
+
   const parsed = signupSchema.safeParse({
     clinicName: formData.get("clinicName"),
     ownerName: formData.get("ownerName"),

@@ -61,28 +61,39 @@ export async function createTeam(_prev: TeamState, formData: FormData): Promise<
   const forDistribution = String(formData.get("forDistribution") ?? "") === "on";
   const memberIds = await resolveMembers(user.companyId, formData);
 
+  // Equipe + vínculos de integrantes numa ÚNICA transação: a gestão escolheu os
+  // integrantes ao criar, então se a inserção dos vínculos falhar a equipe NÃO deve
+  // ficar gravada sem ninguém — uma equipe de distribuição vazia some das filas de
+  // atribuição (o mesmo risco que o updateTeam alerta logo abaixo). Antes eram dois
+  // INSERTs soltos: o da equipe comitava e, se o dos integrantes falhasse, a equipe
+  // ficava sem a composição escolhida e o erro saía sem desfazer o insert. Tudo-ou-nada,
+  // espelhando addService (INC469) e o reconcile transacional do updateTeam. O catch
+  // cobre o índice único (empresa, nome); usuários não são apagados no app (só no seed),
+  // então o insert de integrantes não viola FK no uso normal.
   let teamId: string;
   try {
-    const inserted = await db
-      .insert(teams)
-      .values({
-        companyId: user.companyId,
-        clinicId: clinic.value,
-        name: name.data,
-        description: desc.data || null,
-        forDistribution,
-      })
-      .returning({ id: teams.id });
-    teamId = inserted[0]!.id;
+    teamId = await db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(teams)
+        .values({
+          companyId: user.companyId,
+          clinicId: clinic.value,
+          name: name.data,
+          description: desc.data || null,
+          forDistribution,
+        })
+        .returning({ id: teams.id });
+      const tid = inserted[0]!.id;
+      if (memberIds.length > 0) {
+        await tx.insert(teamMembers).values(
+          memberIds.map((userId) => ({ companyId: user.companyId, teamId: tid, userId })),
+        );
+      }
+      return tid;
+    });
   } catch {
     // Índice único (empresa, nome).
     return { error: "Já existe uma equipe com esse nome." };
-  }
-
-  if (memberIds.length > 0) {
-    await db.insert(teamMembers).values(
-      memberIds.map((userId) => ({ companyId: user.companyId, teamId, userId })),
-    );
   }
 
   await logAudit(user, {
@@ -138,15 +149,21 @@ export async function updateTeam(_prev: TeamState, formData: FormData): Promise<
   }
 
   // Reconcilia a composição: apaga os vínculos atuais da equipe e reinsere o
-  // conjunto escolhido. Simples e consistente (o volume por equipe é pequeno).
-  await db
-    .delete(teamMembers)
-    .where(and(eq(teamMembers.teamId, id), eq(teamMembers.companyId, user.companyId)));
-  if (memberIds.length > 0) {
-    await db.insert(teamMembers).values(
-      memberIds.map((userId) => ({ companyId: user.companyId, teamId: id, userId })),
-    );
-  }
+  // conjunto escolhido, na MESMA transação. Sem a transação, uma falha na reinserção
+  // (p.ex. um integrante desativado/removido em paralelo violando a FK, ou um erro
+  // transitório) deixava o DELETE já comitado e a equipe SEM nenhum integrante — a
+  // composição anterior era perdida (e uma equipe de distribuição vazia some das
+  // filas de atribuição). Tudo ou nada: a reinserção que falha desfaz o DELETE.
+  await db.transaction(async (tx) => {
+    await tx
+      .delete(teamMembers)
+      .where(and(eq(teamMembers.teamId, id), eq(teamMembers.companyId, user.companyId)));
+    if (memberIds.length > 0) {
+      await tx.insert(teamMembers).values(
+        memberIds.map((userId) => ({ companyId: user.companyId, teamId: id, userId })),
+      );
+    }
+  });
 
   await logAudit(user, {
     action: "team.update",

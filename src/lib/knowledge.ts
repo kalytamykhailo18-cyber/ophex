@@ -3,6 +3,7 @@
 // sensíveis (LGPD), pontuação de recuperação (retrieval) e detecção de conflito.
 
 import type { KbSourceType, KbSourceStatus } from "@/db/schema";
+import { rankFacts, splitFacts } from "@/lib/retrieval";
 
 export const sourceTypeLabel: Record<string, string> = {
   file: "Arquivo",
@@ -62,47 +63,37 @@ export function scanSensitive(text: string): { flagged: boolean; reasons: string
   return { flagged: reasons.length > 0, reasons };
 }
 
-// Recuperação (retrieval) heurística: pontua cada fonte pela sobreposição de
-// termos da pergunta com o conteúdo, devolve as melhores com o trecho relevante.
-const STOP = new Set(["a", "o", "os", "as", "de", "da", "do", "e", "que", "um", "uma", "para", "por", "com", "qual", "quais", "quanto", "quanta", "custa", "é", "em", "no", "na"]);
-function terms(s: string): string[] {
-  return s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
-    .split(/\s+/)
-    .filter((w) => w.length > 2 && !STOP.has(w));
-}
+// Recuperação (retrieval) para o preview da base. Usa EXATAMENTE o mesmo núcleo
+// do agente ao vivo (@/lib/retrieval): quebra as fontes ativas em fatos, ranqueia
+// com casamento por prefixo/raiz + IDF, e devolve a melhor fonte com o trecho que
+// o agente realmente usaria. O IDF é calculado sobre o corpus de TODAS as fontes
+// ativas, para que os scores sejam comparáveis entre fontes.
 export type RetrievalHit = { id: string; title: string; snippet: string; score: number };
 export function retrieve(
   question: string,
   sources: { id: string; title: string; content: string; status: string; enabled: boolean }[],
   topK = 3,
 ): RetrievalHit[] {
-  const q = new Set(terms(question));
-  if (q.size === 0) return [];
-  const scored = sources
-    .filter((s) => sourceIsActive(s.status, s.enabled))
-    .map((s) => {
-      const body = terms(s.content);
-      let score = 0;
-      for (const w of body) if (q.has(w)) score++;
-      return { id: s.id, title: s.title, snippet: snippetFor(s.content, q), score };
-    })
-    .filter((h) => h.score > 0)
-    .sort((a, b) => b.score - a.score);
-  return scored.slice(0, topK);
-}
-function snippetFor(content: string, q: Set<string>): string {
-  const sentences = content.split(/(?<=[.!?\n])\s+/);
-  let best = sentences[0] ?? content;
-  let bestScore = -1;
-  for (const s of sentences) {
-    const sc = terms(s).filter((w) => q.has(w)).length;
-    if (sc > bestScore) { bestScore = sc; best = s; }
+  const active = sources.filter((s) => sourceIsActive(s.status, s.enabled));
+  if (!active.length) return [];
+  const facts: string[] = [];
+  const owner = new Map<string, { id: string; title: string }>();
+  for (const s of active) {
+    for (const f of splitFacts(s.content)) {
+      facts.push(f);
+      if (!owner.has(f)) owner.set(f, { id: s.id, title: s.title });
+    }
   }
-  return best.trim().slice(0, 160);
+  const ranked = rankFacts(facts, question); // já ordenado por score desc
+  if (!ranked.length) return [];
+  // Melhor fato por fonte (o primeiro visto por fonte é o de maior score).
+  const bestBySource = new Map<string, RetrievalHit>();
+  for (const { fact, score } of ranked) {
+    const o = owner.get(fact);
+    if (!o || bestBySource.has(o.id)) continue;
+    bestBySource.set(o.id, { id: o.id, title: o.title, snippet: fact.trim().slice(0, 160), score });
+  }
+  return [...bestBySource.values()].sort((a, b) => b.score - a.score).slice(0, topK);
 }
 
 // Detecção simples de conflito: só sinaliza quando DUAS OU MAIS fontes ativas

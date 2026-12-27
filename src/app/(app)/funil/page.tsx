@@ -1,15 +1,18 @@
 import Link from "next/link";
+import FilterLink from "@/components/relatorios/FilterLink";
+import LinkPending from "@/components/ui/LinkPending";
 import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { patients, clinics } from "@/db/schema";
+import { patients, clinics, users } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { listPipelines, getDefaultPipeline, listStages } from "@/lib/pipelines-server";
 import { colorDot } from "@/lib/pipelines";
 import { listTags, tagsForPatients, patientIdsWithTag } from "@/lib/tags";
 import PageHeader from "@/components/PageHeader";
 import FunilBoard from "@/components/funil/FunilBoard";
+import { IconFunnel } from "@/components/icons";
 
-export default async function FunilPage({ searchParams }: { searchParams: Promise<{ p?: string; tag?: string }> }) {
+export default async function FunilPage({ searchParams }: { searchParams: Promise<{ p?: string; tag?: string; owner?: string }> }) {
   const user = await requireUser();
   await requireCap(user, "crm.view");
   const sp = await searchParams;
@@ -19,10 +22,18 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
   const selected = (sp.p && pipes.find((p) => p.id === sp.p)) || def || pipes[0] || null;
 
   const stageDefs = selected ? await listStages(user, selected.id, { activeOnly: true }) : [];
-  const stages = stageDefs.map((s) => ({ key: s.key, label: s.label, dot: colorDot(s.color) }));
+  const stages = stageDefs.map((s) => ({ key: s.key, label: s.label, dot: colorDot(s.color), kind: s.kind }));
 
   const tagCatalog = await listTags(user);
   const activeTag = sp.tag && tagCatalog.some((t) => t.id === sp.tag) ? sp.tag : "";
+
+  // Responsáveis (equipe ativa) para o filtro por dono do contato (spec 5.3).
+  const staff = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(and(eq(users.companyId, user.companyId), eq(users.active, true)))
+    .orderBy(asc(users.name));
+  const activeOwner = sp.owner === "none" || staff.some((u) => u.id === sp.owner) ? (sp.owner as string) : "";
 
   // Contatos do funil selecionado. No padrão, inclui os sem funil definido.
   const pipeCond = selected
@@ -38,6 +49,9 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
     tagCond = ids.length > 0 ? inArray(patients.id, ids) : sql`false`;
   }
 
+  // Filtro por responsável (spec 5.3): "none" = sem responsável; senão um usuário.
+  const ownerCond = activeOwner === "none" ? isNull(patients.ownerId) : activeOwner ? eq(patients.ownerId, activeOwner) : sql`true`;
+
   const rawList = await db
     .select({
       id: patients.id,
@@ -48,17 +62,20 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
     })
     .from(patients)
     .innerJoin(clinics, eq(patients.clinicId, clinics.id))
-    .where(and(tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt), pipeCond, tagCond))
+    .where(and(tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt), pipeCond, tagCond, ownerCond))
     .orderBy(asc(patients.sortOrder), asc(patients.name));
 
   // Etiquetas de cada cartão (visíveis no funil, spec 14.4).
   const tagMap = await tagsForPatients(user, rawList.map((r) => r.id));
   const list = rawList.map((r) => ({ ...r, tags: tagMap[r.id] ?? [] }));
 
+  // Preserva os filtros ativos (etiqueta + responsável); `extra` sobrescreve um
+  // deles (string vazia o limpa), mantendo os outros.
   const qp = (extra: Record<string, string>) => {
     const params = new URLSearchParams();
     if (selected && pipes.length > 1) params.set("p", selected.id);
-    for (const [k, v] of Object.entries(extra)) if (v) params.set(k, v);
+    const merged: Record<string, string> = { tag: activeTag, owner: activeOwner, ...extra };
+    for (const [k, v] of Object.entries(merged)) if (v) params.set(k, v);
     const s = params.toString();
     return s ? `/funil?${s}` : "/funil";
   };
@@ -66,28 +83,53 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
   return (
     <div>
       <PageHeader
+        Icon={IconFunnel}
+        iconColor="#c026d3"
         title="Funil de pacientes"
         subtitle="Arraste os cartões entre as etapas ou reordene dentro da coluna por prioridade."
       />
 
       {pipes.length > 1 && (
-        <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
-          <span className="opacity-50">Funil:</span>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <span className="mr-0.5 text-[11px] font-semibold uppercase tracking-wide text-faint">Funil</span>
           {pipes.map((p) => (
-            <Link key={p.id} href={`/funil?p=${p.id}`} className={`rounded px-2.5 py-1 font-medium ${selected?.id === p.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>
+            <FilterLink key={p.id} href={`/funil?p=${p.id}`} active={selected?.id === p.id}>
               {p.name}
-            </Link>
+            </FilterLink>
+          ))}
+        </div>
+      )}
+
+      {staff.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2" data-owner-filter>
+          <span className="mr-0.5 text-[11px] font-semibold uppercase tracking-wide text-faint">Responsável</span>
+          <FilterLink href={qp({ owner: "" })} active={!activeOwner}>Todos</FilterLink>
+          <FilterLink href={qp({ owner: "none" })} active={activeOwner === "none"}>Sem responsável</FilterLink>
+          {staff.map((u) => (
+            <FilterLink key={u.id} href={qp({ owner: u.id })} active={activeOwner === u.id}>
+              {u.name}
+            </FilterLink>
           ))}
         </div>
       )}
 
       {tagCatalog.length > 0 && (
-        <div className="mb-4 flex flex-wrap items-center gap-2 text-xs" data-tag-filter>
-          <span className="opacity-50">Etiqueta:</span>
-          <Link href={qp({})} className={`rounded px-2.5 py-1 font-medium ${!activeTag ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+        <div className="mb-4 flex flex-wrap items-center gap-2" data-tag-filter>
+          <span className="mr-0.5 text-[11px] font-semibold uppercase tracking-wide text-faint">Etiqueta</span>
+          <FilterLink href={qp({ tag: "" })} active={!activeTag}>Todas</FilterLink>
           {tagCatalog.map((t) => (
-            <Link key={t.id} href={qp({ tag: t.id })} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium ${activeTag === t.id ? "ring-2 ring-offset-1" : "opacity-70 hover:opacity-100"}`} style={{ backgroundColor: `${t.color}22`, color: t.color }}>
-              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: t.color }} /> {t.name}
+            <Link
+              key={t.id}
+              href={qp({ tag: t.id })}
+              aria-current={activeTag === t.id ? "true" : undefined}
+              className="group inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[13px] font-medium shadow-[0_1px_1px_rgba(16,29,54,0.04)] transition-all duration-150 ease-out hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              style={
+                activeTag === t.id
+                  ? { backgroundColor: t.color, color: "#fff", borderColor: t.color }
+                  : { backgroundColor: `${t.color}14`, color: t.color, borderColor: `${t.color}55` }
+              }
+            >
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: activeTag === t.id ? "#fff" : t.color }} /> {t.name}<LinkPending className="h-3.5 w-3.5" />
             </Link>
           ))}
         </div>
@@ -96,7 +138,18 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
       {stages.length === 0 ? (
         <div className="card p-6 text-sm opacity-70">Este funil ainda não tem etapas. Configure em Administração, Funis e etapas.</div>
       ) : (
-        <FunilBoard initial={list} stages={stages} />
+        <>
+          {/* Filtro que esconde tudo: sem isto um funil vazio POR FILTRO fica igual
+              a um funil realmente vazio, e o usuário não sabe que há um filtro
+              ativo nem como limpá-lo (mesmo padrão da lista de pacientes). */}
+          {list.length === 0 && (activeTag || activeOwner) ? (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm" data-funil-filter-empty>
+              <span className="text-muted">Nenhum contato corresponde aos filtros atuais.</span>
+              <Link href={qp({ tag: "", owner: "" })} className="btn btn-sm btn-outline">Limpar filtros</Link>
+            </div>
+          ) : null}
+          <FunilBoard initial={list} stages={stages} />
+        </>
       )}
     </div>
   );

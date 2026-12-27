@@ -1,0 +1,21 @@
+import { logoutAction } from "@/lib/actions/auth";
+import { IconActivity } from "@/components/icons";
+
+export default function SuspendedLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen bg-canvas">
+      <header className="flex items-center justify-between border-b border-line bg-surface px-6 py-4">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-white">
+            <IconActivity className="h-4 w-4" />
+          </span>
+          <span className="font-display text-base font-extrabold tracking-tight text-ink">Ophex</span>
+        </div>
+        <form action={logoutAction}>
+          <button type="submit" className="btn btn-ghost btn-sm">Sair</button>
+        </form>
+      </header>
+      <main className="mx-auto w-full max-w-xl px-4 py-12 sm:px-6 sm:py-16">{children}</main>
+    </div>
+  );
+}

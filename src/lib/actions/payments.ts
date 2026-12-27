@@ -1,32 +1,22 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq, desc } from "drizzle-orm";
+import { and, eq, desc, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { payments, paymentEvents, paymentEventEnum, patients, appointments, paymentMethodEnum, integrations, waConversations, waMessages } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter, assertClinicInScope } from "@/lib/guard";
+import { reopenWaitlistForAppointment } from "@/lib/waitlist";
 import { enqueueCapiEvent } from "@/lib/marketing/capi";
 import { logAudit } from "@/lib/audit";
-import { brl } from "@/lib/format";
+import { brl, parseAmountCents } from "@/lib/format";
 import { providerCreateCharge, providerRefundCharge, providerCancelCharge, type AsaasMode } from "@/lib/asaas/provider";
+import { loadAsaasConfig } from "@/lib/asaas/config";
 import { providerSend } from "@/lib/whatsapp/provider";
 import { getChannel, defaultConnectedChannel } from "@/lib/whatsapp/channels";
 import { windowOpen } from "@/lib/whatsapp/window";
 import type { CurrentUser } from "@/lib/auth";
 
-// Configuração Asaas da empresa (modo + se há credencial). A credencial é hash
-// (write-only); em live o provedor usaria a chave real — aqui só sinalizamos que
-// existe para o ramo live saber que está configurado.
-async function loadAsaasConfig(companyId: string): Promise<{ connected: boolean; mode: AsaasMode; hasKey: boolean }> {
-  const [row] = await db
-    .select({ status: integrations.status, mode: integrations.mode, hash: integrations.credentialHash })
-    .from(integrations)
-    .where(and(eq(integrations.companyId, companyId), eq(integrations.key, "asaas")))
-    .limit(1);
-  const connected = !!row && row.status === "connected";
-  return { connected, mode: (row?.mode === "live" ? "live" : "sandbox"), hasKey: !!row?.hash };
-}
 
 // Cria a cobrança no provedor (Asaas) para uma payments.id já existente e grava o
 // id/URL do link. Reaproveitada pelo balcão e pelo agente de IA. Em sandbox é
@@ -42,9 +32,22 @@ export async function createProviderCharge(args: {
 }): Promise<{ ok: boolean; invoiceUrl?: string; error?: string }> {
   const cfg = await loadAsaasConfig(args.companyId);
   if (!cfg.connected) return { ok: false, error: "Conta Asaas não conectada." };
+  // Idempotência: se esta cobrança já foi criada no provedor (asaasChargeId
+  // gravado), não gera uma segunda no Asaas — devolve o link existente. Sem isto,
+  // um reenvio/duplo-clique/retry ou dois caminhos de criação gerariam DUAS
+  // cobranças no Asaas para o mesmo pagamento (link duplicado ao paciente e uma
+  // cobrança órfã no provedor, que o webhook não concilia de volta a este payment).
+  const [existingCharge] = await db
+    .select({ asaasChargeId: payments.asaasChargeId, asaasInvoiceUrl: payments.asaasInvoiceUrl })
+    .from(payments)
+    .where(and(eq(payments.id, args.paymentId), eq(payments.companyId, args.companyId)))
+    .limit(1);
+  if (existingCharge?.asaasChargeId) {
+    return { ok: true, invoiceUrl: existingCharge.asaasInvoiceUrl ?? undefined };
+  }
   const r = await providerCreateCharge({
     mode: cfg.mode,
-    apiKey: cfg.hasKey ? "stored" : null,
+    apiKey: cfg.apiKey,
     method: args.method,
     amountCents: args.amountCents,
     dueDate: args.dueDate,
@@ -114,7 +117,8 @@ const MANAGEMENT = new Set(["owner", "admin", "manager"]);
 // Estados "em aberto": a cobrança ainda pode receber ações do ciclo (enviar,
 // pagar, falhar, expirar, cancelar). Estados finais (paid/canceled/refunded/
 // expired/in_dispute) saem deste conjunto.
-const OPEN = new Set(["pending", "sent", "awaiting", "partially_paid", "failed"]);
+const OPEN_STATUSES = ["pending", "sent", "awaiting", "partially_paid", "failed"] as const;
+const OPEN = new Set<string>(OPEN_STATUSES);
 
 // Motivos específicos de recusa de cartão (spec 9.4 "card declined"): nunca uma
 // falha genérica — sempre a razão e a próxima ação.
@@ -177,12 +181,74 @@ async function logEvent(user: CurrentUser, paymentId: string, e: EventInput) {
 // auditado equivalente. Nunca confirma de forma otimista sem pagamento.
 async function confirmLinkedAppointment(user: CurrentUser, appointmentId: string | null) {
   if (!appointmentId) return;
-  await db
+  const confirmed = await db
     .update(appointments)
     .set({ status: "confirmed" })
-    .where(and(eq(appointments.id, appointmentId), eq(appointments.status, "pending_payment"), tenantFilter(user, appointments.companyId, appointments.clinicId)));
+    .where(and(eq(appointments.id, appointmentId), eq(appointments.status, "pending_payment"), tenantFilter(user, appointments.companyId, appointments.clinicId)))
+    .returning({ id: appointments.id, patientId: appointments.patientId, bookedOnline: appointments.bookedOnline });
+  // Conversão "Schedule" (Meta CAPI) da reserva online pré-paga: o publicBook ADIA
+  // o Schedule enquanto a consulta está retida (pending_payment), para não inflar a
+  // conversão com reserva não paga — ele deve disparar AGORA, quando o pagamento
+  // confirma a consulta. Sem isto, o funil Lead->Schedule->Purchase do agendamento
+  // online pré-pago perdia o degrau do meio (os caminhos de pagamento só disparam
+  // Purchase). Só para reserva online (a criação manual já dispara o Schedule no
+  // ato, em appointments.ts) e só quando a virada de status venceu (RETURNING com
+  // linha) — o que também evita disparo em dobro se o webhook pago chegar repetido
+  // (enqueueCapiEvent não deduplica).
+  const appt = confirmed[0];
+  if (appt?.bookedOnline && appt.patientId) {
+    await enqueueCapiEvent(user.companyId, { eventName: "Schedule", patientId: appt.patientId, sourceType: "appointment", sourceId: appt.id });
+  }
   revalidatePath("/agenda");
   revalidatePath("/dashboard");
+}
+
+// Consulta cancelada → cobrança(s) aberta(s) também precisam ser canceladas.
+// É o espelho de cancelCharge (que já libera a consulta): sem isto, cancelar a
+// consulta deixava a cobrança viva no provedor e o paciente podia ser cobrado
+// por um horário que não existe mais. Não mexe na consulta (quem chama já a
+// cancelou). Se o provedor recusar (live), a cobrança fica aberta com uma nota
+// para o financeiro — nunca marcamos cancelada localmente uma cobrança que
+// segue viva no Asaas.
+export async function cancelOpenChargesForAppointment(companyId: string, appointmentId: string, reason: string): Promise<void> {
+  const linked = await db
+    .select({ id: payments.id, asaasChargeId: payments.asaasChargeId, status: payments.status })
+    .from(payments)
+    .where(and(eq(payments.appointmentId, appointmentId), eq(payments.companyId, companyId)));
+  const toCancel = linked.filter((c) => OPEN.has(c.status));
+  if (toCancel.length === 0) return;
+  const cfg = toCancel.some((c) => c.asaasChargeId) ? await loadAsaasConfig(companyId) : null;
+  for (const c of toCancel) {
+    // Re-checa o status imediatamente antes de agir: a cobrança pode ter sido
+    // paga/liquidada entre a leitura da lista acima e agora (ex. webhook pago do
+    // Asaas). Evita chamar o provedor para cancelar uma cobrança que acabou de ser paga.
+    const [fresh] = await db
+      .select({ status: payments.status })
+      .from(payments)
+      .where(and(eq(payments.id, c.id), eq(payments.companyId, companyId)))
+      .limit(1);
+    if (!fresh || !OPEN.has(fresh.status)) continue;
+
+    if (c.asaasChargeId && cfg?.connected) {
+      const r = await providerCancelCharge({ mode: cfg.mode, apiKey: cfg.apiKey, chargeId: c.asaasChargeId });
+      if (!r.ok) {
+        await db.insert(paymentEvents).values({ companyId, paymentId: c.id, type: "note", label: "Falha ao cancelar no provedor", detail: `Consulta cancelada, mas o Asaas não cancelou a cobrança (${r.error ?? "erro"}). A cobrança segue aberta; cancele manualmente.`, actorId: null, actorName: null });
+        continue;
+      }
+    }
+    // Cancelamento local condicionado a AINDA estar aberta (+ RETURNING): o webhook
+    // pago pode ter chegado durante a chamada ao provedor. Sem o guard, uma cobrança
+    // efetivamente paga era sobrescrita para 'canceled' no banco — o financeiro
+    // perdia o registro do recebimento. Só loga o evento se a virada venceu.
+    const won = await db
+      .update(payments)
+      .set({ status: "canceled", canceledAt: new Date(), statusReason: reason })
+      .where(and(eq(payments.id, c.id), eq(payments.companyId, companyId), inArray(payments.status, [...OPEN_STATUSES])))
+      .returning({ id: payments.id });
+    if (won.length === 0) continue; // ficou paga/liquidada nesse meio tempo; não sobrescreve
+    await db.insert(paymentEvents).values({ companyId, paymentId: c.id, type: "canceled", label: "Cancelada", detail: reason, actorId: null, actorName: null });
+  }
+  revalidatePath("/financeiro");
 }
 
 function revalidateCharge(id: string) {
@@ -200,9 +266,6 @@ const schema = z.object({
 
 export type PaymentState = { error?: string; ok?: boolean } | undefined;
 
-function parseAmountCents(raw: string): number {
-  return Math.round(parseFloat(String(raw).replace(/\./g, "").replace(",", ".")) * 100);
-}
 
 export async function createPayment(_prev: PaymentState, formData: FormData): Promise<PaymentState> {
   const user = await requireUser();
@@ -216,7 +279,7 @@ export async function createPayment(_prev: PaymentState, formData: FormData): Pr
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
 
-  const amountCents = Math.round(parseFloat(parsed.data.amount.replace(",", ".")) * 100);
+  const amountCents = parseAmountCents(parsed.data.amount);
   if (!Number.isFinite(amountCents) || amountCents <= 0) return { error: "Valor inválido." };
 
   const rows = await db
@@ -313,8 +376,16 @@ export async function sendChargeLink(formData: FormData): Promise<void> {
     sharedOnly = !push.delivered; // sem conversa aberta: o link fica para compartilhar
   }
 
-  const next = charge.status === "pending" ? "sent" : charge.status;
-  await db.update(payments).set({ sentAt: new Date(), sentChannel: channel, sentResult: "delivered", status: next }).where(eq(payments.id, id));
+  // Registra a entrega (metadados) sem mexer no status. A transição pending->sent é
+  // condicionada ao estado atual: se uma confirmação de pagamento (webhook/markPaid)
+  // chegou enquanto empurrávamos o link pelo WhatsApp (janela de rede real do
+  // pushLinkOverWhatsapp acima), o UPDATE de status casa ZERO linhas e a cobrança já
+  // paga NÃO é ressuscitada de volta para "sent". Antes era um UPDATE sem trava de
+  // estado (where id) que gravava `next` derivado do status lido (defasado) por cima.
+  await db.update(payments).set({ sentAt: new Date(), sentChannel: channel, sentResult: "delivered" }).where(eq(payments.id, id));
+  if (charge.status === "pending") {
+    await db.update(payments).set({ status: "sent" }).where(and(eq(payments.id, id), eq(payments.status, "pending")));
+  }
   const sentDetail = sharedOnly
     ? `Link pronto para compartilhar (sem conversa de ${channelLabel} aberta)${linkNote}`
     : `Enviado por ${channelLabel} · entregue${linkNote}`;
@@ -346,7 +417,17 @@ export async function markPaid(formData: FormData): Promise<void> {
   if (!charge || !OPEN.has(charge.status)) return;
   const reason = String(formData.get("reason") ?? "").trim() || "Recebimento manual";
 
-  await db.update(payments).set({ status: "paid", paidAt: new Date(), amountPaidCents: charge.amountCents, statusReason: reason }).where(eq(payments.id, id));
+  // Transição OPEN→paid atômica: condiciona o UPDATE ao status aberto e só quem
+  // de fato virou (RETURNING com linha) dispara os efeitos (CAPI Purchase, evento,
+  // auditoria). Sem isto, dois recebimentos concorrentes — duplo clique, ou este
+  // manual correndo junto com o webhook do Asaas — passavam ambos pelo OPEN.has e
+  // contavam a conversão em dobro.
+  const flipped = await db
+    .update(payments)
+    .set({ status: "paid", paidAt: new Date(), amountPaidCents: charge.amountCents, statusReason: reason })
+    .where(and(eq(payments.id, id), inArray(payments.status, OPEN_STATUSES)))
+    .returning({ id: payments.id });
+  if (flipped.length === 0) { revalidateCharge(id); return; }
   await confirmLinkedAppointment(user, charge.appointmentId);
   await enqueueCapiEvent(user.companyId, { eventName: "Purchase", patientId: charge.patientId, valueCents: charge.amountCents, sourceType: "payment", sourceId: id });
   await logEvent(user, id, { type: "paid", label: "Pagamento recebido", detail: reason, amountCents: charge.amountCents });
@@ -365,7 +446,15 @@ export async function simulatePaidWebhook(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const charge = await loadCharge(user, id);
   if (!charge || !OPEN.has(charge.status)) return;
-  await db.update(payments).set({ status: "paid", paidAt: new Date(), amountPaidCents: charge.amountCents, statusReason: "Confirmado pelo webhook do Asaas" }).where(eq(payments.id, id));
+  // Mesma transição atômica do markPaid/webhook real: só quem vira OPEN→paid
+  // dispara CAPI/evento, para a simulação não contar a conversão em dobro quando
+  // corre junto com outro recebimento.
+  const flipped = await db
+    .update(payments)
+    .set({ status: "paid", paidAt: new Date(), amountPaidCents: charge.amountCents, statusReason: "Confirmado pelo webhook do Asaas" })
+    .where(and(eq(payments.id, id), inArray(payments.status, OPEN_STATUSES)))
+    .returning({ id: payments.id });
+  if (flipped.length === 0) { revalidateCharge(id); return; }
   await confirmLinkedAppointment(user, charge.appointmentId);
   await enqueueCapiEvent(user.companyId, { eventName: "Purchase", patientId: charge.patientId, valueCents: charge.amountCents, sourceType: "payment", sourceId: id });
   await logEvent(user, id, { type: "paid", label: "Pagamento confirmado (webhook Asaas)", detail: "Consulta vinculada confirmada automaticamente.", amountCents: charge.amountCents, system: true });
@@ -382,22 +471,40 @@ export async function recordPartialPayment(formData: FormData): Promise<void> {
   if (!charge || !OPEN.has(charge.status)) return;
   const addCents = parseAmountCents(String(formData.get("amount") ?? ""));
   if (!Number.isFinite(addCents) || addCents <= 0) return;
-  const paid = charge.amountPaidCents + addCents;
-  const full = paid >= charge.amountCents;
-  const balance = Math.max(0, charge.amountCents - paid);
-  await db
-    .update(payments)
-    .set({ status: full ? "paid" : "partially_paid", amountPaidCents: paid, paidAt: full ? new Date() : null, statusReason: full ? "Quitada em pagamentos parciais" : `Saldo restante ${brl(balance)}` })
-    .where(eq(payments.id, id));
-  if (full) await confirmLinkedAppointment(user, charge.appointmentId);
-  if (full) await enqueueCapiEvent(user.companyId, { eventName: "Purchase", patientId: charge.patientId, valueCents: charge.amountCents, sourceType: "payment", sourceId: id });
+
+  // Read-modify-write do amountPaidCents sob row lock (SELECT ... FOR UPDATE):
+  // sem isto, dois parciais concorrentes liam o mesmo amountPaidCents e o segundo
+  // UPDATE sobrescrevia o primeiro — um pagamento somia (lost update). O lock
+  // serializa a soma; quem chega depois da quitação (status já não aberto) sai sem
+  // registrar, então a conversão/consulta também não dispara duas vezes.
+  const applied = await db.transaction(async (tx) => {
+    const [c] = await tx
+      .select({ status: payments.status, amountCents: payments.amountCents, amountPaidCents: payments.amountPaidCents, appointmentId: payments.appointmentId, patientId: payments.patientId })
+      .from(payments)
+      .where(and(eq(payments.id, id), tenantFilter(user, payments.companyId, payments.clinicId)))
+      .for("update");
+    if (!c || !OPEN.has(c.status)) return null;
+    const paid = c.amountPaidCents + addCents;
+    const full = paid >= c.amountCents;
+    const balance = Math.max(0, c.amountCents - paid);
+    await tx
+      .update(payments)
+      .set({ status: full ? "paid" : "partially_paid", amountPaidCents: paid, paidAt: full ? new Date() : null, statusReason: full ? "Quitada em pagamentos parciais" : `Saldo restante ${brl(balance)}` })
+      .where(eq(payments.id, id));
+    return { full, balance, appointmentId: c.appointmentId, patientId: c.patientId, amountCents: c.amountCents };
+  });
+  if (!applied) { revalidateCharge(id); return; }
+  // Efeitos colaterais após o commit (fora do lock): não seguram a transação nem
+  // sofrem rollback por uma chamada externa lenta.
+  if (applied.full) await confirmLinkedAppointment(user, applied.appointmentId);
+  if (applied.full) await enqueueCapiEvent(user.companyId, { eventName: "Purchase", patientId: applied.patientId, valueCents: applied.amountCents, sourceType: "payment", sourceId: id });
   await logEvent(user, id, {
-    type: full ? "paid" : "partial_paid",
-    label: full ? "Pagamento recebido" : "Pagamento parcial recebido",
-    detail: full ? "Cobrança quitada." : `Recebido ${brl(addCents)} · saldo ${brl(balance)}`,
+    type: applied.full ? "paid" : "partial_paid",
+    label: applied.full ? "Pagamento recebido" : "Pagamento parcial recebido",
+    detail: applied.full ? "Cobrança quitada." : `Recebido ${brl(addCents)} · saldo ${brl(applied.balance)}`,
     amountCents: addCents,
   });
-  await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.partial", targetType: "payment", targetId: id, detail: `Pagamento parcial de ${brl(addCents)} (saldo ${brl(balance)})` });
+  await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.partial", targetType: "payment", targetId: id, detail: `Pagamento parcial de ${brl(addCents)} (saldo ${brl(applied.balance)})` });
   revalidateCharge(id);
 }
 
@@ -410,7 +517,10 @@ export async function simulateCardDeclined(formData: FormData): Promise<void> {
   if (!charge || !OPEN.has(charge.status)) return;
   const code = String(formData.get("reason") ?? "declined_by_issuer");
   const reasonLabel = DECLINE_REASONS[code] ?? "Recusado pelo emissor";
-  await db.update(payments).set({ status: "failed", failureReason: reasonLabel, statusReason: reasonLabel }).where(eq(payments.id, id));
+  // Só marca falha se a cobrança ainda está em aberto: uma confirmação de pagamento
+  // concorrente não pode ser sobrescrita por "failed".
+  const failed = await db.update(payments).set({ status: "failed", failureReason: reasonLabel, statusReason: reasonLabel }).where(and(eq(payments.id, id), inArray(payments.status, [...OPEN_STATUSES]))).returning({ id: payments.id });
+  if (!failed[0]) return revalidateCharge(id);
   await logEvent(user, id, { type: "failed", label: "Cartão recusado", detail: `${reasonLabel}. Oriente o paciente a tentar outro método; a reserva segue até expirar.`, system: true });
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.failed", targetType: "payment", targetId: id, detail: `Cartão recusado: ${reasonLabel}` });
   revalidateCharge(id);
@@ -423,12 +533,18 @@ export async function expireCharge(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const charge = await loadCharge(user, id);
   if (!charge || !OPEN.has(charge.status)) return;
-  await db.update(payments).set({ status: "expired", expiredAt: new Date(), statusReason: "Pagamento não concluído na janela de reserva" }).where(eq(payments.id, id));
+  // Condiciona a expiração ao estado em aberto (RETURNING): se o pagamento foi
+  // confirmado em paralelo (webhook/markPaid) entre a leitura e aqui, NÃO expira a
+  // cobrança paga nem solta/cancela a reserva da consulta já garantida.
+  const expired = await db.update(payments).set({ status: "expired", expiredAt: new Date(), statusReason: "Pagamento não concluído na janela de reserva" }).where(and(eq(payments.id, id), inArray(payments.status, [...OPEN_STATUSES]))).returning({ id: payments.id });
+  if (!expired[0]) return revalidateCharge(id);
   if (charge.appointmentId) {
     await db
       .update(appointments)
       .set({ status: "canceled", canceledReason: "Reserva liberada: pagamento não concluído" })
       .where(and(eq(appointments.id, charge.appointmentId), eq(appointments.status, "pending_payment"), tenantFilter(user, appointments.companyId, appointments.clinicId)));
+    // Liberar a reserva também devolve à fila de espera quem a tinha encaixado.
+    await reopenWaitlistForAppointment(user, charge.appointmentId);
     revalidatePath("/agenda");
   }
   await logEvent(user, id, { type: "expired", label: "Reserva expirada", detail: "Horário liberado na agenda; pagamento não concluído na janela.", system: true });
@@ -451,7 +567,7 @@ export async function cancelCharge(formData: FormData): Promise<void> {
   // novo. Sandbox aceita de forma determinística.
   if (charge.asaasChargeId) {
     const cfg = await loadAsaasConfig(user.companyId);
-    const r = await providerCancelCharge({ mode: cfg.mode, apiKey: cfg.hasKey ? "stored" : null, chargeId: charge.asaasChargeId });
+    const r = await providerCancelCharge({ mode: cfg.mode, apiKey: cfg.apiKey, chargeId: charge.asaasChargeId });
     if (!r.ok) {
       await logEvent(user, id, { type: "note", label: "Falha ao cancelar no provedor", detail: `Asaas não cancelou a cobrança (${r.error ?? "erro"}). Nada foi alterado; tente novamente.`, system: true });
       revalidateCharge(id);
@@ -459,7 +575,33 @@ export async function cancelCharge(formData: FormData): Promise<void> {
     }
   }
 
-  await db.update(payments).set({ status: "canceled", canceledAt: new Date(), statusReason: reason }).where(eq(payments.id, id));
+  // Condiciona o cancelamento local ao estado em aberto (RETURNING): se o pagamento
+  // foi confirmado em paralelo entre a leitura e aqui, não sobrescreve o pagamento
+  // confirmado por "canceled" (o DB local permanece verdadeiro: pago).
+  const canceled = await db.update(payments).set({ status: "canceled", canceledAt: new Date(), statusReason: reason }).where(and(eq(payments.id, id), inArray(payments.status, [...OPEN_STATUSES]))).returning({ id: payments.id });
+  if (!canceled[0]) {
+    await logEvent(user, id, { type: "note", label: "Cancelamento não aplicado", detail: "A cobrança mudou de estado (ex.: foi paga) antes do cancelamento. Nada foi alterado localmente.", system: true });
+    return revalidateCharge(id);
+  }
+
+  // Libera a reserva: se a cobrança segurava um horário (consulta em
+  // pending_payment), cancelar a cobrança precisa soltar o horário, igual ao
+  // expireCharge. Sem isto a consulta ficava presa em pending_payment para
+  // sempre, bloqueando o horário na agenda (pending_payment conta como ocupado)
+  // sem nunca poder ser paga nem confirmada.
+  if (charge.appointmentId) {
+    const freed = await db
+      .update(appointments)
+      .set({ status: "canceled", canceledReason: "Reserva liberada: cobrança cancelada" })
+      .where(and(eq(appointments.id, charge.appointmentId), eq(appointments.status, "pending_payment"), tenantFilter(user, appointments.companyId, appointments.clinicId)))
+      .returning({ id: appointments.id });
+    if (freed.length > 0) {
+      // Reserva liberada ao cancelar a cobrança: devolve à fila de espera quem a encaixou.
+      await reopenWaitlistForAppointment(user, charge.appointmentId);
+      revalidatePath("/agenda");
+    }
+  }
+
   await logEvent(user, id, { type: "canceled", label: "Cancelada", detail: reason });
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
@@ -479,51 +621,72 @@ export async function refundCharge(formData: FormData): Promise<void> {
   if (!id || !reason) return;
   const charge = await loadCharge(user, id);
   if (!charge || (charge.status !== "paid" && charge.status !== "partially_refunded")) return;
-
-  // Valor do estorno: informado (parcial) ou o restante (total).
-  const alreadyRefunded = charge.amountRefundedCents;
-  const refundableMax = charge.amountCents - alreadyRefunded;
   const rawAmount = String(formData.get("amount") ?? "").trim();
-  const refundCents = rawAmount ? Math.min(parseAmountCents(rawAmount), refundableMax) : refundableMax;
-  if (!Number.isFinite(refundCents) || refundCents <= 0) return;
-  const totalRefunded = alreadyRefunded + refundCents;
-  const full = totalRefunded >= charge.amountCents;
 
-  // §4.2: solicita o estorno no provedor (Asaas) antes de marcar. Se falhar (live),
-  // NADA é marcado como estornado (spec 4b: erro + nova tentativa). Sandbox aceita.
-  if (charge.asaasChargeId) {
-    const cfg = await loadAsaasConfig(user.companyId);
-    const r = await providerRefundCharge({ mode: cfg.mode, apiKey: cfg.hasKey ? "stored" : null, chargeId: charge.asaasChargeId, amountCents: full ? undefined : refundCents });
-    if (!r.ok) {
-      await logEvent(user, id, { type: "note", label: "Falha ao estornar no provedor", detail: `Asaas não processou o estorno (${r.error ?? "erro"}). Nada foi estornado; tente novamente.`, system: true });
-      await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.refund_failed", targetType: "payment", targetId: id, detail: `Estorno recusado pelo provedor: ${r.error ?? "erro"}` });
-      revalidateCharge(id);
-      return;
+  // Estorno serializado por bloqueio de linha (SELECT ... FOR UPDATE), igual ao
+  // recordPartialPayment: dois estornos simultâneos da MESMA cobrança serializam, e
+  // o "já estornado" + o teto (amountCents - já estornado) são relidos sob a trava.
+  // Sem isto, dois parciais concorrentes liam o mesmo "já estornado" e pediam o
+  // estorno em dobro no provedor, com o banco registrando só um (perda real). A
+  // chamada ao provedor fica DENTRO da trava: se falhar nada é marcado (spec 4b) e
+  // nunca há dois estornos no provedor. É operação rara e de alto valor, então
+  // segurar a linha por uma chamada externa é aceitável.
+  const result = await db.transaction(async (tx) => {
+    const [c] = await tx
+      .select({ status: payments.status, amountCents: payments.amountCents, amountRefundedCents: payments.amountRefundedCents, asaasChargeId: payments.asaasChargeId, appointmentId: payments.appointmentId })
+      .from(payments)
+      .where(and(eq(payments.id, id), tenantFilter(user, payments.companyId, payments.clinicId)))
+      .for("update");
+    if (!c || (c.status !== "paid" && c.status !== "partially_refunded")) return { ok: false as const };
+    const refundableMax = c.amountCents - c.amountRefundedCents;
+    const refundCents = rawAmount ? Math.min(parseAmountCents(rawAmount), refundableMax) : refundableMax;
+    if (!Number.isFinite(refundCents) || refundCents <= 0) return { ok: false as const };
+    const totalRefunded = c.amountRefundedCents + refundCents;
+    const full = totalRefunded >= c.amountCents;
+
+    // §4.2: solicita o estorno no provedor (Asaas) antes de marcar. Se falhar (live),
+    // NADA é marcado como estornado (spec 4b: erro + nova tentativa). Sandbox aceita.
+    if (c.asaasChargeId) {
+      const cfg = await loadAsaasConfig(user.companyId);
+      const r = await providerRefundCharge({ mode: cfg.mode, apiKey: cfg.apiKey, chargeId: c.asaasChargeId, amountCents: full ? undefined : refundCents });
+      if (!r.ok) return { ok: false as const, providerError: r.error ?? "erro" };
     }
+
+    await tx
+      .update(payments)
+      .set({ status: full ? "refunded" : "partially_refunded", refundedAt: new Date(), amountRefundedCents: totalRefunded, statusReason: reason })
+      .where(eq(payments.id, id));
+    return { ok: true as const, refundCents, full, appointmentId: c.appointmentId };
+  });
+
+  if (!result.ok) {
+    if (result.providerError) {
+      await logEvent(user, id, { type: "note", label: "Falha ao estornar no provedor", detail: `Asaas não processou o estorno (${result.providerError}). Nada foi estornado; tente novamente.`, system: true });
+      await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.refund_failed", targetType: "payment", targetId: id, detail: `Estorno recusado pelo provedor: ${result.providerError}` });
+    }
+    revalidateCharge(id);
+    return;
   }
 
-  await db
-    .update(payments)
-    .set({ status: full ? "refunded" : "partially_refunded", refundedAt: new Date(), amountRefundedCents: totalRefunded, statusReason: reason })
-    .where(eq(payments.id, id));
-
-  if (String(formData.get("cancelAppointment") ?? "") === "1" && charge.appointmentId) {
+  if (String(formData.get("cancelAppointment") ?? "") === "1" && result.appointmentId) {
     await db
       .update(appointments)
       .set({ status: "canceled", canceledReason: "Estorno da cobrança" })
-      .where(and(eq(appointments.id, charge.appointmentId), tenantFilter(user, appointments.companyId, appointments.clinicId)));
+      .where(and(eq(appointments.id, result.appointmentId), tenantFilter(user, appointments.companyId, appointments.clinicId)));
+    // Cancelar a consulta no estorno também devolve à fila de espera quem a encaixou.
+    await reopenWaitlistForAppointment(user, result.appointmentId);
     revalidatePath("/agenda");
   }
 
   await logEvent(user, id, {
-    type: full ? "refunded" : "partial_refunded",
-    label: full ? "Estornada" : "Estorno parcial",
-    detail: `${brl(refundCents)} · ${reason}`,
-    amountCents: refundCents,
+    type: result.full ? "refunded" : "partial_refunded",
+    label: result.full ? "Estornada" : "Estorno parcial",
+    detail: `${brl(result.refundCents)} · ${reason}`,
+    amountCents: result.refundCents,
   });
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
-    { action: "payment.refund", targetType: "payment", targetId: id, detail: `Estornou ${brl(refundCents)}${full ? "" : " (parcial)"}: ${reason}` },
+    { action: "payment.refund", targetType: "payment", targetId: id, detail: `Estornou ${brl(result.refundCents)}${result.full ? "" : " (parcial)"}: ${reason}` },
   );
   revalidateCharge(id);
 }
@@ -538,8 +701,50 @@ export async function openDispute(formData: FormData): Promise<void> {
   const charge = await loadCharge(user, id);
   if (!charge || charge.status !== "paid") return;
   const reason = String(formData.get("reason") ?? "").trim() || "Contestação aberta pelo portador";
-  await db.update(payments).set({ status: "in_dispute", disputedAt: new Date(), statusReason: reason }).where(eq(payments.id, id));
+  // Condiciona a "paid": um estorno concorrente (paid->refunded) não pode ser
+  // sobrescrito por "in_dispute" com base num estado já defasado.
+  const disputed = await db.update(payments).set({ status: "in_dispute", disputedAt: new Date(), statusReason: reason }).where(and(eq(payments.id, id), eq(payments.status, "paid"))).returning({ id: payments.id });
+  if (!disputed[0]) return revalidateCharge(id);
   await logEvent(user, id, { type: "disputed", label: "Disputa aberta", detail: `${reason}. Consulta sinalizada; decisão é humana.`, system: true });
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.dispute", targetType: "payment", targetId: id, detail: `Disputa aberta: ${reason}` });
+  revalidateCharge(id);
+}
+
+// Resolução da disputa/chargeback (fecha o ciclo aberto por openDispute, que antes
+// não tinha desfecho: a cobrança ficava presa em "in_dispute" para sempre e o valor
+// sumia do "Recebido" sem volta). Ganha => a clínica manteve o dinheiro, volta a
+// "paid". Perdida => o adquirente reverteu o valor (chargeback), vira "refunded" com
+// o recebido marcado como estornado. Status-gated em "in_dispute" (RETURNING: uma
+// ação concorrente não sobrescreve um estado já mudado). Não toca na consulta — a
+// decisão clínica segue humana, como no abrir a disputa. Ação de gestão, auditada.
+export async function resolveDispute(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  await assertCap(user, "finance.view");
+  if (!MANAGEMENT.has(user.role)) return;
+  const id = String(formData.get("id") ?? "");
+  const outcome = String(formData.get("outcome") ?? "");
+  if (outcome !== "won" && outcome !== "lost") return;
+  const charge = await loadCharge(user, id);
+  if (!charge || charge.status !== "in_dispute") return;
+  const reason = String(formData.get("reason") ?? "").trim();
+  if (outcome === "won") {
+    const won = await db
+      .update(payments)
+      .set({ status: "paid", statusReason: reason || "Disputa ganha; valor mantido pela clínica." })
+      .where(and(eq(payments.id, id), eq(payments.status, "in_dispute")))
+      .returning({ id: payments.id });
+    if (!won[0]) return revalidateCharge(id);
+    await logEvent(user, id, { type: "reconciled", label: "Disputa resolvida (ganha)", detail: reason || "Valor mantido pela clínica.", system: true });
+    await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.dispute_resolved", targetType: "payment", targetId: id, detail: `Disputa ganha${reason ? `: ${reason}` : ""}` });
+  } else {
+    const lost = await db
+      .update(payments)
+      .set({ status: "refunded", refundedAt: new Date(), amountRefundedCents: charge.amountPaidCents, statusReason: reason || "Disputa perdida; valor revertido pelo adquirente (chargeback)." })
+      .where(and(eq(payments.id, id), eq(payments.status, "in_dispute")))
+      .returning({ id: payments.id });
+    if (!lost[0]) return revalidateCharge(id);
+    await logEvent(user, id, { type: "refunded", label: "Disputa resolvida (perdida)", detail: reason || "Chargeback: valor revertido ao portador.", amountCents: charge.amountPaidCents, system: true });
+    await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payment.dispute_resolved", targetType: "payment", targetId: id, detail: `Disputa perdida (chargeback ${brl(charge.amountPaidCents)})${reason ? `: ${reason}` : ""}` });
+  }
   revalidateCharge(id);
 }

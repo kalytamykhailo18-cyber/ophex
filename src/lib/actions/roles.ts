@@ -1,15 +1,21 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { roles, users, clinics, roleEnum } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
-import { hashPassword, revokeSessions } from "@/lib/auth";
-import { sanitizeCapabilities } from "@/lib/rbac";
-import { seatCheck } from "@/lib/entitlements";
+import { hashPassword } from "@/lib/auth";
+import { sanitizeCapabilities, grantableCapabilities } from "@/lib/rbac";
+import { seatCheck, underSeatCap } from "@/lib/entitlements";
 import { logAudit } from "@/lib/audit";
+import { releaseUserWork } from "@/lib/user-offboarding";
+
+// underSeatCap (consumo de assento serializado por advisory lock + recontagem) é
+// compartilhado com o onboarding em @/lib/entitlements: todos os caminhos que criam/
+// reativam usuário contendem na mesma trava "seats" por empresa (fecha o furo do teto
+// do plano sob concorrência).
 
 export type RoleState = { error?: string; ok?: boolean } | undefined;
 
@@ -35,6 +41,10 @@ export async function createRole(_prev: RoleState, formData: FormData): Promise<
 
   const caps = sanitizeCapabilities(readCaps(formData));
   if (caps.length === 0) return { error: "Selecione ao menos uma permissão." };
+  // Teto de concessão: ninguém cria um papel com permissões que não possui (barra
+  // a autoescalonamento via papel personalizado). Ver grantableCapabilities.
+  const grantable = new Set(grantableCapabilities(user));
+  if (caps.some((c) => !grantable.has(c))) return { error: "Você não pode conceder permissões que você mesmo não possui." };
 
   try {
     await db.insert(roles).values({
@@ -69,6 +79,20 @@ export async function updateRole(_prev: RoleState, formData: FormData): Promise<
 
   const caps = sanitizeCapabilities(readCaps(formData));
   if (caps.length === 0) return { error: "Selecione ao menos uma permissão." };
+
+  // Teto de concessão na edição. O ator pode conceder só o que possui, MAS pode
+  // preservar permissões que o papel já tinha e que ele não possui (ex.: um papel
+  // de financeiro criado pelo dono, editado depois por um admin sem billing.manage):
+  // renomear/ajustar não pode cunhar NOVAS permissões acima do ator, mas também não
+  // deve derrubar em silêncio o que o dono já concedeu. allowed = concedíveis ∪ atuais.
+  const [existing] = await db
+    .select({ capabilities: roles.capabilities })
+    .from(roles)
+    .where(and(eq(roles.id, id), eq(roles.companyId, user.companyId)))
+    .limit(1);
+  if (!existing) return { error: "Papel não encontrado." };
+  const allowed = new Set([...grantableCapabilities(user), ...sanitizeCapabilities(existing.capabilities)]);
+  if (caps.some((c) => !allowed.has(c))) return { error: "Você não pode conceder permissões que você mesmo não possui." };
 
   try {
     const res = await db
@@ -118,19 +142,31 @@ export async function deleteRole(formData: FormData): Promise<void> {
 
 const baseRoleSchema = z.enum(roleEnum.enumValues);
 
-// Resolve o customRoleId do formulário garantindo que pertence à empresa.
+// Resolve o customRoleId do formulário garantindo que pertence à empresa E que o
+// ator pode conceder TODAS as permissões do papel (mesmo teto de createRole/
+// updateRole, INC608). Sem este teto, um admin podia ATRIBUIR a outra pessoa — ou,
+// ao criar usuário, a uma conta cuja senha ele mesmo define — um papel feito pelo
+// dono com permissões acima das próprias (ex.: billing.manage, spec 9.3), espalhando
+// privilégio por atribuição mesmo sem poder criá-lo. `keepId` isenta o papel que o
+// alvo JÁ tem: trocar só os outros campos (clínica/ativo) não deve ser bloqueado.
 async function resolveCustomRole(
-  companyId: string,
+  actor: Awaited<ReturnType<typeof requireUser>>,
   raw: FormDataEntryValue | null,
-): Promise<{ ok: true; value: string | null } | { ok: false }> {
+  keepId: string | null,
+): Promise<{ ok: true; value: string | null } | { ok: false; reason: "invalid" | "escalate" }> {
   const v = String(raw ?? "").trim();
   if (!v) return { ok: true, value: null };
-  const owned = await db
-    .select({ id: roles.id })
+  const [owned] = await db
+    .select({ id: roles.id, capabilities: roles.capabilities })
     .from(roles)
-    .where(and(eq(roles.id, v), eq(roles.companyId, companyId)))
+    .where(and(eq(roles.id, v), eq(roles.companyId, actor.companyId)))
     .limit(1);
-  if (!owned[0]) return { ok: false };
+  if (!owned) return { ok: false, reason: "invalid" };
+  if (v !== keepId) {
+    const grantable = new Set(grantableCapabilities(actor));
+    const caps = sanitizeCapabilities(owned.capabilities);
+    if (caps.some((c) => !grantable.has(c))) return { ok: false, reason: "escalate" };
+  }
   return { ok: true, value: v };
 }
 
@@ -174,8 +210,8 @@ export async function createUser(_prev: RoleState, formData: FormData): Promise<
     return { error: "Apenas o dono pode criar outro dono." };
   }
 
-  const custom = await resolveCustomRole(user.companyId, formData.get("customRoleId"));
-  if (!custom.ok) return { error: "Papel personalizado inválido." };
+  const custom = await resolveCustomRole(user, formData.get("customRoleId"), null);
+  if (!custom.ok) return { error: custom.reason === "escalate" ? "Você não pode atribuir um papel com permissões que você mesmo não possui." : "Papel personalizado inválido." };
   const clinic = await resolveClinic(user.companyId, formData.get("clinicId"));
   if (!clinic.ok) return { error: "Clínica inválida." };
 
@@ -189,20 +225,31 @@ export async function createUser(_prev: RoleState, formData: FormData): Promise<
 
   const passwordHash = await hashPassword(parsed.data.password);
 
+  // Insere SOB a trava de assento com recontagem (fecha a corrida do teto do plano).
+  // A violação do índice único de e-mail propaga para FORA (aborta a transação) e é
+  // tratada aqui — capturá-la dentro deixaria a transação abortada tentar commitar.
+  let seatOver = false;
   try {
-    await db.insert(users).values({
-      companyId: user.companyId,
-      clinicId: clinic.value,
-      name: parsed.data.name,
-      email: parsed.data.email,
-      passwordHash,
-      role: roleParsed.data,
-      customRoleId: custom.value,
-      active: true,
+    seatOver = await underSeatCap(user.companyId, seat.limit, async (tx) => {
+      await tx.insert(users).values({
+        companyId: user.companyId,
+        clinicId: clinic.value,
+        name: parsed.data.name,
+        email: parsed.data.email,
+        passwordHash,
+        role: roleParsed.data,
+        customRoleId: custom.value,
+        active: true,
+      });
     });
   } catch {
     // Índice único global de e-mail.
     return { error: "Já existe uma conta com esse e-mail." };
+  }
+  if (seatOver) {
+    const s = await seatCheck(user.companyId);
+    await logAudit(user, { action: "plan.seat_blocked", targetType: "subscription", targetLabel: "usuarios", detail: `Tentou adicionar usuário acima do limite do plano (${s.used}/${s.limit}).` });
+    return { error: s.message ?? "Limite de usuários do plano atingido." };
   }
 
   await logAudit(user, {
@@ -230,7 +277,7 @@ export async function updateUser(_prev: RoleState, formData: FormData): Promise<
 
   // O alvo precisa ser da mesma empresa.
   const targetRows = await db
-    .select({ id: users.id, role: users.role, name: users.name, email: users.email, active: users.active })
+    .select({ id: users.id, role: users.role, name: users.name, email: users.email, active: users.active, customRoleId: users.customRoleId })
     .from(users)
     .where(and(eq(users.id, id), eq(users.companyId, user.companyId)))
     .limit(1);
@@ -245,16 +292,20 @@ export async function updateUser(_prev: RoleState, formData: FormData): Promise<
     return { error: "Apenas o dono pode gerenciar a conta de um dono." };
   }
 
-  const custom = await resolveCustomRole(user.companyId, formData.get("customRoleId"));
-  if (!custom.ok) return { error: "Papel personalizado inválido." };
+  const custom = await resolveCustomRole(user, formData.get("customRoleId"), target.customRoleId ?? null);
+  if (!custom.ok) return { error: custom.reason === "escalate" ? "Você não pode atribuir um papel com permissões que você mesmo não possui." : "Papel personalizado inválido." };
   const clinic = await resolveClinic(user.companyId, formData.get("clinicId"));
   if (!clinic.ok) return { error: "Clínica inválida." };
   const active = String(formData.get("active") ?? "") === "on";
 
   // Reativar uma conta (inativa -> ativa) também consome um assento: barra se o
-  // plano já está no teto (Fase 7 §6.2).
-  if (active && !target.active) {
+  // plano já está no teto (Fase 7 §6.2). Pré-checagem para falha rápida; a decisão
+  // autoritativa (sob trava + recontagem) acontece junto do update, abaixo.
+  const reactivating = active && !target.active;
+  let seatLimit = 0;
+  if (reactivating) {
     const seat = await seatCheck(user.companyId);
+    seatLimit = seat.limit;
     if (!seat.ok) {
       await logAudit(user, { action: "plan.seat_blocked", targetType: "user", targetLabel: target.email, detail: `Tentou reativar ${target.name} acima do limite do plano (${seat.used}/${seat.limit}).` });
       return { error: seat.message };
@@ -271,16 +322,44 @@ export async function updateUser(_prev: RoleState, formData: FormData): Promise<
     newHash = await hashPassword(rawPassword);
   }
 
-  await db
-    .update(users)
-    .set({
-      role: roleParsed.data,
-      customRoleId: custom.value,
-      clinicId: clinic.value,
-      active,
-      ...(newHash ? { passwordHash: newHash } : {}),
-    })
-    .where(and(eq(users.id, id), eq(users.companyId, user.companyId)));
+  const setValues = {
+    role: roleParsed.data,
+    customRoleId: custom.value,
+    clinicId: clinic.value,
+    active,
+    // Redefinir a senha derruba as sessões do membro na MESMA escrita (bump de
+    // tokenVersion), não num revokeSessions separado depois. Antes eram duas UPDATEs
+    // na linha do alvo (senha; depois tokenVersion); se a 2a falhasse entre elas, a
+    // senha mudava mas as sessões antigas seguiam válidas — exatamente o que um reset
+    // feito por admin deve matar (ex.: cortar o acesso de uma conta comprometida ou
+    // de quem saiu). Mesma atomicidade do changeOwnPassword. No-op sem troca de senha.
+    ...(newHash ? { passwordHash: newHash, tokenVersion: sql`${users.tokenVersion} + 1` } : {}),
+  };
+  const whereUser = and(eq(users.id, id), eq(users.companyId, user.companyId));
+
+  if (reactivating) {
+    // Reativação consome assento: aplica SOB a trava por empresa com recontagem, na
+    // MESMA transação (serializa com createUser e outras reativações). Se outro
+    // pedido encheu o teto entre a pré-checagem e aqui, barra sem reativar.
+    const seatOver = await underSeatCap(user.companyId, seatLimit, async (tx) => {
+      await tx.update(users).set(setValues).where(whereUser);
+    });
+    if (seatOver) {
+      const s = await seatCheck(user.companyId);
+      await logAudit(user, { action: "plan.seat_blocked", targetType: "user", targetLabel: target.email, detail: `Tentou reativar ${target.name} acima do limite do plano (${s.used}/${s.limit}).` });
+      return { error: s.message ?? "Limite de usuários do plano atingido." };
+    }
+  } else {
+    await db.update(users).set(setValues).where(whereUser);
+  }
+
+  // Inativou a conta (ativa -> inativa): devolve à equipe o trabalho em aberto
+  // que estava atribuído a ela, senão conversas e tarefas ficam penduradas num
+  // dono que não entra mais no sistema e somem das filas (ver releaseUserWork).
+  let released = { conversations: 0, tasks: 0 };
+  if (!active && target.active) {
+    released = await releaseUserWork(user.companyId, id);
+  }
 
   await logAudit(user, {
     action: "user.update",
@@ -288,11 +367,15 @@ export async function updateUser(_prev: RoleState, formData: FormData): Promise<
     targetLabel: target.email,
     detail: `Atualizou o acesso de ${target.name}: cargo ${roleParsed.data}${
       custom.value ? ", com papel personalizado" : ""
-    }${active ? "" : ", conta inativada"}.`,
+    }${active ? "" : ", conta inativada"}${
+      !active && (released.conversations > 0 || released.tasks > 0)
+        ? ` (devolveu à fila ${released.conversations} conversa(s) e ${released.tasks} tarefa(s))`
+        : ""
+    }.`,
   });
   if (newHash) {
-    // A senha mudou: derruba todas as sessões ativas do membro.
-    await revokeSessions(id);
+    // A senha mudou: as sessões ativas do membro já caíram no UPDATE acima
+    // (tokenVersion++ na mesma escrita do passwordHash) — sem revokeSessions extra.
     await logAudit(user, {
       action: "auth.password_reset",
       targetType: "user",

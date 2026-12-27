@@ -1,9 +1,12 @@
 import "server-only";
-import { and, eq, desc, gte } from "drizzle-orm";
+import { and, eq, desc, gte, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, patients, waMessages, waConversations, automationJobs, whatsappChannels } from "@/db/schema";
 import { providerSend } from "@/lib/whatsapp/provider";
 import { logAudit } from "@/lib/audit";
+import { reopenWaitlistForCanceledAppointment } from "@/lib/waitlist";
+import { removeAppointmentFromCalendar } from "@/lib/calendar/sync";
+import { cancelOpenChargesForAppointment } from "@/lib/actions/payments";
 import type { WebhookChannel } from "@/lib/whatsapp/inbound";
 
 /**
@@ -114,7 +117,17 @@ export async function handleReminderReply(
 
   if (action === "confirmed") {
     if (appt.status === "scheduled") {
-      await db.update(appointments).set({ status: "confirmed" }).where(eq(appointments.id, appt.id));
+      // Confirmação atômica: só vira scheduled→confirmed se a consulta AINDA está
+      // "scheduled". Sem a condição, uma resposta tardia do paciente, após a
+      // consulta ter sido cancelada/remarcada entre a leitura e aqui, ressuscitaria
+      // uma consulta cancelada para "confirmed" (um UPDATE cego fura o mapa de
+      // transições). Se perdeu a corrida, não força: devolve para a equipe/IA.
+      const won = await db
+        .update(appointments)
+        .set({ status: "confirmed" })
+        .where(and(eq(appointments.id, appt.id), eq(appointments.status, "scheduled")))
+        .returning({ id: appointments.id });
+      if (won.length === 0) return { handled: false };
       await logAudit(sysActor, { action: "appointment.confirm", targetType: "appointment", targetId: appt.id, detail: "Paciente confirmou a consulta pelo lembrete." });
       if (ch) await reply(ch, channel.companyId, ctx.conversationId, ctx.phone, "Perfeito, sua consulta está confirmada. Até lá!", "Confirmação automática");
       return { handled: true, action: "confirmed", appointmentId: appt.id };
@@ -134,7 +147,24 @@ export async function handleReminderReply(
 
   if (action === "canceled") {
     if (["scheduled", "pending_payment", "confirmed"].includes(appt.status)) {
-      await db.update(appointments).set({ status: "canceled", canceledReason: "Cancelado pelo paciente via lembrete." }).where(eq(appointments.id, appt.id));
+      // Cancelamento atômico: condiciona a um estado ainda cancelável e só o
+      // vencedor (RETURNING com linha) dispara os efeitos (fila de espera, agenda
+      // do Google, cobranças, auditoria, resposta). Sem isto, uma consulta já
+      // cancelada/concluída por outro caminho entre a leitura e aqui refaria todos
+      // os efeitos e mandaria uma 2a resposta de cancelamento ao paciente.
+      const won = await db
+        .update(appointments)
+        .set({ status: "canceled", canceledReason: "Cancelado pelo paciente via lembrete." })
+        .where(and(eq(appointments.id, appt.id), inArray(appointments.status, ["scheduled", "pending_payment", "confirmed"])))
+        .returning({ id: appointments.id });
+      if (won.length === 0) return { handled: false };
+      // Devolve à lista de espera quem havia sido encaixado nesta vaga.
+      await reopenWaitlistForCanceledAppointment(channel.companyId, appt.id, { id: null, name: "Paciente (via lembrete)" });
+      // Consulta cancelada libera o horário: tira o espelho da agenda do Google.
+      await removeAppointmentFromCalendar(channel.companyId, appt.id);
+      // Cancela cobrança(s) aberta(s) vinculada(s): o paciente cancelou pelo
+      // lembrete, não deve seguir com cobrança viva (espelho do cancelCharge).
+      await cancelOpenChargesForAppointment(channel.companyId, appt.id, "Consulta cancelada pelo paciente via lembrete");
       await logAudit(sysActor, { action: "appointment.cancel", targetType: "appointment", targetId: appt.id, detail: "Paciente cancelou a consulta pelo lembrete." });
       if (ch) await reply(ch, channel.companyId, ctx.conversationId, ctx.phone, "Tudo bem, sua consulta foi cancelada. Quando quiser, é só chamar para marcar outro horário.", "Cancelamento pelo lembrete");
       return { handled: true, action: "canceled", appointmentId: appt.id };

@@ -45,9 +45,12 @@ export async function createSchedule(formData: FormData): Promise<void> {
     const emailRaw = String(formData.get("externalEmail") ?? "").trim();
     if (emailRaw) {
       // Permite uma lista separada por vírgula; só e-mails válidos entram.
-      for (const e of emailRaw.split(",").map((x) => x.trim()).filter(Boolean)) {
-        if (isValidEmail(e)) recipients.push({ type: "email", value: e });
-      }
+      const parsed = emailRaw.split(",").map((x) => x.trim()).filter(Boolean);
+      const valid = parsed.filter((e) => isValidEmail(e));
+      // Se a pessoa digitou endereços e nenhum é válido, não cria em silêncio um
+      // envio só para ela mesma: avisa que o e-mail externo não foi aceito.
+      if (valid.length === 0) redirect(`${PATH}?err=email`);
+      for (const e of valid) recipients.push({ type: "email", value: e });
     }
   }
   // Sempre garante ao menos o próprio usuário; quem não é dono/admin fica só com ele.
@@ -63,8 +66,10 @@ export async function createSchedule(formData: FormData): Promise<void> {
   let approvedAt: Date | null = null;
   if (requiresApproval) {
     const approved = String(formData.get("approveSensitive") ?? "") === "on";
-    // A aprovação é do dono/admin; sem ela, não cria.
-    if (!approved || !canScheduleForOthers(user.role)) return;
+    // A aprovação é do dono/admin; sem ela, não cria — e avisa o porquê em vez
+    // de falhar em silêncio quando a pessoa esquece de marcar a caixa.
+    if (!canScheduleForOthers(user.role)) return;
+    if (!approved) redirect(`${PATH}?err=aprovacao`);
     approvedBy = user.id;
     approvedByName = user.name;
     approvedAt = new Date();
@@ -107,8 +112,18 @@ export async function toggleSchedule(formData: FormData): Promise<void> {
   if (!s) return;
   if (s.createdBy !== user.id && !canScheduleForOthers(user.role)) return;
   const enabled = !s.enabled;
-  await db.update(reportSchedules).set({ enabled, updatedAt: new Date() }).where(eq(reportSchedules.id, id));
-  await logAudit(user, { action: "report.schedule.toggle", targetType: "report_schedule", targetId: id, targetLabel: s.label, detail: enabled ? `Reativou o agendamento "${s.label}".` : `Pausou o agendamento "${s.label}".` });
+  // Flip condicionado ao estado OBSERVADO (eq enabled = s.enabled lido) + RETURNING:
+  // s.enabled e anterior a escrita. Sem o gate, um duplo clique (ou dois gestores)
+  // gravava DUAS trilhas "Reativou/Pausou o agendamento" com so uma transicao real.
+  // Mesmo padrao dos toggles gated do app (archivePipeline/togglePublicPage).
+  const flipped = await db
+    .update(reportSchedules)
+    .set({ enabled, updatedAt: new Date() })
+    .where(and(eq(reportSchedules.id, id), eq(reportSchedules.enabled, s.enabled)))
+    .returning({ id: reportSchedules.id });
+  if (flipped[0]) {
+    await logAudit(user, { action: "report.schedule.toggle", targetType: "report_schedule", targetId: id, targetLabel: s.label, detail: enabled ? `Reativou o agendamento "${s.label}".` : `Pausou o agendamento "${s.label}".` });
+  }
   revalidatePath(PATH);
 }
 
@@ -118,7 +133,14 @@ export async function deleteSchedule(formData: FormData): Promise<void> {
   const [s] = await db.select().from(reportSchedules).where(and(eq(reportSchedules.id, id), eq(reportSchedules.companyId, user.companyId))).limit(1);
   if (!s) return;
   if (s.createdBy !== user.id && !canScheduleForOthers(user.role)) return;
-  await db.delete(reportSchedules).where(eq(reportSchedules.id, id));
+  // So audita quem de fato removeu a linha (DELETE ... RETURNING): sem isto, um duplo
+  // clique gravava DUAS trilhas "Removeu o agendamento" (a 2a sobre uma linha ja
+  // apagada). Mesmo padrao dos deletes gated (quick-replies/reminders/whatsapp-templates).
+  const removed = await db.delete(reportSchedules).where(eq(reportSchedules.id, id)).returning({ id: reportSchedules.id });
+  if (!removed[0]) {
+    revalidatePath(PATH);
+    return;
+  }
   await logAudit(user, { action: "report.schedule.delete", targetType: "report_schedule", targetId: id, targetLabel: s.label, detail: `Removeu o agendamento "${s.label}".` });
   revalidatePath(PATH);
 }

@@ -14,7 +14,7 @@ const HEALTH_LABEL: Record<TenantHealth, string> = {
 
 function fmtDate(d: Date | null): string {
   if (!d) return "—";
-  return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Sao_Paulo" });
 }
 
 export default async function TenantsPage() {

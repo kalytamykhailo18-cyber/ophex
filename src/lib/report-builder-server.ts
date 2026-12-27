@@ -17,6 +17,7 @@ import {
 } from "@/db/schema";
 import { tenantFilter } from "@/lib/guard";
 import { rangeToDates } from "@/lib/reports";
+import { saoPauloWallNow } from "@/lib/tz";
 import { subjectByKey, dimByKey, metricLabel, isCurrencyMetric } from "@/lib/report-builder";
 import type { SavedReportConfig, SavedReport } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth";
@@ -37,6 +38,11 @@ type SubjectMap = {
   company: AnyPgColumn;
   clinic: AnyPgColumn;
   date: AnyPgColumn;
+  // A coluna de data é "flutuante" (hora de parede de SP gravada como se UTC,
+  // ex.: appointments.startsAt), então os limites de período (que vêm em UTC
+  // real de rangeToDates) precisam ir para o mesmo referencial de parede antes
+  // de comparar — senão o relatório erra a faixa de 3h na virada do dia/mês.
+  dateFloating?: boolean;
   dim: Record<string, AnyPgColumn>;
   sum: Record<string, AnyPgColumn>;
   from: PgTable;
@@ -48,7 +54,7 @@ function mapFor(subjectKey: string): SubjectMap | null {
       return { company: patients.companyId, clinic: patients.clinicId, date: patients.createdAt, from: patients,
         dim: { stage: patients.stage, source: patients.source, payerType: patients.payerType, consentStatus: patients.consentStatus }, sum: {} };
     case "appointments":
-      return { company: appointments.companyId, clinic: appointments.clinicId, date: appointments.startsAt, from: appointments,
+      return { company: appointments.companyId, clinic: appointments.clinicId, date: appointments.startsAt, dateFloating: true, from: appointments,
         dim: { status: appointments.status, doctor: appointments.doctorId, service: appointments.serviceId }, sum: {} };
     case "charges":
       return { company: payments.companyId, clinic: payments.clinicId, date: payments.createdAt, from: payments,
@@ -73,8 +79,12 @@ export async function runReport(user: CurrentUser, config: SavedReportConfig): P
   if (!user.capabilities.includes(subject.cap)) return empty;
 
   const { start, end } = rangeToDates(config.range);
-  const conds = [tenantFilter(user, m.company, m.clinic), lte(m.date, end)];
-  if (start) conds.push(gte(m.date, start));
+  // Para uma coluna flutuante (appointments.startsAt), os limites UTC reais
+  // precisam ir ao referencial de parede de SP antes de comparar (ver dateFloating).
+  const startB = m.dateFloating && start ? saoPauloWallNow(start) : start;
+  const endB = m.dateFloating ? saoPauloWallNow(end) : end;
+  const conds = [tenantFilter(user, m.company, m.clinic), lte(m.date, endB)];
+  if (startB) conds.push(gte(m.date, startB));
   // Filtro enum opcional.
   if (config.filterField && config.filterValue) {
     const col = m.dim[config.filterField];
@@ -99,7 +109,16 @@ export async function runReport(user: CurrentUser, config: SavedReportConfig): P
     return { ok: true, metricLabel: mLabel, currency, groupLabel: null, rows: [], total };
   }
 
+  // Coluna de agrupamento resolvida no mapa de query (m.dim). Guarda simétrica à
+  // da soma (sumCol acima): o catálogo de dimensões (SUBJECTS em report-builder.ts)
+  // e o mapa de colunas (mapFor) são mantidos separados; se um dia divergirem (uma
+  // dimensão nova no catálogo sem coluna no mapa), groupCol seria undefined e o
+  // .groupBy(undefined) derrubaria a página do relatório. Nesse caso cai no
+  // resultado só-total, como quando não há agrupamento.
   const groupCol = m.dim[groupDim.key];
+  if (!groupCol) {
+    return { ok: true, metricLabel: mLabel, currency, groupLabel: null, rows: [], total };
+  }
   const grouped = await db
     .select({ k: groupCol, v: agg })
     .from(m.from)
@@ -110,11 +129,15 @@ export async function runReport(user: CurrentUser, config: SavedReportConfig): P
   let labelOf: (k: string | null) => string;
   if (groupDim.kind === "user") {
     const ids = grouped.map((r) => r.k).filter((v): v is string => !!v);
-    const names = ids.length ? await db.select({ id: usersTable.id, name: usersTable.name }).from(usersTable).where(inArray(usersTable.id, ids)) : [];
+    // Escopo por empresa na resolução dos nomes (paridade com assigneeNames): os
+    // ids já vêm da agregação com tenantFilter (são da empresa do leitor), então o
+    // filtro é result-neutral, mas mantém a defesa em profundidade do resto do
+    // módulo — nenhum join de relatório lê fora do inquilino nem por engano.
+    const names = ids.length ? await db.select({ id: usersTable.id, name: usersTable.name }).from(usersTable).where(and(eq(usersTable.companyId, user.companyId), inArray(usersTable.id, ids))) : [];
     labelOf = (k) => (k ? names.find((n) => n.id === k)?.name ?? "—" : "Sem responsável");
   } else if (groupDim.kind === "service") {
     const ids = grouped.map((r) => r.k).filter((v): v is string => !!v);
-    const svcs = ids.length ? await db.select({ id: servicesTable.id, name: servicesTable.name }).from(servicesTable).where(inArray(servicesTable.id, ids)) : [];
+    const svcs = ids.length ? await db.select({ id: servicesTable.id, name: servicesTable.name }).from(servicesTable).where(and(eq(servicesTable.companyId, user.companyId), inArray(servicesTable.id, ids))) : [];
     labelOf = (k) => (k ? svcs.find((s) => s.id === k)?.name ?? "—" : "Sem serviço");
   } else if (groupDim.kind === "enum") {
     labelOf = (k) => (k ? groupDim.options?.find((o) => o.value === k)?.label ?? k : "—");

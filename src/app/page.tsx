@@ -26,7 +26,7 @@ import {
 } from "@/components/icons";
 
 export const metadata = {
-  title: "MedFlow — A gestão completa da sua clínica",
+  title: "Ophex — A gestão completa da sua clínica",
   description:
     "Prontuário, agenda, CRM, WhatsApp, pagamentos, automações e inteligência artificial em uma só plataforma. Feito para clínicas e consultórios.",
 };
@@ -524,7 +524,7 @@ export default function LandingPage() {
           <div>
             <div className="flex items-center gap-2.5">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white"><IconActivity className="h-5 w-5" /></span>
-              <span className="font-display text-lg font-extrabold tracking-tight text-ink">MedFlow</span>
+              <span className="font-display text-lg font-extrabold tracking-tight text-ink">Ophex</span>
             </div>
             <p className="mt-3 max-w-xs text-sm text-muted">
               A plataforma completa para clínicas e consultórios: gestão, atendimento e
@@ -545,7 +545,7 @@ export default function LandingPage() {
           ))}
         </div>
         <div className="mx-auto mt-10 flex max-w-6xl flex-col items-center justify-between gap-3 border-t border-line px-5 pt-6 text-xs text-faint lg:flex-row lg:px-8">
-          <span>© {new Date().getFullYear()} MedFlow. Todos os direitos reservados.</span>
+          <span>© {new Date().getFullYear()} Ophex. Todos os direitos reservados.</span>
           <span className="flex items-center gap-1.5"><IconHeart className="h-3.5 w-3.5 text-danger" /> Feito para quem cuida de pessoas</span>
         </div>
       </footer>
@@ -638,7 +638,7 @@ const PLANS = [
 const INTEGRATIONS = ["WhatsApp Business", "PIX", "Asaas", "Mercado Pago", "Stripe", "Google Calendar", "OpenAI", "Gemini"];
 
 const FAQ = [
-  { q: "Preciso instalar algo?", a: "Não. O MedFlow roda no navegador, em qualquer computador ou celular. Você acessa com e-mail e senha." },
+  { q: "Preciso instalar algo?", a: "Não. O Ophex roda no navegador, em qualquer computador ou celular. Você acessa com e-mail e senha." },
   { q: "Os dados de uma clínica aparecem para outra?", a: "Nunca. Cada clínica enxerga apenas os seus próprios pacientes, agendas e financeiro. O isolamento é aplicado em cada leitura e escrita e é testado automaticamente." },
   { q: "A IA é obrigatória? E o custo?", a: "Não é obrigatória. Sem uma chave de IA, todos os módulos funcionam manualmente. Quando ativada, usa um modelo barato por padrão e recebe só o trecho relevante, para manter o custo baixo." },
   { q: "Consigo usar meu WhatsApp atual?", a: "O atendimento começa pelo inbox com link direto e, na ativação da API oficial do WhatsApp Business, passa a enviar e receber pelo número da clínica." },
@@ -649,7 +649,7 @@ const FAQ = [
 const FOOTER_COLS = [
   { title: "Produto", links: [{ label: "Recursos", href: "#recursos" }, { label: "Inteligência", href: "#ia" }, { label: "Preços", href: "#precos" }, { label: "Segurança", href: "#seguranca" }] },
   { title: "Plataforma", links: [{ label: "Entrar", href: "/login" }, { label: "Demonstração", href: "/login" }, { label: "FAQ", href: "#faq" }] },
-  { title: "Legal", links: [{ label: "Privacidade (LGPD)", href: "#seguranca" }, { label: "Termos de uso", href: "#" }] },
+  { title: "Legal", links: [{ label: "Política de Privacidade", href: "/privacidade" }, { label: "Termos de uso", href: "/termos" }] },
 ];
 
 /* ======================================================================

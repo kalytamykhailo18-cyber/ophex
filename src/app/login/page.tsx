@@ -23,7 +23,7 @@ export default function LoginPage() {
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 backdrop-blur">
             <IconActivity className="h-5 w-5" />
           </span>
-          <span className="font-display text-lg font-extrabold tracking-tight">MedFlow</span>
+          <span className="font-display text-lg font-extrabold tracking-tight">Ophex</span>
         </div>
 
         <div className="relative max-w-sm">
@@ -46,7 +46,7 @@ export default function LoginPage() {
           </ul>
         </div>
 
-        <div className="relative text-xs text-white/50">© {new Date().getFullYear()} MedFlow</div>
+        <div className="relative text-xs text-white/50">© {new Date().getFullYear()} Ophex</div>
       </div>
 
       {/* Form */}
@@ -57,7 +57,7 @@ export default function LoginPage() {
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white">
                 <IconActivity className="h-5 w-5" />
               </span>
-              <span className="font-display text-lg font-extrabold tracking-tight text-ink">MedFlow</span>
+              <span className="font-display text-lg font-extrabold tracking-tight text-ink">Ophex</span>
             </div>
           </div>
 

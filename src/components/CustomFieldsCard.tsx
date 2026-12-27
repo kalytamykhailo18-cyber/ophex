@@ -4,6 +4,7 @@
 // (server action) e `hidden` (o id do registro que a action espera).
 import { formatValue, editValue } from "@/lib/custom-fields";
 import type { CustomField } from "@/db/schema";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export default function CustomFieldsCard({
   defs,
@@ -69,7 +70,7 @@ export default function CustomFieldsCard({
           );
         })}
       </div>
-      <button type="submit" className="btn btn-sm btn-primary">Salvar campos</button>
+      <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar campos</SubmitButton>
     </form>
   );
 }

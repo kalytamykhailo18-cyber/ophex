@@ -1,8 +1,9 @@
 import "server-only";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { clinics, services, users, serviceProfessionals, availabilityRules, appointments, patients } from "@/db/schema";
-import { freeSlots, type Slot } from "@/lib/availability";
+import { clinics, services, users, serviceProfessionals, availabilityRules, appointments, patients, payments } from "@/db/schema";
+import { freeSlots, DEFAULT_DURATION_MIN, type Slot } from "@/lib/availability";
+import { tenantSuspended } from "@/lib/entitlements";
 import type { TenantScope } from "@/lib/guard";
 
 export type PublicClinic = {
@@ -39,6 +40,8 @@ export async function loadPublicClinic(slug: string): Promise<PublicClinic | nul
     .limit(1);
   const c = rows[0];
   if (!c || !c.publicBooking) return null;
+  // Inquilino suspenso não aceita novos agendamentos online (mesma regra do app).
+  if (await tenantSuspended(c.companyId)) return null;
   return {
     id: c.id,
     companyId: c.companyId,
@@ -95,11 +98,29 @@ export async function publicProfessionals(companyId: string, clinicId: string, s
     .orderBy(asc(users.name));
 }
 
+// Duração efetiva de um horário oferecido publicamente: a do serviço ativo
+// escolhido, ou o padrão quando "A combinar". MESMA regra do publicBook, para a
+// grade oferecida casar com o que o envio aceita. Sem isto, a página montava os
+// horários pela grade do profissional (slotMinutes) ignorando a duração real do
+// serviço: um serviço de 60min numa grade de 30min oferecia horários no fim da
+// janela (ou colados no próximo atendimento, com o buffer) que o checkBooking
+// recusava no envio — o paciente escolhia um horário "livre" e levava erro.
+// Serviço inexistente/inativo/de outra empresa cai no padrão (não confia no id).
+export async function publicBookingDuration(companyId: string, serviceId: string | null): Promise<number> {
+  if (!serviceId) return DEFAULT_DURATION_MIN;
+  const [svc] = await db
+    .select({ durationMin: services.durationMin })
+    .from(services)
+    .where(and(eq(services.id, serviceId), eq(services.companyId, companyId), eq(services.active, true)))
+    .limit(1);
+  return svc?.durationMin ?? DEFAULT_DURATION_MIN;
+}
+
 // Horários livres de um profissional num dia, usando o mesmo motor da agenda
 // interna, apenas com escopo sem usuário autenticado.
-export async function publicFreeSlots(companyId: string, clinicId: string, doctorId: string, date: Date): Promise<Slot[]> {
+export async function publicFreeSlots(companyId: string, clinicId: string, doctorId: string, date: Date, durationMin?: number): Promise<Slot[]> {
   const scope: TenantScope = { companyId, clinicId };
-  return freeSlots(scope, { doctorId, date });
+  return freeSlots(scope, { doctorId, date, durationMin });
 }
 
 export type TokenAppointment = {
@@ -119,6 +140,10 @@ export type TokenAppointment = {
   brandColor: string | null;
   logoUrl: string | null;
   timezone: string;
+  // Pré-pagamento pendente (consulta retida): valor e link da cobrança, para o
+  // paciente pagar pela própria página. Ausente quando não há cobrança pendente.
+  payAmountCents: number | null;
+  payInvoiceUrl: string | null;
 };
 
 // Carrega a consulta pela chave pública do paciente (/consulta/<token>).
@@ -150,5 +175,23 @@ export async function loadByToken(token: string): Promise<TokenAppointment | nul
     .leftJoin(services, eq(appointments.serviceId, services.id))
     .where(eq(appointments.publicToken, token))
     .limit(1);
-  return rows[0] ?? null;
+  const appt = rows[0];
+  if (!appt) return null;
+  // Cobrança pendente vinculada (só relevante enquanto a consulta aguarda o
+  // pré-pagamento). A mais recente, caso haja mais de uma.
+  let payAmountCents: number | null = null;
+  let payInvoiceUrl: string | null = null;
+  if (appt.status === "pending_payment") {
+    const [pay] = await db
+      .select({ amountCents: payments.amountCents, invoiceUrl: payments.asaasInvoiceUrl })
+      .from(payments)
+      .where(and(eq(payments.appointmentId, appt.id), eq(payments.status, "pending")))
+      .orderBy(desc(payments.createdAt))
+      .limit(1);
+    if (pay) {
+      payAmountCents = pay.amountCents;
+      payInvoiceUrl = pay.invoiceUrl ?? null;
+    }
+  }
+  return { ...appt, payAmountCents, payInvoiceUrl };
 }

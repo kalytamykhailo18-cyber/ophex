@@ -129,6 +129,20 @@ export function sanitizeCapabilities(values: readonly string[]): Capability[] {
   return ALL_CAPABILITIES.filter((c) => seen.has(c));
 }
 
+// As permissões que um ator pode CONCEDER ao montar/editar um papel personalizado:
+// nunca além das próprias. Sem este teto, qualquer pessoa com settings.view podia
+// criar um papel com permissões que ela mesma não tem (ex.: billing.manage, que é
+// deliberadamente negada ao admin — spec 9.3, billing é do dono) e se autoatribuir,
+// escalando privilégio. O dono tem todas, então concede qualquer uma.
+export function grantableCapabilities(actor: {
+  role: Role;
+  capabilities: readonly Capability[];
+}): Capability[] {
+  if (actor.role === "owner") return [...ALL_CAPABILITIES];
+  const have = new Set(actor.capabilities);
+  return ALL_CAPABILITIES.filter((c) => have.has(c));
+}
+
 // Check a resolved capability list (the effective set carried on CurrentUser).
 export function hasCap(capabilities: readonly Capability[], cap: Capability): boolean {
   return capabilities.includes(cap);

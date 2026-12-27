@@ -1,12 +1,13 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import {
   addProcedureMaterial,
   attachConsent,
   saveProcedureInstructions,
 } from "@/lib/actions/procedures";
 import { IconPlus } from "@/components/icons";
+import { useRevealFocus } from "@/components/ui/useRevealFocus";
 
 type StockOption = { id: string; name: string; unit: string | null; quantity: number };
 
@@ -15,20 +16,20 @@ type StockOption = { id: string; name: string; unit: string | null; quantity: nu
 export function MaterialForm({ procedureId, stock }: { procedureId: string; stock: StockOption[] }) {
   const [state, action, pending] = useActionState(addProcedureMaterial, undefined);
   const [open, setOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const { triggerRef, panelRef } = useRevealFocus(open);
   useEffect(() => {
-    if (state?.ok) formRef.current?.reset();
-  }, [state]);
+    if (state?.ok) panelRef.current?.reset();
+  }, [state, panelRef]);
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
+      <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-primary">
         <IconPlus className="h-4 w-4" /> Adicionar material
       </button>
     );
   }
   return (
-    <form ref={formRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="id" value={procedureId} />
       <div>
         <label className="label">Material do estoque</label>
@@ -51,7 +52,7 @@ export function MaterialForm({ procedureId, stock }: { procedureId: string; stoc
           <input name="quantity" type="number" min={1} defaultValue={1} className="input" />
         </div>
       </div>
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       {state?.warn ? <p className="rounded-lg bg-warn-50 px-3 py-2 text-sm text-warn">{state.warn}</p> : null}
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "..." : "Adicionar"}</button>
@@ -72,7 +73,7 @@ export function ConsentForm({ procedureId, note }: { procedureId: string; note: 
         <input name="consentNote" defaultValue={note} placeholder="Ex.: Termo assinado em consulta" className="input" />
         <p className="mt-0.5 text-[11px] text-faint">O upload do PDF do termo entra com o armazenamento de arquivos; aqui registramos o anexo e a observação.</p>
       </div>
-      {state?.error ? <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "..." : "Anexar consentimento"}</button>
     </form>
   );

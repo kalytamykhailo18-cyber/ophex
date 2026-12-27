@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveCalendarConnection, handleCalendarPayload } from "@/lib/calendar/sync";
+import { readJsonCapped, BodyTooLarge } from "@/lib/http-body";
 
 // Webhook da agenda do Google (Fase 7 §1.4): eventos ocupados do profissional
 // chegam aqui (push/poll) e viram bloqueios no Ophex. O token da URL identifica a
@@ -26,8 +27,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   let payload: unknown;
   try {
-    payload = await req.json();
-  } catch {
+    payload = await readJsonCapped(req);
+  } catch (e) {
+    if (e instanceof BodyTooLarge) return NextResponse.json({ error: "Payload muito grande." }, { status: 413 });
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
   }
 

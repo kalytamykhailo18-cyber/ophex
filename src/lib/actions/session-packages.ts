@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -20,7 +20,6 @@ async function gate(patientId: string) {
     .limit(1);
   return { user, patient: pat[0] };
 }
-const back = (id: string) => redirect(`/pacientes/${id}/pacotes`);
 
 export async function createSessionPackage(formData: FormData): Promise<void> {
   const patientId = String(formData.get("patientId") ?? "");
@@ -68,32 +67,127 @@ export async function consumeSession(formData: FormData): Promise<void> {
   const { user, patient } = await gate(patientId);
   if (!patient) return;
 
-  const pkgRows = await db
-    .select({ id: sessionPackages.id, total: sessionPackages.totalSessions, used: sessionPackages.usedSessions, status: sessionPackages.status, name: sessionPackages.name })
-    .from(sessionPackages)
-    .where(and(eq(sessionPackages.id, packageId), eq(sessionPackages.patientId, patientId), eq(sessionPackages.companyId, user.companyId)))
-    .limit(1);
-  const pkg = pkgRows[0];
-  if (!pkg) return;
-  if (pkg.status !== "active" || pkg.used >= pkg.total) return redirect(`/pacientes/${patientId}/pacotes?err=esgotado`);
-
   const note = String(formData.get("note") ?? "").trim().slice(0, 300) || null;
-  await db.insert(sessionPackageUses).values({
-    companyId: user.companyId,
-    packageId,
-    note,
-    performedBy: user.id,
-    performedByName: user.name,
-  });
-  const newUsed = pkg.used + 1;
-  await db.update(sessionPackages).set({
-    usedSessions: newUsed,
-    status: newUsed >= pkg.total ? "completed" : "active",
-  }).where(and(eq(sessionPackages.id, packageId), eq(sessionPackages.companyId, user.companyId)));
 
-  await logAudit(user, { action: "session_package.use", targetType: "patient", targetId: patientId, detail: `Registrou 1 sessão do pacote "${pkg.name}" (${newUsed}/${pkg.total}).` });
+  // Reserva uma sessão de forma ATÔMICA: o incremento é condicional (ainda ativo
+  // e com saldo) na própria linha, então dois registros simultâneos no mesmo
+  // pacote serializam no lock da linha e o segundo revê o saldo já atualizado —
+  // nunca estoura o total de um pacote pré-pago (um check-then-act com leitura
+  // velha deixava registrar a 11ª sessão de um pacote de 10). A reserva, a linha
+  // de uso e o fechamento ficam na MESMA transação: sem isso, uma falha entre o
+  // incremento e o INSERT deixava usedSessions adiantado sem o uso correspondente
+  // (sessão pré-paga = dinheiro do cliente; o saldo perdia uma sessão sem
+  // registro). O redirect/auditoria ficam FORA (um redirect lança e abortaria a
+  // transação). Só grava o uso físico se a reserva pegou um slot.
+  const r = await db.transaction(async (tx) => {
+    const reserved = await tx
+      .update(sessionPackages)
+      .set({ usedSessions: sql`${sessionPackages.usedSessions} + 1` })
+      .where(
+        and(
+          eq(sessionPackages.id, packageId),
+          eq(sessionPackages.patientId, patientId),
+          eq(sessionPackages.companyId, user.companyId),
+          eq(sessionPackages.status, "active"),
+          sql`${sessionPackages.usedSessions} < ${sessionPackages.totalSessions}`,
+        ),
+      )
+      .returning({ used: sessionPackages.usedSessions, total: sessionPackages.totalSessions, name: sessionPackages.name });
+    const row = reserved[0];
+    if (!row) return null;
+    await tx.insert(sessionPackageUses).values({
+      companyId: user.companyId,
+      packageId,
+      note,
+      performedBy: user.id,
+      performedByName: user.name,
+    });
+    // Esgotou com esta sessão: fecha o pacote (derivado do saldo já reservado).
+    if (row.used >= row.total) {
+      await tx.update(sessionPackages).set({ status: "completed" }).where(and(eq(sessionPackages.id, packageId), eq(sessionPackages.companyId, user.companyId)));
+    }
+    return row;
+  });
+  if (!r) return redirect(`/pacientes/${patientId}/pacotes?err=esgotado`);
+
+  await logAudit(user, { action: "session_package.use", targetType: "patient", targetId: patientId, detail: `Registrou 1 sessão do pacote "${r.name}" (${r.used}/${r.total}).` });
   revalidatePath(`/pacientes/${patientId}/pacotes`);
   redirect(`/pacientes/${patientId}/pacotes?ok=sessao`);
+}
+
+export async function revertSessionUse(formData: FormData): Promise<void> {
+  const patientId = String(formData.get("patientId") ?? "");
+  const useId = String(formData.get("useId") ?? "");
+  if (!patientId || !useId) return;
+  const { user, patient } = await gate(patientId);
+  if (!patient) return;
+
+  // Desfazer uma sessão registrada por engano (sessão pré-paga = dinheiro do
+  // cliente; antes não havia correção). Confirma que o uso pertence a um pacote
+  // DESTE paciente/empresa, depois reverte de forma atômica: só quem de fato
+  // apaga a linha do uso (DELETE ... RETURNING) devolve o saldo — dois cliques
+  // simultâneos no mesmo uso não decrementam duas vezes. Reabre o pacote se ele
+  // havia fechado por ter esgotado (o slot liberado volta a valer).
+  const owned = await db
+    .select({ packageId: sessionPackageUses.packageId })
+    .from(sessionPackageUses)
+    .innerJoin(sessionPackages, eq(sessionPackageUses.packageId, sessionPackages.id))
+    .where(
+      and(
+        eq(sessionPackageUses.id, useId),
+        eq(sessionPackageUses.companyId, user.companyId),
+        eq(sessionPackages.patientId, patientId),
+        eq(sessionPackages.companyId, user.companyId),
+      ),
+    )
+    .limit(1);
+  const o = owned[0];
+  // Sem redirect: a ação roda numa transição do cliente (botão confirma + avisa
+  // + atualiza no lugar, como o cancelamento de pacote). Em caso de corrida ou
+  // uso inexistente, apenas revalida e volta sem alterar nada.
+  if (!o) {
+    revalidatePath(`/pacientes/${patientId}/pacotes`);
+    return;
+  }
+
+  // DELETE do uso + devolução do saldo na MESMA transação: sem isso, uma falha
+  // entre apagar a linha e decrementar deixava usedSessions adiantado em relação
+  // aos usos reais (o paciente perdia a sessão que acabou de ser estornada). Só
+  // quem de fato apaga a linha (DELETE ... RETURNING) devolve o saldo — dois
+  // cliques simultâneos no mesmo uso não decrementam duas vezes.
+  const reverted = await db.transaction(async (tx) => {
+    const deleted = await tx
+      .delete(sessionPackageUses)
+      .where(and(eq(sessionPackageUses.id, useId), eq(sessionPackageUses.companyId, user.companyId)))
+      .returning({ id: sessionPackageUses.id });
+    if (!deleted[0]) return false;
+    // Devolve o saldo e lê o estado RESULTANTE da própria linha (RETURNING), sob o
+    // lock da linha. Decidir a reabertura pelo status ATUAL — não por uma leitura
+    // feita fora da transação: uma sessão consumida em paralelo podia FECHAR o
+    // pacote depois daquele read, e reabrir condicionado ao status velho deixava um
+    // pacote "completed" com saldo livre (sessão paga presa, inconsumível).
+    const upd = await tx
+      .update(sessionPackages)
+      .set({ usedSessions: sql`GREATEST(${sessionPackages.usedSessions} - 1, 0)` })
+      .where(and(eq(sessionPackages.id, o.packageId), eq(sessionPackages.companyId, user.companyId)))
+      .returning({ status: sessionPackages.status });
+    // Reabre só se o pacote está fechado por ter esgotado: o slot liberado volta a
+    // valer. Um pacote cancelado permanece cancelado.
+    if (upd[0]?.status === "completed") {
+      await tx
+        .update(sessionPackages)
+        .set({ status: "active" })
+        .where(and(eq(sessionPackages.id, o.packageId), eq(sessionPackages.companyId, user.companyId), eq(sessionPackages.status, "completed")));
+    }
+    return true;
+  });
+  if (!reverted) {
+    revalidatePath(`/pacientes/${patientId}/pacotes`);
+    return;
+  }
+
+  await logAudit(user, { action: "session_package.revert_use", targetType: "patient", targetId: patientId, detail: "Desfez 1 sessão registrada de um pacote (devolveu o saldo)." });
+  revalidatePath(`/pacientes/${patientId}/pacotes`);
 }
 
 export async function cancelSessionPackage(formData: FormData): Promise<void> {
@@ -102,8 +196,22 @@ export async function cancelSessionPackage(formData: FormData): Promise<void> {
   if (!patientId || !packageId) return;
   const { user, patient } = await gate(patientId);
   if (!patient) return;
-  await db.update(sessionPackages).set({ status: "cancelled" }).where(and(eq(sessionPackages.id, packageId), eq(sessionPackages.patientId, patientId), eq(sessionPackages.companyId, user.companyId)));
+  // Cancelamento condicionado a um pacote AINDA não cancelado (ne status) + RETURNING:
+  // só o primeiro cancelamento registra a auditoria. Antes o UPDATE era incondicional
+  // e a auditoria disparava sempre — um duplo-clique (o botão confirma e atualiza no
+  // lugar, sem redirect) gravava "Cancelou um pacote" duas vezes, e um pedido de
+  // escopo errado (0 linhas) ainda auditava. Pacote pré-pago = dinheiro do cliente:
+  // a trilha precisa refletir o cancelamento real, uma vez.
+  const cancelled = await db
+    .update(sessionPackages)
+    .set({ status: "cancelled" })
+    .where(and(eq(sessionPackages.id, packageId), eq(sessionPackages.patientId, patientId), eq(sessionPackages.companyId, user.companyId), ne(sessionPackages.status, "cancelled")))
+    .returning({ id: sessionPackages.id });
+  if (!cancelled[0]) {
+    revalidatePath(`/pacientes/${patientId}/pacotes`);
+    return;
+  }
   await logAudit(user, { action: "session_package.cancel", targetType: "patient", targetId: patientId, detail: "Cancelou um pacote de sessões." });
+  // Sem redirect: o botão cliente confirma, dá o aviso e atualiza a página no lugar.
   revalidatePath(`/pacientes/${patientId}/pacotes`);
-  back(patientId);
 }

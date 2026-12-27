@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { saveUserLayout, saveRoleDefault } from "@/lib/actions/dashboard";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 import { IconX, IconPlus, IconChevron } from "@/components/icons";
 
 type Tile = { key: string; title: string; desc: string };
@@ -50,7 +51,7 @@ export default function DashboardBuilder({
         ) : (
           <ul className="space-y-2">
             {order.map((k, i) => (
-              <li key={k} data-tile={k} className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2">
+              <li key={k} data-tile={k} className="anim-field flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2">
                 <span className="text-sm font-medium text-ink">{titleOf(k)}</span>
                 <span className="flex items-center gap-1">
                   <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Subir" className="btn btn-xs btn-ghost disabled:opacity-30"><IconChevron className="h-3.5 w-3.5 rotate-[-90deg]" /></button>
@@ -70,7 +71,7 @@ export default function DashboardBuilder({
         ) : (
           <ul className="space-y-2">
             {notSelected.map((t) => (
-              <li key={t.key} data-available={t.key} className="flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2 opacity-80">
+              <li key={t.key} data-available={t.key} className="anim-field flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2 opacity-80">
                 <span>
                   <span className="block text-sm font-medium text-ink">{t.title}</span>
                   <span className="block text-xs text-faint">{t.desc}</span>
@@ -88,7 +89,7 @@ export default function DashboardBuilder({
         </label>
       )}
 
-      <button type="submit" className="btn btn-sm btn-primary">{mode === "role" ? "Salvar padrão do papel" : "Salvar meu painel"}</button>
+      <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">{mode === "role" ? "Salvar padrão do papel" : "Salvar meu painel"}</SubmitButton>
     </form>
   );
 }

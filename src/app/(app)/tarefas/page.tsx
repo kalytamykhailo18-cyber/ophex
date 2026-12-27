@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, desc, eq, inArray, lt, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, lte, or, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { tasks, taskChecklist, taskComments, users, patients, clinics, teams, teamMembers } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
@@ -21,6 +21,9 @@ import {
   type TaskView,
 } from "@/lib/tasks";
 import PageHeader from "@/components/PageHeader";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import TaskForm from "@/components/TaskForm";
+import LinkPending from "@/components/ui/LinkPending";
 import { IconCheck, IconArrowRight, IconClock } from "@/components/icons";
 
 export const metadata = { title: "Tarefas" };
@@ -60,7 +63,7 @@ type Row = {
 export default async function TarefasPage({
   searchParams,
 }: {
-  searchParams: Promise<{ view?: string; status?: string; layout?: string }>;
+  searchParams: Promise<{ view?: string; status?: string; layout?: string; pg?: string }>;
 }) {
   const user = await requireUser();
   await requireCap(user, "tasks.view");
@@ -92,7 +95,16 @@ export default async function TarefasPage({
   else if (status === "todo") conds.push(eq(tasks.status, "todo"));
   else if (status === "doing") conds.push(eq(tasks.status, "doing"));
   else if (status === "done") conds.push(eq(tasks.status, "done"));
-  else if (status === "overdue") conds.push(inArray(tasks.status, ["todo", "doing"]), lt(tasks.dueAt, new Date()));
+  else if (status === "overdue") {
+    // Uma tarefa ADIADA (snoozedUntil no futuro) foi deliberadamente deixada
+    // para depois — não deve contar como atrasada até o adiamento vencer.
+    const ref = new Date();
+    conds.push(
+      inArray(tasks.status, ["todo", "doing"]),
+      lt(tasks.dueAt, ref),
+      or(isNull(tasks.snoozedUntil), lte(tasks.snoozedUntil, ref))!,
+    );
+  }
 
   const rows: Row[] = await db
     .select({
@@ -136,9 +148,12 @@ export default async function TarefasPage({
 
   // Ordenação para a lista: atrasadas primeiro, depois prioridade, depois prazo.
   const now = new Date();
+  // Atrasada "de verdade" = vencida E não adiada; uma tarefa adiada não sobe ao
+  // topo nem entra na contagem de atrasadas (coerente com o filtro acima).
+  const effectiveOverdue = (r: Row) => isOverdue(r.status, r.dueAt, now) && !isSnoozed(r.snoozedUntil, now);
   const sorted = [...rows].sort((a, b) => {
-    const ao = isOverdue(a.status, a.dueAt, now) ? 1 : 0;
-    const bo = isOverdue(b.status, b.dueAt, now) ? 1 : 0;
+    const ao = effectiveOverdue(a) ? 1 : 0;
+    const bo = effectiveOverdue(b) ? 1 : 0;
     if (ao !== bo) return bo - ao;
     const ap = PRIORITY_ORDER[a.priority] ?? 1;
     const bp = PRIORITY_ORDER[b.priority] ?? 1;
@@ -148,7 +163,15 @@ export default async function TarefasPage({
     return ad - bd;
   });
 
-  const overdueCount = rows.filter((r) => isOverdue(r.status, r.dueAt, now)).length;
+  const overdueCount = rows.filter(effectiveOverdue).length;
+
+  // Paginação só da visão em lista (o quadro precisa de todas as linhas por coluna).
+  const PAGE_SIZE = 25;
+  const listPageCount = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+  const listPage = Math.min(Math.max(1, Number(sp.pg) || 1), listPageCount);
+  const pageSorted = layout === "list" ? sorted.slice((listPage - 1) * PAGE_SIZE, listPage * PAGE_SIZE) : sorted;
+  const listFrom = sorted.length === 0 ? 0 : (listPage - 1) * PAGE_SIZE + 1;
+  const listTo = Math.min(listPage * PAGE_SIZE, sorted.length);
 
   // Dados para o quick-add: colegas (só gestão atribui a outros) e clínicas.
   const teammates = manage
@@ -165,85 +188,54 @@ export default async function TarefasPage({
     const p = new URLSearchParams({ view, status, layout, ...over });
     return `/tarefas?${p.toString()}`;
   };
+  // Link de paginação: preserva view/status/layout e só mexe no pg.
+  const pageHref = (n: number) => {
+    const p = new URLSearchParams({ view, status, layout });
+    if (n > 1) p.set("pg", String(n));
+    return `/tarefas?${p.toString()}`;
+  };
 
   return (
     <div>
-      <PageHeader title="Tarefas" subtitle="A rede de segurança do trabalho da clínica: nada combinado se perde, nada vence em silêncio.">
+      <PageHeader Icon={IconCheck} iconColor="#059669" title="Tarefas" subtitle="A rede de segurança do trabalho da clínica: nada combinado se perde, nada vence em silêncio.">
         <Link href={qs({ layout: layout === "board" ? "list" : "board" })} className="btn btn-outline">
           {layout === "board" ? "Ver em lista" : "Ver em quadro"}
         </Link>
       </PageHeader>
 
       {/* Quick-add */}
-      <form action={createTask} className="card card-pad mb-5">
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="min-w-[14rem] flex-1">
-            <label className="label">Nova tarefa</label>
-            <input name="title" required className="input" placeholder="Ex.: Retornar ligação para a paciente sobre o resultado" />
-          </div>
-          <div>
-            <label className="label">Prazo</label>
-            <input name="dueAt" type="datetime-local" className="input" />
-          </div>
-          <div>
-            <label className="label">Prioridade</label>
-            <select name="priority" defaultValue="normal" className="select">
-              {Object.entries(taskPriorityLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="label">Tipo</label>
-            <select name="type" defaultValue="internal" className="select">
-              {Object.entries(taskTypeLabel).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          {manage ? (
-            <div>
-              <label className="label">Responsável</label>
-              <select name="assigneeId" defaultValue={user.id} className="select">
-                <option value="">Sem responsável</option>
-                {teammates.map((m) => <option key={m.id} value={m.id}>{m.id === user.id ? `${m.name} (eu)` : m.name}</option>)}
-                {teamList.length > 0 ? (
-                  <optgroup label="Equipes">
-                    {teamList.map((t) => <option key={t.id} value={`team:${t.id}`}>{t.name}</option>)}
-                  </optgroup>
-                ) : null}
-              </select>
-            </div>
-          ) : null}
-          {!user.clinicId ? (
-            <div>
-              <label className="label">Clínica</label>
-              <select name="clinicId" required className="select">
-                <option value="">— Clínica —</option>
-                {clinicList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-          ) : null}
-          <button type="submit" className="btn btn-primary">Adicionar</button>
-        </div>
-      </form>
+      <TaskForm
+        action={createTask}
+        manage={manage}
+        teammates={teammates}
+        teamList={teamList}
+        userId={user.id}
+        showClinic={!user.clinicId}
+        clinicList={clinicList}
+      />
 
-      {/* Visões My/Team + filtros de status */}
+      {/* Visão My/Team: abas de visão (estilo navegador), em sua própria faixa. */}
+      {manage ? (
+        <div className="vtabs mb-3" role="tablist" aria-label="Visão das tarefas">
+          {(["my", "team"] as TaskView[]).map((v) => (
+            <Link key={v} href={qs({ view: v })} role="tab" aria-selected={view === v} aria-current={view === v || undefined} className="vtab">{TASK_VIEW_LABEL[v]}{view === v ? null : <LinkPending />}</Link>
+          ))}
+        </div>
+      ) : (
+        <div className="mb-3"><span className="badge badge-muted">{TASK_VIEW_LABEL.my}</span></div>
+      )}
+      {/* Filtros de status (chips): papel diferente das abas de visão acima. */}
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        {manage ? (
-          <div className="flex gap-2">
-            {(["my", "team"] as TaskView[]).map((v) => (
-              <Link key={v} href={qs({ view: v })} className={`btn btn-sm ${view === v ? "btn-primary" : "btn-outline"}`}>{TASK_VIEW_LABEL[v]}</Link>
-            ))}
-          </div>
-        ) : (
-          <span className="badge badge-muted">{TASK_VIEW_LABEL.my}</span>
-        )}
-        <span className="mx-1 h-5 w-px bg-line" />
         {STATUS_FILTERS.map((f) => (
           <Link
             key={f.key}
             href={qs({ status: f.key })}
-            className={`btn btn-sm ${status === f.key ? "btn-primary" : "btn-ghost"}`}
+            aria-current={status === f.key || undefined}
+            className="chip"
           >
             {f.label}
             {f.key === "overdue" && overdueCount > 0 ? <span className="ml-1 badge badge-danger">{overdueCount}</span> : null}
+            {status === f.key ? null : <LinkPending />}
           </Link>
         ))}
       </div>
@@ -257,11 +249,29 @@ export default async function TarefasPage({
       ) : layout === "board" ? (
         <Board rows={sorted} checklist={checklist} comments={comments} now={now} />
       ) : (
-        <div className="space-y-3">
-          {sorted.map((r) => (
-            <TaskCard key={r.id} r={r} checklist={checklist.get(r.id)} comments={comments.get(r.id) ?? 0} now={now} />
-          ))}
-        </div>
+        <>
+          {sorted.length > PAGE_SIZE ? (
+            <div className="mb-2 flex items-center justify-end">
+              <span className="text-xs text-faint" data-tasks-range>{listFrom}–{listTo} de {sorted.length}</span>
+            </div>
+          ) : null}
+          <div className="stagger-cards space-y-3" data-tasks-list>
+            {pageSorted.map((r) => (
+              <TaskCard key={r.id} r={r} checklist={checklist.get(r.id)} comments={comments.get(r.id) ?? 0} now={now} />
+            ))}
+          </div>
+          {listPageCount > 1 ? (
+            <nav className="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="Paginação de tarefas" data-tasks-pagination>
+              {listPage > 1 ? (
+                <Link href={pageHref(listPage - 1)} className="btn btn-sm btn-outline" data-page-prev>Anteriores<LinkPending /></Link>
+              ) : <span />}
+              <span className="text-xs text-faint">Página {listPage} de {listPageCount}</span>
+              {listPage < listPageCount ? (
+                <Link href={pageHref(listPage + 1)} className="btn btn-sm btn-outline" data-page-next>Próximas<LinkPending /></Link>
+              ) : <span />}
+            </nav>
+          ) : null}
+        </>
       )}
     </div>
   );
@@ -283,7 +293,7 @@ function Board({ rows, checklist, comments, now }: { rows: Row[]; checklist: Map
               <span className="text-sm font-semibold text-ink">{col.label}</span>
               <span className="badge badge-muted">{items.length}</span>
             </div>
-            <div className="space-y-2">
+            <div className="stagger-cards space-y-2">
               {items.map((r) => (
                 <TaskCard key={r.id} r={r} checklist={checklist.get(r.id)} comments={comments.get(r.id) ?? 0} now={now} compact />
               ))}
@@ -297,8 +307,10 @@ function Board({ rows, checklist, comments, now }: { rows: Row[]; checklist: Map
 }
 
 function TaskCard({ r, checklist, comments, now, compact }: { r: Row; checklist?: { total: number; done: number }; comments: number; now: Date; compact?: boolean }) {
-  const overdue = isOverdue(r.status, r.dueAt, now);
   const snoozed = isSnoozed(r.snoozedUntil, now);
+  // Enquanto adiada, não aplica o alarme visual de atraso (borda/vermelho) — a
+  // tarefa foi deixada para depois de propósito; mostra só o selo "Adiada".
+  const overdue = isOverdue(r.status, r.dueAt, now) && !snoozed;
   const due = dueLabel(r.dueAt, now);
   const done = r.status === "done";
   return (
@@ -306,7 +318,7 @@ function TaskCard({ r, checklist, comments, now, compact }: { r: Row; checklist?
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <Link href={`/tarefas/${r.id}`} className={`font-medium ${done ? "text-faint line-through" : "text-ink"} hover:underline`}>{r.title}</Link>
+            <Link href={`/tarefas/${r.id}`} className={done ? "font-medium text-faint line-through transition-colors hover:text-muted" : "font-semibold text-brand underline decoration-brand/25 decoration-1 underline-offset-2 transition-colors hover:decoration-brand"}>{r.title}</Link>
             {r.priority !== "normal" && r.priority !== "low" ? <span className={`badge ${taskPriorityBadge[r.priority]}`}>{taskPriorityLabel[r.priority]}</span> : null}
             {r.source !== "user" ? <span className={`badge ${taskSourceBadge[r.source] || "badge-muted"}`}>{taskSourceLabel[r.source]}</span> : null}
           </div>
@@ -316,29 +328,29 @@ function TaskCard({ r, checklist, comments, now, compact }: { r: Row; checklist?
             {r.dueAt ? <span className={overdue ? "font-semibold text-danger" : ""}><IconClock className="mr-0.5 inline h-3 w-3" />{due}</span> : null}
             {snoozed ? <span className="badge badge-muted">Adiada</span> : null}
             {r.teamName ? <span className="badge badge-info">{r.teamName}</span> : <span>{r.assigneeName ? r.assigneeName : "Sem responsável"}</span>}
-            {r.contactName ? <Link href={`/pacientes/${r.linkContactId}`} className="text-brand hover:underline">{r.contactName}</Link> : null}
+            {r.contactName ? <Link href={`/pacientes/${r.linkContactId}`} className="link">{r.contactName}</Link> : null}
             {checklist && checklist.total > 0 ? <span>Checklist {checklist.done}/{checklist.total}</span> : null}
             {comments > 0 ? <span>{comments} coment.</span> : null}
             {r.recurrence !== "none" ? <span className="badge badge-info">Recorrente</span> : null}
           </div>
         </div>
         {!compact ? (
-          <Link href={`/tarefas/${r.id}`} className="btn btn-sm btn-ghost shrink-0">Abrir <IconArrowRight className="h-4 w-4" /></Link>
+          <Link href={`/tarefas/${r.id}`} className="btn btn-sm btn-outline shrink-0">Abrir <IconArrowRight className="h-4 w-4" /></Link>
         ) : null}
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2">
         {!done ? (
           <>
-            <form action={completeTask}><input type="hidden" name="id" value={r.id} /><button className="btn btn-sm btn-outline"><IconCheck className="h-4 w-4" /> Concluir</button></form>
+            <form action={completeTask}><input type="hidden" name="id" value={r.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Concluindo..."><IconCheck className="h-4 w-4" /> Concluir</SubmitButton></form>
             {r.status === "todo" ? (
-              <form action={setTaskStatus}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="status" value="doing" /><button className="btn btn-sm btn-ghost">Iniciar</button></form>
+              <form action={setTaskStatus}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="status" value="doing" /><SubmitButton className="btn btn-sm btn-outline">Iniciar</SubmitButton></form>
             ) : (
-              <form action={setTaskStatus}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="status" value="todo" /><button className="btn btn-sm btn-ghost">Voltar p/ a fazer</button></form>
+              <form action={setTaskStatus}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="status" value="todo" /><SubmitButton className="btn btn-sm btn-outline">Voltar p/ a fazer</SubmitButton></form>
             )}
           </>
         ) : (
-          <form action={reopenTask}><input type="hidden" name="id" value={r.id} /><button className="btn btn-sm btn-ghost">Reabrir</button></form>
+          <form action={reopenTask}><input type="hidden" name="id" value={r.id} /><SubmitButton className="btn btn-sm btn-outline">Reabrir</SubmitButton></form>
         )}
       </div>
     </div>

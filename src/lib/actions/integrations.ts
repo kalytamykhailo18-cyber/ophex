@@ -2,7 +2,7 @@
 
 import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -10,6 +10,7 @@ import { integrations } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { integrationDef, canManageIntegrations, last4 } from "@/lib/integrations";
+import { encryptSecret } from "@/lib/secrets";
 import { hasFeature } from "@/lib/entitlements";
 import { isFeatureKey } from "@/lib/billing";
 
@@ -62,6 +63,9 @@ export async function connectIntegration(formData: FormData): Promise<void> {
     status: (pending ? "pending" : "connected") as "pending" | "connected",
     credentialLast4: last4(secret),
     credentialHash: hash,
+    // §5: também guardamos o segredo cifrado (recuperável) para o caminho live
+    // poder chamar o provedor de verdade. Null se não há chave-mestra configurada.
+    credentialEnc: encryptSecret(secret),
     credentialSetAt: now,
     externalPending: pending,
     statusDetail: pending ? def.approvalNote ?? "Aguardando aprovação da plataforma." : "Conectado.",
@@ -99,14 +103,48 @@ export async function reauthIntegration(formData: FormData): Promise<void> {
   const key = String(formData.get("key") ?? "");
   const def = integrationDef(key);
   if (!def) return;
+  // Mesmo gating por plano do connectIntegration: reautenticar também REABILITA um
+  // canal/recurso. Sem esta checagem, um inquilino que baixou de plano (perdendo o
+  // recurso) mantinha uma integração premium viva só reautenticando — um contorno
+  // do limite, como o seatCheck que a reativação de profissional passou a aplicar.
+  if (isFeatureKey(key) && !(await hasFeature(user.companyId, key))) {
+    await logAudit(user, { action: "plan.feature_blocked", targetType: "integration", targetLabel: def.name, detail: `Tentou reautenticar ${def.name} sem o plano que libera o recurso.` });
+    return ret(`bloqueado=${key}`);
+  }
   const secret = String(formData.get("credential") ?? "").trim();
   if (!secret) return ret(`err=${key}`);
   const now = new Date();
-  await db
+  // Reautenticar respeita a aprovação externa, como o connect: WhatsApp/Instagram/
+  // Meta CAPI dependem da Meta liberar antes de valer. Sem isto, reautenticar
+  // marcava "conectado" na hora, afirmando uma conexão que a plataforma ainda não
+  // aprovou (o resto do produto trata pendente como pendente) — e caminhos que exigem
+  // "connected" passariam a agir sobre um canal não liberado. Pendente fica pendente.
+  const pending = Boolean(def.externalApproval);
+  // Só reautentica uma integração que de fato existe e NÃO está desconectada
+  // (ne(status,"not_connected") + RETURNING), como o disconnectIntegration. Sem o
+  // gate, o UPDATE casava 0 linhas quando a integração nunca foi conectada (ou já
+  // estava desconectada) e MESMO ASSIM gravava "Reautenticou a integração X" —
+  // um POST forjado/corrida falsificava a trilha com uma reautenticação que não
+  // aconteceu, e podia reviver uma integração desconectada rotulada como reauth
+  // (quando o fluxo correto é conectar). A UI só expõe reauth no estado "error",
+  // então o caminho legítimo (error -> connected/pending) não é afetado.
+  const reauthed = await db
     .update(integrations)
-    .set({ status: "connected", credentialLast4: last4(secret), credentialHash: await bcrypt.hash(secret, 8), credentialSetAt: now, externalPending: false, statusDetail: "Reautenticado.", connectedAt: now, updatedAt: now })
-    .where(and(eq(integrations.companyId, user.companyId), eq(integrations.key, key)));
-  await logAudit(user, { action: "integration.reauth", targetType: "integration", targetLabel: def.name, detail: `Reautenticou a integração ${def.name} (credencial terminada em ${last4(secret)}).` });
+    .set({
+      status: pending ? "pending" : "connected",
+      credentialLast4: last4(secret),
+      credentialHash: await bcrypt.hash(secret, 8),
+      credentialEnc: encryptSecret(secret),
+      credentialSetAt: now,
+      externalPending: pending,
+      statusDetail: pending ? def.approvalNote ?? "Aguardando aprovação da plataforma." : "Reautenticado.",
+      connectedAt: pending ? null : now,
+      updatedAt: now,
+    })
+    .where(and(eq(integrations.companyId, user.companyId), eq(integrations.key, key), ne(integrations.status, "not_connected")))
+    .returning({ id: integrations.id });
+  if (!reauthed[0]) { revalidatePath(CFG); return ret(`err=${key}`); }
+  await logAudit(user, { action: "integration.reauth", targetType: "integration", targetLabel: def.name, detail: `Reautenticou a integração ${def.name} (credencial terminada em ${last4(secret)})${pending ? "; aguardando aprovação externa" : ""}.` });
   revalidatePath(CFG);
   ret(`ok=${key}`);
 }
@@ -117,11 +155,19 @@ export async function disconnectIntegration(formData: FormData): Promise<void> {
   const key = String(formData.get("key") ?? "");
   const def = integrationDef(key);
   if (!def) return;
-  await db
+  // Só desconecta na transição real (ne(status,"not_connected") + RETURNING). Sem o
+  // gate, o UPDATE incondicional gravava um audit "Desconectou a integração X" mesmo
+  // quando a integração nem existia ou já estava desconectada — um duplo-clique/POST
+  // forjado falsificava a trilha com uma desconexão que não aconteceu. O perdedor
+  // casa 0 linhas e sai sem auditar; a tela já reflete o estado desconectado.
+  const disconnected = await db
     .update(integrations)
-    .set({ status: "not_connected", credentialLast4: null, credentialHash: null, credentialSetAt: null, externalPending: false, statusDetail: null, connectedAt: null, lastTestedAt: null, updatedAt: new Date() })
-    .where(and(eq(integrations.companyId, user.companyId), eq(integrations.key, key)));
-  await logAudit(user, { action: "integration.disconnect", targetType: "integration", targetLabel: def.name, detail: `Desconectou a integração ${def.name}.` });
-  revalidatePath(CFG);
+    .set({ status: "not_connected", credentialLast4: null, credentialHash: null, credentialEnc: null, credentialSetAt: null, externalPending: false, statusDetail: null, connectedAt: null, lastTestedAt: null, updatedAt: new Date() })
+    .where(and(eq(integrations.companyId, user.companyId), eq(integrations.key, key), ne(integrations.status, "not_connected")))
+    .returning({ id: integrations.id });
+  if (disconnected[0]) {
+    await logAudit(user, { action: "integration.disconnect", targetType: "integration", targetLabel: def.name, detail: `Desconectou a integração ${def.name}.` });
+    revalidatePath(CFG);
+  }
   ret(`off=${key}`);
 }

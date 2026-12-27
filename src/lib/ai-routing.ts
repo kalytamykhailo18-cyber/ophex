@@ -86,6 +86,30 @@ export function applyPreference(key: AiRoutingPreference): RoutingConfig {
   return { preference: key, ...p.config };
 }
 
+// Um preset está realmente ativo quando a config gravada bate com o preset
+// DEPOIS de ambos serem clampados ao plano — assim uma escolha que o plano
+// rebaixou (ex.: "favorecer qualidade" sem direito ao nível máximo) ainda conta
+// como aquele preset (o aviso de clamp explica o porquê), enquanto um ajuste
+// fino que diverge de verdade não fica marcado como um preset que não é.
+export function configMatchesPreset(cfg: RoutingConfig, key: AiRoutingPreference, plan: PlanId): boolean {
+  const preset = clampToPlan(applyPreference(key), plan).config;
+  return (
+    cfg.simpleTier === preset.simpleTier &&
+    cfg.replyTier === preset.replyTier &&
+    cfg.complexTier === preset.complexTier &&
+    cfg.cachingEnabled === preset.cachingEnabled &&
+    cfg.retrievalDepth === preset.retrievalDepth
+  );
+}
+
+// Qual preset (se algum) a config gravada representa. Prefere a preferência
+// gravada quando ela ainda bate; null = "Personalizado" (ajuste fino).
+export function matchingPreset(cfg: RoutingConfig, plan: PlanId): AiRoutingPreference | null {
+  if (configMatchesPreset(cfg, cfg.preference, plan)) return cfg.preference;
+  for (const p of PREFERENCES) if (configMatchesPreset(cfg, p.key, plan)) return p.key;
+  return null;
+}
+
 // Rebaixa qualquer nível acima do que o plano permite para o maior nível
 // permitido. Devolve a config clampada e a lista de campos rebaixados (para a UI
 // avisar). É a rede de segurança do "nunca pode exceder o plano" (spec 11.8).

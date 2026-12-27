@@ -49,10 +49,18 @@ export async function saveUserLayout(formData: FormData): Promise<void> {
 export async function resetUserLayout(): Promise<void> {
   const user = await requireUser();
   await assertCap(user, "dashboard.view");
-  await db.delete(dashboardLayouts).where(and(eq(dashboardLayouts.companyId, user.companyId), eq(dashboardLayouts.userId, user.id)));
-  await logAudit(user, { action: "dashboard.reset", targetType: "dashboard", targetId: user.id, detail: "Restaurou o painel para o padrão." });
-  revalidatePath("/dashboard");
-  revalidatePath(CFG);
+  // Só registra na auditoria quando havia de fato um layout pessoal a restaurar;
+  // sem o RETURNING, um reset sobre quem já está no padrão gravaria uma entrada
+  // falsa ("Restaurou o painel para o padrão") sem nada ter mudado.
+  const removed = await db
+    .delete(dashboardLayouts)
+    .where(and(eq(dashboardLayouts.companyId, user.companyId), eq(dashboardLayouts.userId, user.id)))
+    .returning({ id: dashboardLayouts.id });
+  if (removed.length) {
+    await logAudit(user, { action: "dashboard.reset", targetType: "dashboard", targetId: user.id, detail: "Restaurou o painel para o padrão." });
+    revalidatePath("/dashboard");
+    revalidatePath(CFG);
+  }
   ret("reset=1");
 }
 

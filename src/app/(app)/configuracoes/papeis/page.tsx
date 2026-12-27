@@ -1,9 +1,8 @@
-import Link from "next/link";
 import { asc, count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { roles, users } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
-import { defaultCapabilitiesFor, CAPABILITY_LABELS, type Capability } from "@/lib/rbac";
+import { defaultCapabilitiesFor, grantableCapabilities, CAPABILITY_LABELS, type Capability } from "@/lib/rbac";
 import PageHeader from "@/components/PageHeader";
 import RoleCard from "@/components/configuracoes/RoleCard";
 
@@ -35,18 +34,19 @@ export default async function PapeisPage() {
     .groupBy(users.customRoleId);
   const countBy = new Map(counts.map((c) => [c.customRoleId, Number(c.n)]));
 
+  // Teto de concessão: o editor só oferece permissões que este ator pode conceder
+  // (as próprias). Espelha a guarda de servidor em createRole/updateRole.
+  const grantable = grantableCapabilities(user) as string[];
+
   return (
     <div>
-      <PageHeader title="Papéis e permissões" subtitle="Defina exatamente o que cada pessoa pode acessar.">
-        <Link href="/configuracoes" className="btn btn-outline">
-          Voltar
-        </Link>
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Papéis e permissões" subtitle="Defina exatamente o que cada pessoa pode acessar.">
       </PageHeader>
 
-      <section className="space-y-3">
+      <section className="space-y-3" aria-labelledby="papeis-custom-h">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-ink">Papéis personalizados</h2>
-          <RoleCard />
+          <h2 id="papeis-custom-h" className="text-sm font-semibold text-ink">Papéis personalizados</h2>
+          <RoleCard grantable={grantable} />
         </div>
         {custom.length === 0 ? (
           <p className="card card-pad text-sm text-muted">
@@ -58,6 +58,7 @@ export default async function PapeisPage() {
             {custom.map((r) => (
               <RoleCard
                 key={r.id}
+                grantable={grantable}
                 role={{
                   id: r.id,
                   name: r.name,
@@ -70,8 +71,8 @@ export default async function PapeisPage() {
         )}
       </section>
 
-      <section className="mt-8 space-y-3">
-        <h2 className="text-sm font-semibold text-ink">Cargos padrão</h2>
+      <section className="mt-8 space-y-3" aria-labelledby="papeis-padrao-h">
+        <h2 id="papeis-padrao-h" className="text-sm font-semibold text-ink">Cargos padrão</h2>
         <p className="text-xs text-faint">
           Cargos internos do sistema, usados quando a pessoa não tem um papel personalizado. Servem de
           referência e não podem ser editados.

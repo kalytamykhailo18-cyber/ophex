@@ -54,3 +54,37 @@ export async function addDentalEntry(formData: FormData): Promise<void> {
   revalidatePath(`/pacientes/${patientId}/prontuario`);
   redirect(`/pacientes/${patientId}/prontuario/odontograma?ok=1&tooth=${tooth}`);
 }
+
+// Remove um lançamento errado do odontograma (dente/condição marcado por engano).
+// A evolução longitudinal se corrige ADICIONANDO um lançamento novo (ex.: "cárie"
+// depois "restaurado"); isto é só para o erro de digitação — paridade com o resto
+// do prontuário, que sempre oferece um caminho de correção auditado (cancelar
+// documento/receita/material). Autoria clínica: só o profissional (como escrever).
+// Revalidate-only (sem redirect): é chamada pelo ConfirmSubmitButton, que atualiza
+// a página no lugar. Reivindica a remoção com DELETE ... RETURNING ANTES de auditar
+// (como removeProcedureMaterial): dois cliques simultâneos não geram dois registros
+// de auditoria para uma linha que só existia uma vez.
+export async function removeDentalEntry(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  await assertCap(user, "patients.view");
+  if (user.role !== "doctor") return;
+  const patientId = String(formData.get("patientId") ?? "");
+  const entryId = String(formData.get("entryId") ?? "");
+  if (!patientId || !entryId) return;
+
+  const deleted = await db
+    .delete(dentalEntries)
+    .where(and(eq(dentalEntries.id, entryId), eq(dentalEntries.patientId, patientId), tenantFilter(user, dentalEntries.companyId, dentalEntries.clinicId)))
+    .returning({ id: dentalEntries.id, tooth: dentalEntries.tooth, condition: dentalEntries.condition, surface: dentalEntries.surface });
+  if (!deleted[0]) return;
+
+  const e = deleted[0];
+  await logAudit(user, {
+    action: "dental_entry.remove",
+    targetType: "patient",
+    targetId: patientId,
+    detail: `Odontograma: removeu o lançamento do dente ${e.tooth} (${conditionLabel[e.condition as ToothCondition]}${e.surface ? ` · ${e.surface}` : ""}).`,
+  });
+  revalidatePath(`/pacientes/${patientId}/prontuario/odontograma`);
+  revalidatePath(`/pacientes/${patientId}/prontuario`);
+}

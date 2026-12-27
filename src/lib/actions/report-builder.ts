@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { savedReports } from "@/db/schema";
+import { savedReports, reportSchedules } from "@/db/schema";
 import { requireUser } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { canBuild, normalizeConfig, subjectByKey } from "@/lib/report-builder";
@@ -77,8 +77,22 @@ export async function deleteReport(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "").trim();
   const [r] = await db.select().from(savedReports).where(and(eq(savedReports.id, id), eq(savedReports.companyId, user.companyId))).limit(1);
   if (!r || r.ownerId !== user.id) return; // só o autor apaga
-  await db.delete(savedReports).where(eq(savedReports.id, id));
-  await logAudit(user, { action: "report.delete", targetType: "report", targetId: id, targetLabel: r.name, detail: `Apagou o relatório "${r.name}"` });
-  revalidatePath("/relatorios/novo");
+  // Reivindica a remoção com DELETE ... RETURNING e só audita/limpa órfãos quando uma
+  // linha foi de fato apagada: o select-then-delete-then-audit antigo gravava um
+  // "Apagou o relatório" falso (e re-rodava a limpeza de agendamentos) num duplo
+  // clique — os dois liam r, ambos auditavam, mas o 2o DELETE não apagava nada.
+  const removed = await db.delete(savedReports).where(and(eq(savedReports.id, id), eq(savedReports.companyId, user.companyId))).returning({ id: savedReports.id });
+  if (removed[0]) {
+    // Agendamentos de entrega que apontavam para este relatório salvo ficariam
+    // órfãos (o alvo deixou de existir): remove-os junto para a central de
+    // agendamentos não listar a entrega de um relatório apagado.
+    const orphans = await db
+      .delete(reportSchedules)
+      .where(and(eq(reportSchedules.companyId, user.companyId), eq(reportSchedules.reportKind, "saved"), eq(reportSchedules.reportRef, id)))
+      .returning({ id: reportSchedules.id });
+    await logAudit(user, { action: "report.delete", targetType: "report", targetId: id, targetLabel: r.name, detail: `Apagou o relatório "${r.name}"${orphans.length > 0 ? `; removeu ${orphans.length} agendamento(s) de entrega vinculado(s)` : ""}` });
+    revalidatePath("/relatorios/novo");
+    if (orphans.length > 0) revalidatePath("/relatorios/agendamentos");
+  }
   redirect("/relatorios/novo");
 }

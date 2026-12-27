@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveEmailConnection, handleEmailPayload } from "@/lib/email/inbound";
+import { readJsonCapped, BodyTooLarge } from "@/lib/http-body";
 
 // Webhook de e-mails recebidos (Fase 7 §1.2). A conta Google da clínica entrega
 // os e-mails aqui (push/poll); o token da URL identifica a empresa. No sandbox o
@@ -26,8 +27,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
 
   let payload: unknown;
   try {
-    payload = await req.json();
-  } catch {
+    payload = await readJsonCapped(req);
+  } catch (e) {
+    if (e instanceof BodyTooLarge) return NextResponse.json({ error: "Payload muito grande." }, { status: 413 });
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
   }
 

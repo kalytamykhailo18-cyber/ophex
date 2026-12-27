@@ -1,10 +1,11 @@
 "use server";
 
-import { and, eq, or, inArray } from "drizzle-orm";
+import { and, eq, ne, or, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { aiAgents, aiAgentVersions, subscriptions, knowledgeCollections, knowledgeCollectionAgents, knowledgeSources } from "@/db/schema";
+import { aiAgents, aiAgentVersions, aiChannelAssignments, subscriptions, knowledgeCollections, knowledgeCollectionAgents, knowledgeSources, aiRoutingSettings } from "@/db/schema";
+import { asDepth } from "@/lib/retrieval";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import {
@@ -109,6 +110,7 @@ export async function duplicateAgent(formData: FormData): Promise<void> {
       afterHours: src.afterHours,
       modelTier: src.modelTier,
       perConversationLimit: src.perConversationLimit,
+      discountCeilingPct: src.discountCeilingPct,
       knowledgeNote: src.knowledgeNote,
       channels: [], // cópia não herda canais (evita dois agentes no mesmo canal)
       tools: src.tools,
@@ -147,6 +149,9 @@ export async function updateAgentConfig(formData: FormData): Promise<void> {
   const modelTier: AiModelTier = planAllowsTier(plan, tierRaw) ? tierRaw : "balanced";
   const perRaw = parseInt(String(formData.get("perConversationLimit") ?? ""), 10);
   const perConversationLimit = Number.isFinite(perRaw) && perRaw > 0 ? Math.min(perRaw, 200) : a.perConversationLimit;
+  // §1 — teto de desconto do agente (0–100%). Fora da faixa mantém o valor atual.
+  const discRaw = parseInt(String(formData.get("discountCeilingPct") ?? ""), 10);
+  const discountCeilingPct = Number.isFinite(discRaw) && discRaw >= 0 ? Math.min(discRaw, 100) : a.discountCeilingPct;
 
   const channels = CHANNEL_OPTIONS.filter((c) => formData.getAll("channels").includes(c));
   const flows: AgentFlow[] = FLOW_KEYS.map((key) => ({
@@ -169,6 +174,7 @@ export async function updateAgentConfig(formData: FormData): Promise<void> {
       afterHours: String(formData.get("afterHours") ?? "").trim(),
       modelTier,
       perConversationLimit,
+      discountCeilingPct,
       knowledgeNote: String(formData.get("knowledgeNote") ?? "").trim(),
       channels,
       flows,
@@ -204,7 +210,16 @@ export async function pauseAgent(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const a = await loadAgent(user, id);
   if (!a) return;
-  await db.update(aiAgents).set({ status: "paused", updatedAt: new Date() }).where(eq(aiAgents.id, id));
+  // Transicao condicionada a uma MUDANCA real de status (ne "paused" + RETURNING): o
+  // status lido e anterior a escrita. Sem o gate, um duplo clique em "Pausar" - ou
+  // pausar um agente ja arquivado (archiveAgent ja deixa status="paused") - gravava
+  // uma trilha "Pausou o agente" falsa sem nada mudar. Espelha pauseFlow (chatbot).
+  const paused = await db
+    .update(aiAgents)
+    .set({ status: "paused", updatedAt: new Date() })
+    .where(and(eq(aiAgents.id, id), ne(aiAgents.status, "paused")))
+    .returning({ id: aiAgents.id });
+  if (!paused[0]) { revalidateAgents(id); return; }
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "ai_agent.pause", targetType: "ai_agent", targetId: id, targetLabel: a.name, detail: `Pausou o agente "${a.name}"` });
   revalidateAgents(id);
 }
@@ -215,9 +230,39 @@ export async function resumeAgent(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const a = await loadAgent(user, id);
   if (!a) return;
-  // Retoma para "publicado" se já houve publicação; senão volta a rascunho.
-  const status = a.publishedVersion > 0 ? "published" : "draft";
-  await db.update(aiAgents).set({ status, updatedAt: new Date() }).where(eq(aiAgents.id, id));
+  if (a.archivedAt) return; // arquivar é terminal: retomar não ressuscita um agente arquivado
+  // Retomar = tirar da pausa: vai para "publicado" se já houve publicação (volta ao
+  // ar), senão volta a "rascunho" (ainda não atende). Condicionado a estar REALMENTE
+  // pausado (eq status "paused" + isNull(archivedAt) + RETURNING), espelhando o gate de
+  // pauseAgent: sem ele, um duplo clique — ou retomar um agente que já não estava
+  // pausado — fazia uma escrita à toa e, com a auditoria abaixo, gravaria uma trilha
+  // "Retomou o agente" falsa sem nada mudar de fato. O perdedor casa 0 linhas e sai sem
+  // auditar. O isNull(archivedAt) na própria escrita fecha a janela entre o load e o
+  // update (um arquivamento concorrente não pode ser "retomado").
+  const status: "published" | "draft" = a.publishedVersion > 0 ? "published" : "draft";
+  const resumed = await db
+    .update(aiAgents)
+    .set({ status, updatedAt: new Date() })
+    .where(and(eq(aiAgents.id, id), eq(aiAgents.status, "paused"), isNull(aiAgents.archivedAt)))
+    .returning({ id: aiAgents.id });
+  if (!resumed[0]) { revalidateAgents(id); return; }
+  // Retomar um agente é tão auditável quanto pausá-lo (simetria com pauseAgent): a
+  // trilha precisa registrar quando um agente voltou a atender pacientes. A mensagem
+  // diz se ele voltou AO AR ou apenas a rascunho, para a trilha não sugerir que um
+  // rascunho passou a atender.
+  await logAudit(
+    { id: user.id, name: user.name, companyId: user.companyId },
+    {
+      action: "ai_agent.resume",
+      targetType: "ai_agent",
+      targetId: id,
+      targetLabel: a.name,
+      detail:
+        status === "published"
+          ? `Retomou o agente "${a.name}" (voltou ao ar)`
+          : `Retomou o agente "${a.name}" (continua como rascunho, ainda não atende pacientes)`,
+    },
+  );
   revalidateAgents(id);
 }
 
@@ -227,9 +272,49 @@ export async function archiveAgent(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const a = await loadAgent(user, id);
   if (!a) return;
-  await db.update(aiAgents).set({ status: "paused", archivedAt: new Date(), channels: [], updatedAt: new Date() }).where(eq(aiAgents.id, id));
+  // Desconecta de verdade de qualquer canal que o usava — a confirmação promete
+  // "desconectado de todos os canais", então a cobertura não pode ficar apontando
+  // para um agente arquivado. A janela afetada volta a "sem definição" (cai para a
+  // fila humana, a lacuna fica à vista em /ia/canais), nunca uma cobertura que
+  // parece de IA mas roda sem agente. O arquivamento do agente e os DOIS resets de
+  // canal (business + after) ficam na MESMA transação: eram três UPDATEs soltos, e
+  // uma falha entre eles deixava o agente arquivado com um canal ainda em modo
+  // "ai_agent" apontando para ele — exatamente a cobertura-fantasma que este passo
+  // existe para eliminar.
+  //
+  // Arquivamento condicionado a AINDA não estar arquivado (isNull(archivedAt) +
+  // RETURNING), como pauseAgent/deleteAgent: o archivedAt lido é anterior à escrita.
+  // Sem o gate, um 2o "Arquivar" (duplo clique através do diálogo de confirmação)
+  // SOBRESCREVIA o archivedAt com um carimbo mais recente E gravava uma 2a trilha
+  // "Arquivou o agente" para uma única ação. Só o 1o arquivamento reseta os canais e
+  // audita; o 2o vê 0 linhas e desiste (os resets de canal já seriam no-ops de todo
+  // jeito, pois nenhum canal ainda aponta para o agente arquivado).
+  const stamp = { updatedAt: new Date(), updatedBy: user.id, updatedByName: user.name };
+  const archived = await db.transaction(async (tx) => {
+    const done = await tx
+      .update(aiAgents)
+      .set({ status: "paused", archivedAt: new Date(), channels: [], updatedAt: new Date() })
+      .where(and(eq(aiAgents.id, id), isNull(aiAgents.archivedAt)))
+      .returning({ id: aiAgents.id });
+    if (done.length === 0) return false;
+    await tx
+      .update(aiChannelAssignments)
+      .set({ businessMode: "unassigned", businessAgentId: null, ...stamp })
+      .where(and(eq(aiChannelAssignments.companyId, user.companyId), eq(aiChannelAssignments.businessAgentId, id)));
+    await tx
+      .update(aiChannelAssignments)
+      .set({ afterMode: "unassigned", afterAgentId: null, ...stamp })
+      .where(and(eq(aiChannelAssignments.companyId, user.companyId), eq(aiChannelAssignments.afterAgentId, id)));
+    return true;
+  });
+  if (!archived) {
+    revalidatePath("/ia/agentes");
+    revalidatePath("/ia/canais");
+    return;
+  }
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "ai_agent.archive", targetType: "ai_agent", targetId: id, targetLabel: a.name, detail: `Arquivou o agente "${a.name}"` });
   revalidatePath("/ia/agentes");
+  revalidatePath("/ia/canais");
 }
 
 export async function deleteAgent(formData: FormData): Promise<void> {
@@ -238,8 +323,27 @@ export async function deleteAgent(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const a = await loadAgent(user, id);
   if (!a) return;
-  await db.delete(aiAgents).where(eq(aiAgents.id, id));
+  // A FK dos canais é ON DELETE SET NULL: sem este passo, excluir zeraria o
+  // agent_id mas deixaria o modo "ai_agent" — uma cobertura que exige agente e
+  // não tem. Reseta a janela para "sem definição" ANTES do delete (depois não dá
+  // para achar por agent_id), coerente com o arquivar. Os dois resets de canal e o
+  // delete ficam na MESMA transação: eram escritas soltas, e uma falha entre o
+  // reset e o delete (ou entre os dois resets) deixava a cobertura inconsistente —
+  // um canal em modo "ai_agent" sem agente (via SET NULL) ou com um reset parcial.
+  const stamp = { updatedAt: new Date(), updatedBy: user.id, updatedByName: user.name };
+  await db.transaction(async (tx) => {
+    await tx
+      .update(aiChannelAssignments)
+      .set({ businessMode: "unassigned", businessAgentId: null, ...stamp })
+      .where(and(eq(aiChannelAssignments.companyId, user.companyId), eq(aiChannelAssignments.businessAgentId, id)));
+    await tx
+      .update(aiChannelAssignments)
+      .set({ afterMode: "unassigned", afterAgentId: null, ...stamp })
+      .where(and(eq(aiChannelAssignments.companyId, user.companyId), eq(aiChannelAssignments.afterAgentId, id)));
+    await tx.delete(aiAgents).where(eq(aiAgents.id, id));
+  });
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "ai_agent.delete", targetType: "ai_agent", targetId: id, targetLabel: a.name, detail: `Excluiu o agente "${a.name}"` });
+  revalidatePath("/ia/canais");
   redirect("/ia/agentes");
 }
 
@@ -254,20 +358,38 @@ export async function publishAgent(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const a = await loadAgent(user, id);
   if (!a) return;
+  if (a.archivedAt) return; // arquivar é terminal: não republica um agente arquivado (ressuscitaria como atribuível)
   // Defesa em profundidade: nunca publica se a validação encontra bloqueios.
   if (validateForPublish(configView(a)).length > 0) return;
 
-  const version = a.publishedVersion + 1;
-  await db.insert(aiAgentVersions).values({
-    companyId: a.companyId,
-    agentId: a.id,
-    version,
-    snapshot: snapshotOf(a),
-    note: version === 1 ? "Primeira publicação" : "Publicação de alteração",
-    publishedBy: user.id,
-    publishedByName: user.name,
+  // Congela no snapshot o conhecimento EFETIVO (nota inline + conteúdo das fontes
+  // ativas das coleções do agente). É isso que faz os documentos enviados à base
+  // chegarem ao agente AO VIVO — sem isso, só o sandbox os via. Reeditar a base
+  // exige republicar o agente (modelo de snapshot imutável, §1.7).
+  const knowledge = await effectiveKnowledge(a.companyId, a.id, a.knowledgeNote);
+  // Serializa publicações concorrentes do MESMO agente (advisory lock por agente):
+  // version = publishedVersion+1 era read-then-insert SEM trava e o índice
+  // (agent_id, version) NÃO é único — dois cliques em "Publicar" gravavam DUAS
+  // entradas com o mesmo número de versão; e o insert do snapshot + o update do
+  // ponteiro ficavam fora de transação (uma falha no meio deixava versão órfã). Sob
+  // a trava, o 2o relê publishedVersion já comitado e recebe o próximo número; o
+  // snapshot e o ponteiro do agente viram juntos.
+  const version = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`ai-agent-version:${a.id}`}, 0))`);
+    const [cur] = await tx.select({ publishedVersion: aiAgents.publishedVersion }).from(aiAgents).where(eq(aiAgents.id, id)).limit(1);
+    const v = (cur?.publishedVersion ?? a.publishedVersion) + 1;
+    await tx.insert(aiAgentVersions).values({
+      companyId: a.companyId,
+      agentId: a.id,
+      version: v,
+      snapshot: { ...snapshotOf(a), knowledgeNote: knowledge },
+      note: v === 1 ? "Primeira publicação" : "Publicação de alteração",
+      publishedBy: user.id,
+      publishedByName: user.name,
+    });
+    await tx.update(aiAgents).set({ status: "published", publishedVersion: v, hasUnpublishedChanges: false, updatedAt: new Date() }).where(eq(aiAgents.id, id));
+    return v;
   });
-  await db.update(aiAgents).set({ status: "published", publishedVersion: version, hasUnpublishedChanges: false, updatedAt: new Date() }).where(eq(aiAgents.id, id));
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "ai_agent.publish", targetType: "ai_agent", targetId: id, targetLabel: a.name, detail: `Publicou o agente "${a.name}" (versão ${version})` });
   revalidateAgents(id);
 }
@@ -279,34 +401,66 @@ export async function rollbackAgent(formData: FormData): Promise<void> {
   const version = parseInt(String(formData.get("version") ?? ""), 10);
   const a = await loadAgent(user, id);
   if (!a || !Number.isFinite(version)) return;
+  if (a.archivedAt) return; // arquivar é terminal: rollback re-publica, não ressuscita um agente arquivado
   const verRows = await db.select().from(aiAgentVersions).where(and(eq(aiAgentVersions.agentId, id), eq(aiAgentVersions.version, version))).limit(1);
   const snap = verRows[0]?.snapshot as Record<string, unknown> | undefined;
   if (!snap) return;
 
-  const nextVersion = a.publishedVersion + 1;
-  await db.update(aiAgents).set({
+  // Reverter RE-PUBLICA esta versão (status "published", vira o snapshot ao
+  // vivo), então precisa passar na mesma validação que publishAgent exige. Sem
+  // isto, reverter para uma versão publicada antes destas travas existirem (ou
+  // editada no banco) reativava um agente sem instruções, sem disclaimer, com
+  // ferramenta sensível e sem handoff, etc. A página já esconde o botão nesses
+  // casos; esta é a guarda de servidor (defesa em profundidade, como publish).
+  const snapView: AgentConfigView = {
     role: snap.role as AiAgentRole,
-    tone: String(snap.tone ?? a.tone),
     instructions: String(snap.instructions ?? ""),
-    salesBehavior: String(snap.salesBehavior ?? ""),
-    guardrails: String(snap.guardrails ?? ""),
     disclaimer: String(snap.disclaimer ?? ""),
     handoffWhen: String(snap.handoffWhen ?? ""),
-    handoffTarget: String(snap.handoffTarget ?? a.handoffTarget),
-    afterHours: String(snap.afterHours ?? ""),
-    modelTier: snap.modelTier as AiModelTier,
-    perConversationLimit: Number(snap.perConversationLimit ?? a.perConversationLimit),
-    knowledgeNote: String(snap.knowledgeNote ?? ""),
-    channels: (snap.channels as string[]) ?? [],
     tools: (snap.tools as string[]) ?? [],
-    flows: (snap.flows as AgentFlow[]) ?? [],
-    status: "published",
-    publishedVersion: nextVersion,
-    hasUnpublishedChanges: false,
-    updatedAt: new Date(),
-  }).where(eq(aiAgents.id, id));
-  // Nova entrada de versão registrando o rollback (auditável).
-  await db.insert(aiAgentVersions).values({ companyId: a.companyId, agentId: id, version: nextVersion, snapshot: { ...snap, rolledBackFrom: version }, note: `Rollback para a versão ${version}`, publishedBy: user.id, publishedByName: user.name });
+    knowledgeNote: String(snap.knowledgeNote ?? ""),
+  };
+  if (validateForPublish(snapView).length > 0) return;
+
+  // Mesma serialização do publishAgent: advisory lock por agente + relê
+  // publishedVersion sob a trava, e update do agente + insert da nova versão juntos
+  // na mesma transação (o índice (agent_id, version) não é único; sem a trava um
+  // rollback concorrente com um publish gravaria números de versão iguais).
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`ai-agent-version:${a.id}`}, 0))`);
+    const [cur] = await tx.select({ publishedVersion: aiAgents.publishedVersion }).from(aiAgents).where(eq(aiAgents.id, id)).limit(1);
+    const nextVersion = (cur?.publishedVersion ?? a.publishedVersion) + 1;
+    await tx.update(aiAgents).set({
+      role: snap.role as AiAgentRole,
+      tone: String(snap.tone ?? a.tone),
+      instructions: String(snap.instructions ?? ""),
+      salesBehavior: String(snap.salesBehavior ?? ""),
+      guardrails: String(snap.guardrails ?? ""),
+      disclaimer: String(snap.disclaimer ?? ""),
+      handoffWhen: String(snap.handoffWhen ?? ""),
+      handoffTarget: String(snap.handoffTarget ?? a.handoffTarget),
+      afterHours: String(snap.afterHours ?? ""),
+      modelTier: snap.modelTier as AiModelTier,
+      perConversationLimit: Number(snap.perConversationLimit ?? a.perConversationLimit),
+      // Reverte TAMBÉM o teto de desconto na linha viva. O runtime lê o teto do
+      // SNAPSHOT (correto após o rollback), mas se a linha viva não for revertida,
+      // o editor de rascunho segue mostrando o teto ANTIGO (pré-rollback) e uma
+      // publicação seguinte recongelaria esse teto não revertido — reintroduzindo
+      // em silêncio um limite de desconto mais arriscado que o usuário achou que
+      // havia desfeito. Paridade com os demais campos restaurados aqui.
+      discountCeilingPct: typeof snap.discountCeilingPct === "number" ? snap.discountCeilingPct : a.discountCeilingPct,
+      knowledgeNote: String(snap.knowledgeNote ?? ""),
+      channels: (snap.channels as string[]) ?? [],
+      tools: (snap.tools as string[]) ?? [],
+      flows: (snap.flows as AgentFlow[]) ?? [],
+      status: "published",
+      publishedVersion: nextVersion,
+      hasUnpublishedChanges: false,
+      updatedAt: new Date(),
+    }).where(eq(aiAgents.id, id));
+    // Nova entrada de versão registrando o rollback (auditável).
+    await tx.insert(aiAgentVersions).values({ companyId: a.companyId, agentId: id, version: nextVersion, snapshot: { ...snap, rolledBackFrom: version }, note: `Rollback para a versão ${version}`, publishedBy: user.id, publishedByName: user.name });
+  });
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "ai_agent.rollback", targetType: "ai_agent", targetId: id, targetLabel: a.name, detail: `Reverteu o agente "${a.name}" para a versão ${version}` });
   revalidateAgents(id);
 }
@@ -317,6 +471,7 @@ function snapshotOf(a: typeof aiAgents.$inferSelect): Record<string, unknown> {
     guardrails: a.guardrails, disclaimer: a.disclaimer, handoffWhen: a.handoffWhen, handoffTarget: a.handoffTarget,
     afterHours: a.afterHours, modelTier: a.modelTier, perConversationLimit: a.perConversationLimit,
     knowledgeNote: a.knowledgeNote, channels: a.channels, tools: a.tools, flows: a.flows,
+    discountCeilingPct: a.discountCeilingPct,
   };
 }
 
@@ -331,9 +486,12 @@ export async function simulateAgentTurn(agentId: string, message: string): Promi
   // Conhecimento efetivo do agente: a nota inline + o conteúdo das fontes ativas
   // das coleções que ele pode usar (atribuídas a ele, ou de escopo "toda a empresa").
   const knowledge = await effectiveKnowledge(user.companyId, agentId, a.knowledgeNote);
+  // Mesma profundidade de recuperação do runtime ao vivo, para o sandbox refletir o real.
+  const rs = await db.select({ retrievalDepth: aiRoutingSettings.retrievalDepth }).from(aiRoutingSettings).where(eq(aiRoutingSettings.companyId, user.companyId)).limit(1);
   return simulateTurn(
     { role: a.role, instructions: a.instructions, disclaimer: a.disclaimer, guardrails: a.guardrails, handoffWhen: a.handoffWhen, tools: a.tools, knowledgeNote: knowledge },
     String(message ?? "").slice(0, 500),
+    asDepth(rs[0]?.retrievalDepth),
   );
 }
 

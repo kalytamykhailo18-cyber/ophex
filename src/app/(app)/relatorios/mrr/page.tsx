@@ -8,6 +8,7 @@ import { reportHref } from "@/lib/reports";
 import { brl } from "@/lib/format";
 import PageHeader from "@/components/PageHeader";
 import { IconArrowRight } from "@/components/icons";
+import FilterLink from "@/components/relatorios/FilterLink";
 
 export const metadata = { title: "Receita recorrente (MRR)" };
 const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
@@ -27,7 +28,7 @@ export default async function MrrReportPage({ searchParams }: { searchParams: Pr
 
   return (
     <div>
-      <PageHeader title="Receita recorrente (MRR)" subtitle="A receita que entra mês a mês e o quanto dela é recorrente, para a gestão comercial da clínica.">
+      <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Receita recorrente (MRR)" subtitle="A receita que entra mês a mês e o quanto dela é recorrente, para a gestão comercial da clínica.">
         <div className="flex items-center gap-2">
           <a href={`/relatorios/mrr/export${clinicFilter ? `?clinic=${clinicFilter}` : ""}`} className="btn btn-sm btn-outline">Exportar CSV</a>
           <Link href="/relatorios" className="btn btn-sm btn-ghost">Relatórios</Link>
@@ -37,9 +38,9 @@ export default async function MrrReportPage({ searchParams }: { searchParams: Pr
       {!user.clinicId && clinicList.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
           <span className="opacity-50">Clínica:</span>
-          <Link href={reportHref("/relatorios/mrr", undefined, null)} className={`rounded px-2 py-0.5 ${!clinicFilter ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>Todas</Link>
+          <FilterLink href={reportHref("/relatorios/mrr", undefined, null)} active={!clinicFilter}>Todas</FilterLink>
           {clinicList.map((c) => (
-            <Link key={c.id} href={reportHref("/relatorios/mrr", undefined, c.id)} className={`rounded px-2 py-0.5 ${clinicFilter === c.id ? "bg-brand-50 text-brand" : "opacity-60 hover:opacity-100"}`}>{c.name}</Link>
+            <FilterLink key={c.id} href={reportHref("/relatorios/mrr", undefined, c.id)} active={clinicFilter === c.id}>{c.name}</FilterLink>
           ))}
         </div>
       )}
@@ -61,6 +62,10 @@ export default async function MrrReportPage({ searchParams }: { searchParams: Pr
         <ul className="mt-4 space-y-2.5" data-mrr-months>
           {months.map((m, i) => {
             const isCurrent = i === months.length - 1;
+            const prevNet = i > 0 ? months[i - 1].netCents : null;
+            // Variação mês a mês só entre meses JÁ FECHADOS (nunca sobre o mês
+            // parcial em curso, que enganaria a leitura) e com base positiva.
+            const momPct = !isCurrent && prevNet != null && prevNet > 0 ? Math.round(((m.netCents - prevNet) / prevNet) * 100) : null;
             return (
               <li key={m.ym} data-ym={m.ym}>
                 <div className="flex items-center justify-between text-sm">
@@ -68,7 +73,14 @@ export default async function MrrReportPage({ searchParams }: { searchParams: Pr
                     {m.label}
                     {isCurrent && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">em curso</span>}
                   </span>
-                  <span className="font-semibold tabular-nums" data-net>{brl(m.netCents)}</span>
+                  <span className="flex items-center gap-2">
+                    {momPct != null && (
+                      <span className={`rounded px-1.5 py-0.5 text-[10px] tabular-nums ${momPct > 0 ? "bg-emerald-100 text-emerald-800" : momPct < 0 ? "bg-red-100 text-red-800" : "bg-black/5 opacity-70"}`} data-mom={momPct} title="Variação frente ao mês anterior">
+                        {momPct > 0 ? "+" : ""}{momPct}%
+                      </span>
+                    )}
+                    <span className="font-semibold tabular-nums" data-net>{brl(m.netCents)}</span>
+                  </span>
                 </div>
                 <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-black/5">
                   <div className={`h-full rounded-full ${isCurrent ? "bg-brand/40" : "bg-brand"}`} style={{ width: `${pct(m.netCents, maxNet)}%` }} />

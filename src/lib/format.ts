@@ -2,13 +2,38 @@ export function brl(cents: number): string {
   return (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
+// Converte um valor digitado em centavos, tolerante a formato BR e US. Antes
+// havia DOIS parsers divergentes: um trocava só a vírgula por ponto (quebrava
+// "1.234,56" → R$ 1,23) e outro removia TODOS os pontos (quebrava "1234.56"
+// decimal → 100x). Aqui a regra é única: o ÚLTIMO separador (',' ou '.') é o
+// decimal; o outro é separador de milhar e sai. Ponto sozinho com 1–2 dígitos
+// depois é decimal (centavos); com 3+ é milhar. Símbolos/espaços (R$) são
+// descartados. Retorna NaN quando não há número — o chamador valida > 0.
+export function parseAmountCents(raw: string): number {
+  let s = String(raw ?? "").trim().replace(/[^\d.,]/g, "");
+  if (!s) return NaN;
+  const lastComma = s.lastIndexOf(",");
+  const lastDot = s.lastIndexOf(".");
+  let decimalSep = "";
+  if (lastComma >= 0 && lastDot >= 0) decimalSep = lastComma > lastDot ? "," : ".";
+  else if (lastComma >= 0) decimalSep = ",";
+  else if (lastDot >= 0) decimalSep = s.length - lastDot - 1 <= 2 ? "." : "";
+  if (decimalSep) {
+    const thousandSep = decimalSep === "," ? "." : ",";
+    s = s.split(thousandSep).join("").replace(decimalSep, ".");
+  } else {
+    s = s.replace(/[.,]/g, "");
+  }
+  return Math.round(parseFloat(s) * 100);
+}
+
 export function timeAgo(d: Date): string {
   const mins = Math.round((Date.now() - d.getTime()) / 60000);
   if (mins < 1) return "agora";
   if (mins < 60) return `${mins} min`;
   const h = Math.round(mins / 60);
   if (h < 24) return `${h} h`;
-  return d.toLocaleDateString("pt-BR");
+  return d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
 }
 
 export const paymentMethodLabel: Record<string, string> = {

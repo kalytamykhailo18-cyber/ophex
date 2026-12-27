@@ -1,9 +1,9 @@
-import Link from "next/link";
 import { asc, eq } from "drizzle-orm";
+import Link from "next/link";
 import { db } from "@/db";
-import { clinics } from "@/db/schema";
+import { clinics, whatsappChannels } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
-import { listTeams, companyMembers } from "@/lib/teams";
+import { listTeams, companyMembers, teamUsage } from "@/lib/teams";
 import PageHeader from "@/components/PageHeader";
 import TeamForm from "@/components/configuracoes/TeamForm";
 import { IconUsers } from "@/components/icons";
@@ -22,7 +22,7 @@ export default async function EquipesPage() {
   const user = await requireUser();
   await requireCap(user, "settings.view");
 
-  const [teams, pool, clinicList] = await Promise.all([
+  const [teams, pool, clinicList, usage, channelRows] = await Promise.all([
     listTeams(user),
     companyMembers(user.companyId),
     db
@@ -30,23 +30,44 @@ export default async function EquipesPage() {
       .from(clinics)
       .where(eq(clinics.companyId, user.companyId))
       .orderBy(asc(clinics.name)),
+    teamUsage(user),
+    db
+      .select({ label: whatsappChannels.label, businessTeamId: whatsappChannels.businessTeamId, afterTeamId: whatsappChannels.afterTeamId })
+      .from(whatsappChannels)
+      .where(eq(whatsappChannels.companyId, user.companyId)),
   ]);
+
+  // Equipes que atendem um número de WhatsApp por horário (§4.5). O gestor
+  // precisa ver aqui que uma equipe é "carga de roteamento" antes de esvaziá-la:
+  // um número apontado para uma equipe sem integrantes cai, em silêncio, na fila
+  // geral da empresa (ver resolveInboundAssignment).
+  const routingByTeam = new Map<string, { label: string; when: "business" | "after" }[]>();
+  const pushRoute = (teamId: string | null, label: string, when: "business" | "after") => {
+    if (!teamId) return;
+    const arr = routingByTeam.get(teamId) ?? [];
+    arr.push({ label, when });
+    routingByTeam.set(teamId, arr);
+  };
+  for (const c of channelRows) {
+    pushRoute(c.businessTeamId, c.label, "business");
+    pushRoute(c.afterTeamId, c.label, "after");
+  }
+  const whenLabel = (w: "business" | "after") => (w === "business" ? "horário comercial" : "fora do horário");
 
   return (
     <div>
       <PageHeader
+        backHref="/configuracoes"
+        backLabel="Administração"
         title="Equipes e setores"
         subtitle="Agrupe pessoas por setor para organizar o atendimento e a distribuição."
       >
-        <Link href="/configuracoes" className="btn btn-outline">
-          Voltar
-        </Link>
         <TeamForm clinics={clinicList} pool={pool} />
       </PageHeader>
 
       {teams.length === 0 ? (
         <div className="card card-pad flex flex-col items-center gap-3 py-12 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand">
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl" style={{ backgroundColor: "#0891b21a", color: "#0891b2" }}>
             <IconUsers className="h-6 w-6" />
           </span>
           <div>
@@ -79,6 +100,7 @@ export default async function EquipesPage() {
                 <TeamForm
                   clinics={clinicList}
                   pool={pool}
+                  usage={usage.get(t.id) ?? { numbers: 0, conversations: 0 }}
                   team={{
                     id: t.id,
                     name: t.name,
@@ -89,6 +111,23 @@ export default async function EquipesPage() {
                   }}
                 />
               </div>
+
+              {routingByTeam.has(t.id) ? (
+                <div
+                  className={`mt-3 rounded-lg px-3 py-2 text-xs ${t.members.length === 0 ? "border border-warn-50 bg-warn-50 text-warn" : "bg-surface-2 text-muted"}`}
+                  data-team-routing={t.id}
+                  data-routing-orphan={t.members.length === 0 ? "yes" : "no"}
+                >
+                  {t.members.length === 0 ? (
+                    <>
+                      Esta equipe atende {routingByTeam.get(t.id)!.map((r) => `${r.label} (${whenLabel(r.when)})`).join(", ")}, mas não tem integrantes. As conversas caem na fila geral da empresa até você adicionar alguém. Ajuste o número em{" "}
+                      <Link href="/configuracoes/whatsapp" className="font-medium underline">Canais de WhatsApp</Link>.
+                    </>
+                  ) : (
+                    <>Recebe conversas de: {routingByTeam.get(t.id)!.map((r) => `${r.label} (${whenLabel(r.when)})`).join(", ")}.</>
+                  )}
+                </div>
+              ) : null}
 
               <div className="mt-3 border-t border-line pt-3">
                 {t.members.length === 0 ? (

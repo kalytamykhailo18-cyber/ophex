@@ -2,9 +2,12 @@
 
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { waConversations, waMessages, patients, whatsappTemplates } from "@/db/schema";
+import { waConversations, waMessages, patients, whatsappTemplates, automationJobs, integrations } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
+import { logAudit } from "@/lib/audit";
+import { parseSaoPauloLocal } from "@/lib/tz";
 import { getChannel, defaultConnectedChannel } from "@/lib/whatsapp/channels";
 import { randomUUID } from "crypto";
 import { providerSend } from "@/lib/whatsapp/provider";
@@ -23,6 +26,25 @@ async function channelForConversation(user: Awaited<ReturnType<typeof requireUse
   const d = await defaultConnectedChannel(user);
   return d ? { id: d.id, mode: d.mode, phoneNumberId: d.phoneNumberId } : null;
 }
+
+// Canais extras (Instagram/e-mail): a saída só tem como acontecer se a integração
+// estiver conectada. A chave em integrations é "instagram" para o Instagram e
+// "gmail" para o e-mail. Devolve true só quando há conexão ativa (status !=
+// not_connected) — espelho da entrada (resolveInstagramConnection/resolveEmailConnection
+// recusam not_connected). Sem isto, a secretária respondendo num canal desconectado
+// veria "enviada" para uma mensagem que não saiu (regra dura: nunca alegar um envio
+// que não aconteceu).
+async function extraChannelConnected(companyId: string, platform: "instagram" | "email"): Promise<boolean> {
+  const key = platform === "email" ? "gmail" : "instagram";
+  const [row] = await db
+    .select({ status: integrations.status })
+    .from(integrations)
+    .where(and(eq(integrations.companyId, companyId), eq(integrations.key, key)))
+    .limit(1);
+  return !!row && row.status !== "not_connected";
+}
+const extraChannelOfflineLabel = (platform: "instagram" | "email") =>
+  platform === "email" ? "O e-mail não está conectado." : "O Instagram não está conectado.";
 
 export async function sendMessage(formData: FormData): Promise<void> {
   const user = await requireUser();
@@ -54,6 +76,9 @@ export async function sendMessage(formData: FormData): Promise<void> {
   // pelo WhatsApp. No DEV (sandbox) a saída é registrada como enviada para
   // exercitar o fluxo; o envio real depende das credenciais da Meta/Google.
   if (conv.platform === "instagram" || conv.platform === "email") {
+    // Integração desconectada = a mensagem não tem como sair: registra falha
+    // honesta, como o WhatsApp sem número conectado, em vez de marcar "enviada".
+    const connected = await extraChannelConnected(user.companyId, conv.platform);
     await db.insert(waMessages).values({
       companyId: user.companyId,
       conversationId,
@@ -62,7 +87,8 @@ export async function sendMessage(formData: FormData): Promise<void> {
       senderUserId: user.id,
       kind: "text",
       body,
-      status: "sent",
+      status: connected ? "sent" : "failed",
+      statusDetail: connected ? null : extraChannelOfflineLabel(conv.platform),
     });
     await db.update(waConversations).set({ lastMessageAt: new Date(), unread: false }).where(eq(waConversations.id, conversationId));
     revalidatePath("/mensagens");
@@ -138,7 +164,7 @@ export async function sendMedia(formData: FormData): Promise<void> {
   if (sizeKb > MAX_MEDIA_KB) return; // acima de 20 MB
 
   const rows = await db
-    .select({ id: waConversations.id, phone: waConversations.phone, channelId: waConversations.channelId, windowExpiresAt: waConversations.windowExpiresAt, consent: patients.consentStatus })
+    .select({ id: waConversations.id, phone: waConversations.phone, platform: waConversations.platform, channelId: waConversations.channelId, windowExpiresAt: waConversations.windowExpiresAt, consent: patients.consentStatus })
     .from(waConversations)
     .leftJoin(patients, eq(waConversations.patientId, patients.id))
     .where(and(eq(waConversations.id, conversationId), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
@@ -146,10 +172,41 @@ export async function sendMedia(formData: FormData): Promise<void> {
   if (!rows[0]) return;
   const conv = rows[0];
   if (conv.consent === "withdrawn") return;
+
+  const mediaUrl = tenantMediaPath(user.companyId, randomUUID(), fileName);
+
+  // Canais extras (Instagram/e-mail): como no texto (sendMessage), o anexo sai pela
+  // API do próprio canal, NÃO pelo WhatsApp. A janela de 24h é um conceito do
+  // WhatsApp (windowExpiresAt é nulo nesses canais, então windowOpen seria sempre
+  // falso e bloquearia todo anexo); e o provider do WhatsApp não atende esses
+  // canais. No DEV registra como enviado para exercitar o fluxo.
+  if (conv.platform === "instagram" || conv.platform === "email") {
+    // Integração desconectada = o anexo não tem como sair: registra falha honesta,
+    // como o texto (sendMessage), em vez de marcar "enviado".
+    const connected = await extraChannelConnected(user.companyId, conv.platform);
+    await db.insert(waMessages).values({
+      companyId: user.companyId,
+      conversationId,
+      channelId: null,
+      direction: "out",
+      senderUserId: user.id,
+      kind: media.kind,
+      body: caption || "",
+      mediaUrl,
+      mediaType: media.mimeType,
+      fileName,
+      status: connected ? "sent" : "failed",
+      statusDetail: connected ? null : extraChannelOfflineLabel(conv.platform),
+    });
+    await db.update(waConversations).set({ lastMessageAt: new Date(), unread: false }).where(eq(waConversations.id, conversationId));
+    revalidatePath("/mensagens");
+    return;
+  }
+
+  // WhatsApp: fora da janela de 24h, só um modelo aprovado reabre a conversa.
   if (!windowOpen(conv.windowExpiresAt)) return;
 
   const channel = await channelForConversation(user, conv.channelId);
-  const mediaUrl = tenantMediaPath(user.companyId, randomUUID(), fileName);
   const result = channel
     ? await providerSend({ mode: channel.mode, phoneNumberId: channel.phoneNumberId, toPhone: conv.phone ?? "", kind: "media", mediaUrl, mediaType: media.mimeType, fileName })
     : ({ ok: false, error: "Nenhum número de WhatsApp conectado." } as const);
@@ -244,6 +301,8 @@ export async function retryMessage(formData: FormData): Promise<void> {
       status: waMessages.status,
       direction: waMessages.direction,
       phone: waConversations.phone,
+      platform: waConversations.platform,
+      windowExpiresAt: waConversations.windowExpiresAt,
       convChannelId: waConversations.channelId,
       consent: patients.consentStatus,
     })
@@ -260,22 +319,49 @@ export async function retryMessage(formData: FormData): Promise<void> {
   const m = rows[0];
   if (!m || m.direction !== "out" || m.status !== "failed") return;
   if (m.consent === "withdrawn") return;
+  // Espelha o guard de sendMessage (§1.5): fora da janela de 24h do WhatsApp, texto
+  // livre é recusado pela Meta — só um modelo aprovado reabre a conversa. Um texto
+  // que falhou (ex.: "sem número conectado") e é reenviado DEPOIS que a janela fechou
+  // só falharia de novo no provedor (ou, pior, "enviaria" no sandbox algo que a Meta
+  // real recusa). Bloqueia o reenvio de texto com a janela fechada; a reabertura é via
+  // sendTemplate. Instagram/e-mail não usam a janela do WhatsApp (windowExpiresAt nulo),
+  // então ficam de fora deste bloqueio.
+  if (m.kind === "text" && m.platform !== "instagram" && m.platform !== "email" && !windowOpen(m.windowExpiresAt)) return;
 
   const channel = await channelForConversation(user, m.convChannelId);
   if (!channel) return; // segue falho; sem número não há como reenviar
 
-  const result = await providerSend({ mode: channel.mode, phoneNumberId: channel.phoneNumberId, toPhone: m.phone ?? "", kind: "text", body: m.body });
-  await db
+  // Claim atômico do reenvio: só quem vencer a transição 'failed'→'queued'
+  // chama o provedor. Sem isso, dois cliques concorrentes em "Reenviar" (ou um
+  // provedor lento) passariam ambos pela checagem status==='failed' acima e
+  // reenviariam a mesma mensagem — o paciente receberia duas vezes.
+  const claimed = await db
     .update(waMessages)
-    .set({
-      channelId: channel.id,
-      providerMessageId: result.ok ? result.providerMessageId : null,
-      status: result.ok ? "sent" : "failed",
-      statusDetail: result.ok ? null : result.error,
-    })
-    .where(eq(waMessages.id, m.id));
-  if (result.ok) {
-    await db.update(waConversations).set({ channelId: channel.id }).where(eq(waConversations.id, m.conversationId));
+    .set({ status: "queued", statusDetail: null })
+    .where(and(eq(waMessages.id, m.id), eq(waMessages.status, "failed")))
+    .returning({ id: waMessages.id });
+  if (claimed.length === 0) return; // outro reenvio já venceu
+
+  try {
+    const result = await providerSend({ mode: channel.mode, phoneNumberId: channel.phoneNumberId, toPhone: m.phone ?? "", kind: "text", body: m.body });
+    await db
+      .update(waMessages)
+      .set({
+        channelId: channel.id,
+        providerMessageId: result.ok ? result.providerMessageId : null,
+        status: result.ok ? "sent" : "failed",
+        statusDetail: result.ok ? null : result.error,
+      })
+      .where(eq(waMessages.id, m.id));
+    if (result.ok) {
+      await db.update(waConversations).set({ channelId: channel.id }).where(eq(waConversations.id, m.conversationId));
+    }
+  } catch (e) {
+    // Nunca deixa a mensagem presa em 'queued': devolve a 'failed' para seguir reenviável.
+    await db
+      .update(waMessages)
+      .set({ status: "failed", statusDetail: e instanceof Error ? e.message : "Erro ao reenviar." })
+      .where(and(eq(waMessages.id, m.id), eq(waMessages.status, "queued")));
   }
   revalidatePath("/mensagens");
 }
@@ -294,5 +380,141 @@ export async function markRead(formData: FormData): Promise<void> {
         tenantFilter(user, waConversations.companyId, waConversations.clinicId),
       ),
     );
+  revalidatePath("/mensagens");
+}
+
+// Agenda uma mensagem para enviar depois (spec §2b). Reaproveita a fila de
+// automação (automation_jobs, kind "message.scheduled"): o tick do motor dispara
+// no horário e, no disparo, respeita opt-out e a janela de 24h. Pode ser
+// cancelada antes de disparar. Só quem tem inbox.view, e a conversa precisa ser
+// do inquilino.
+const MAX_SCHEDULE_DAYS = 60;
+export async function scheduleMessage(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  await assertCap(user, "inbox.view");
+  const conversationId = String(formData.get("conversationId") ?? "");
+  const body = String(formData.get("body") ?? "").trim();
+  const runAtRaw = String(formData.get("runAt") ?? "").trim();
+  if (!conversationId || !body || !runAtRaw) redirect(`/mensagens?c=${conversationId}&err=agendar`);
+
+  const [conv] = await db
+    .select({ id: waConversations.id, clinicId: waConversations.clinicId })
+    .from(waConversations)
+    .where(and(eq(waConversations.id, conversationId), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
+    .limit(1);
+  if (!conv) redirect("/mensagens");
+
+  // O <input datetime-local> manda "YYYY-MM-DDTHH:MM" sem fuso: interpreta no
+  // fuso da clínica (Brasília). Sem isto o servidor (UTC) trataria "14:00" como
+  // 14:00Z = 11:00 BRT e a mensagem sairia 3h antes do escolhido.
+  const runAt = parseSaoPauloLocal(runAtRaw);
+  const now = Date.now();
+  // Precisa ser no futuro e no máximo 60 dias à frente.
+  if (!runAt || runAt.getTime() <= now || runAt.getTime() > now + MAX_SCHEDULE_DAYS * 24 * 3600 * 1000) {
+    redirect(`/mensagens?c=${conversationId}&err=agendar`);
+  }
+
+  await db.insert(automationJobs).values({
+    companyId: user.companyId,
+    clinicId: conv.clinicId,
+    kind: "message.scheduled",
+    runAt,
+    dedupeKey: `msgsched:${conversationId}:${now}:${Math.random().toString(36).slice(2, 8)}`,
+    refType: "wa_conversation",
+    refId: conversationId,
+    payload: { body, scheduledBy: user.id, scheduledByName: user.name },
+  });
+  await logAudit(user, { action: "message.scheduled", targetType: "wa_conversation", targetId: conversationId, detail: `Agendou uma mensagem para ${runAt.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.` });
+  revalidatePath("/mensagens");
+  redirect(`/mensagens?c=${conversationId}&saved=agendada`);
+}
+
+// Edita uma mensagem agendada ainda pendente (spec §2b): muda o texto e/ou o
+// horário sem perder o lugar na fila. Mesmas regras de scheduleMessage (futuro,
+// ≤60 dias, escopo do inquilino, só se pendente); preserva quem agendou.
+export async function editScheduledMessage(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  await assertCap(user, "inbox.view");
+  const id = String(formData.get("id") ?? "");
+  const conversationId = String(formData.get("conversationId") ?? "");
+  const body = String(formData.get("body") ?? "").trim();
+  const runAtRaw = String(formData.get("runAt") ?? "").trim();
+  if (!id || !conversationId || !body || !runAtRaw) redirect(`/mensagens?c=${conversationId}&err=agendar`);
+
+  const [job] = await db
+    .select({ id: automationJobs.id, payload: automationJobs.payload })
+    .from(automationJobs)
+    .where(
+      and(
+        eq(automationJobs.id, id),
+        eq(automationJobs.companyId, user.companyId),
+        eq(automationJobs.kind, "message.scheduled"),
+        eq(automationJobs.status, "pending"),
+        eq(automationJobs.refId, conversationId),
+      ),
+    )
+    .limit(1);
+  if (!job) redirect(`/mensagens?c=${conversationId}&err=agendar`);
+
+  // Mesma interpretação em fuso de Brasília do datetime-local (ver scheduleMessage).
+  const runAt = parseSaoPauloLocal(runAtRaw);
+  const now = Date.now();
+  if (!runAt || runAt.getTime() <= now || runAt.getTime() > now + MAX_SCHEDULE_DAYS * 24 * 3600 * 1000) {
+    redirect(`/mensagens?c=${conversationId}&err=agendar`);
+  }
+
+  const prev = (job.payload ?? {}) as Record<string, unknown>;
+  // Reafirma status 'pending' na própria escrita (não só no SELECT acima): entre o
+  // SELECT e este UPDATE o tick do motor pode reivindicar e DISPARAR o job (status
+  // vira 'done'/'skipped', o motor usa o corpo já capturado). Sem este gate, a edição
+  // reescreveria runAt/corpo num job já enviado e ainda redirecionaria "reagendada" —
+  // alegando um reagendamento que não aconteceu (regra dura) e corrompendo o histórico.
+  // Espelha o gate de cancelScheduledMessage. 0 linhas = já disparou/cancelou: err.
+  const edited = await db
+    .update(automationJobs)
+    .set({ runAt, payload: { ...prev, body } })
+    .where(
+      and(
+        eq(automationJobs.id, id),
+        eq(automationJobs.companyId, user.companyId),
+        eq(automationJobs.kind, "message.scheduled"),
+        eq(automationJobs.status, "pending"),
+      ),
+    )
+    .returning({ id: automationJobs.id });
+  if (edited.length === 0) redirect(`/mensagens?c=${conversationId}&err=agendar`);
+  await logAudit(user, { action: "message.scheduled.edit", targetType: "wa_conversation", targetId: conversationId, detail: `Editou uma mensagem agendada para ${runAt.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.` });
+  revalidatePath("/mensagens");
+  redirect(`/mensagens?c=${conversationId}&saved=reagendada`);
+}
+
+// Cancela uma mensagem agendada ainda pendente (spec §2b "cancelar antes de
+// disparar"). Remove o trabalho da fila; só do próprio inquilino e só se pendente.
+export async function cancelScheduledMessage(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  await assertCap(user, "inbox.view");
+  const id = String(formData.get("id") ?? "");
+  const conversationId = String(formData.get("conversationId") ?? "");
+  if (!id) return;
+  // DELETE condicionado via RETURNING: sem ele, cancelar um job que o tick do motor
+  // JÁ disparou (status != 'pending', 0 linhas) — ou um duplo-clique — ainda gravava
+  // "Cancelou uma mensagem agendada", alegando um cancelamento que não aconteceu (a
+  // mensagem pode ter saído). Só o cancelamento real audita (espelha editScheduledMessage).
+  const removed = await db
+    .delete(automationJobs)
+    .where(
+      and(
+        eq(automationJobs.id, id),
+        eq(automationJobs.companyId, user.companyId),
+        eq(automationJobs.kind, "message.scheduled"),
+        eq(automationJobs.status, "pending"),
+      ),
+    )
+    .returning({ id: automationJobs.id });
+  if (removed.length === 0) {
+    revalidatePath("/mensagens");
+    return;
+  }
+  await logAudit(user, { action: "message.scheduled.cancel", targetType: "wa_conversation", targetId: conversationId, detail: "Cancelou uma mensagem agendada." });
   revalidatePath("/mensagens");
 }

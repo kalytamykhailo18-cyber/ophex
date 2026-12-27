@@ -24,11 +24,14 @@ export type NotifEvent = {
 
 export const NOTIF_EVENTS: NotifEvent[] = [
   { key: "new_conversation", label: "Nova conversa atribuída", desc: "Quando uma conversa do inbox é atribuída a você.", cap: "inbox.view", default: { inapp: true, email: false } },
+  { key: "mention", label: "Menção em nota interna", desc: "Quando um colega menciona você (@) numa nota interna do inbox.", cap: "inbox.view", default: { inapp: true, email: false } },
   { key: "task_assigned", label: "Tarefa atribuída a você", desc: "Quando uma tarefa é atribuída a você ou à sua equipe.", cap: "tasks.view", default: { inapp: true, email: false } },
   { key: "task_due", label: "Tarefa vencendo", desc: "Quando uma tarefa sob sua responsabilidade vence ou está atrasada.", cap: "tasks.view", default: { inapp: true, email: false } },
+  { key: "task_mentioned", label: "Menção em tarefa", desc: "Quando um colega menciona você (@) num comentário de tarefa.", cap: "tasks.view", default: { inapp: true, email: false } },
   { key: "appointment_request", label: "Pedido de agendamento", desc: "Quando chega um novo pedido de consulta.", cap: "agenda.view", default: { inapp: true, email: true } },
   { key: "payment_received", label: "Pagamento recebido", desc: "Quando um pagamento de paciente é confirmado.", cap: "finance.view", default: { inapp: true, email: false } },
   { key: "automation_error", label: "Erro em automação", desc: "Quando uma automação falha ao executar.", cap: "automations.view", default: { inapp: true, email: true } },
+  { key: "low_stock", label: "Estoque baixo", desc: "Quando um material cruza o nível mínimo (consumo em procedimento ou baixa manual).", cap: "finance.books", default: { inapp: true, email: false } },
   { key: "daily_digest", label: "Resumo diário", desc: "Um resumo do dia, por e-mail.", cap: "dashboard.view", default: { inapp: false, email: true } },
   { key: "reports", label: "Relatórios agendados", desc: "Quando um relatório agendado fica pronto.", cap: "dashboard.view", default: { inapp: true, email: true } },
   { key: "security", label: "Segurança da conta", desc: "Login novo, troca de senha e sessões. Não pode ser desligado.", critical: true, default: { inapp: true, email: true } },

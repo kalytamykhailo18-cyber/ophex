@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, inArray, lte, gte, gt, asc, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, lte, gte, gt, lt, or, asc, isNull, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   automationJobs,
@@ -10,6 +10,9 @@ import {
   users,
   services,
   clinics,
+  payments,
+  paymentEvents,
+  contactEvents,
   waConversations,
   waMessages,
   whatsappChannels,
@@ -17,10 +20,27 @@ import {
   teamMembers,
 } from "@/db/schema";
 import { providerSend } from "@/lib/whatsapp/provider";
+import { patientSelfServiceUrl, clinicBookingUrl } from "@/lib/app-url";
 import { isWithinBusinessHours, nextBusinessOpening } from "@/lib/business-hours";
 import { enqueueAutomationEnrollments, processSequenceStep } from "@/lib/automation/sequences";
 import { processCampaigns } from "@/lib/automation/campaigns";
 import { emitNotification } from "@/lib/notify";
+import { reopenWaitlistForCanceledAppointment } from "@/lib/waitlist";
+import { removeAppointmentFromCalendar } from "@/lib/calendar/sync";
+import { withContactLock } from "@/lib/inbox/contact-lock";
+import { providerCancelCharge } from "@/lib/asaas/provider";
+import { loadAsaasConfig } from "@/lib/asaas/config";
+import { spOffsetMinutes } from "@/lib/tz";
+
+// appointments.startsAt é "flutuante": o valor UTC guardado representa o horário de
+// PAREDE da clínica (Brasília), não um instante UTC real. O motor de jobs dispara
+// por runAt <= now REAL, então o horário de envio precisa ser o instante UTC real
+// (startsAt flutuante convertido). Mesma conversão do .ics e do sync de calendário.
+const toRealUtc = (floating: Date) => new Date(floating.getTime() - spOffsetMinutes(floating) * 60000);
+// Inverso: um instante UTC real para o referencial de PAREDE de SP (flutuante),
+// para comparar contra uma coluna flutuante como appointments.startsAt. Igual a
+// saoPauloWallNow(real); mantido local junto do toRealUtc por simetria.
+const toFloating = (real: Date) => new Date(real.getTime() + spOffsetMinutes(real) * 60000);
 
 /**
  * Fase 5 — Motor de automação ao vivo, apoiado no Postgres (sem worker separado).
@@ -46,6 +66,25 @@ function fmtDate(d: Date): string {
 function fmtTime(d: Date): string {
   return new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).format(d);
 }
+// Horário de CONSULTA é "flutuante": o slot foi gerado e gravado na mesma
+// convenção da agenda (o rótulo "09:00" vira o instante 09:00Z) e a agenda o
+// exibe sem fuso (TZ do processo). O lembrete ao paciente precisa mostrar o MESMO
+// horário que a clínica marcou e vê na agenda — fmtDate/fmtTime (fuso SP) mostram
+// ~3h a menos (06:00 para uma consulta das 09:00), passando um horário ERRADO ao
+// paciente. Estas versões usam a mesma formatação sem-fuso da agenda (hhmm), então
+// lembrete e agenda sempre coincidem. (A migração do motor de agenda para fuso
+// zonado de verdade é um FINDING à parte; aqui só alinhamos a exibição.)
+// timeZone:"UTC" explícito: o valor é flutuante (parede da clínica gravada como
+// UTC), então renderizar em UTC mostra os dígitos crus (= hora de parede SP),
+// robusto ao fuso do servidor. Sem isto só acerta porque o processo roda em UTC —
+// um deploy em outro fuso mandaria ao paciente a data/hora ERRADA do lembrete
+// (mesma blindagem do .ics/calendar-sync/copiloto/runtime da IA).
+function fmtDateFloating(d: Date): string {
+  return d.toLocaleDateString("pt-BR", { timeZone: "UTC", day: "2-digit", month: "2-digit" });
+}
+function fmtTimeFloating(d: Date): string {
+  return d.toLocaleTimeString("pt-BR", { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
+}
 
 type EnqueueResult = { enqueued: number };
 
@@ -62,11 +101,36 @@ export async function enqueueDueReminders(now: Date): Promise<EnqueueResult> {
     .where(and(eq(reminderRules.type, "appointment"), eq(reminderRules.enabled, true)));
   if (rules.length === 0) return { enqueued };
 
+  // Precedência padrão x ajuste por serviço: um override (isDefault=false, com
+  // serviceScope) SUBSTITUI a regra padrão para os serviços que cobre. Sem isto, a
+  // consulta de um serviço com override casava na regra PADRÃO (escopo vazio = todos
+  // os serviços) E no override; como cada regra tem id próprio, a dedupeKey difere e
+  // o paciente recebia o lembrete em DOBRO — e a padrão não podia ser REDUZIDA para
+  // um serviço específico (ex.: padrão 24h+2h, override só 24h -> recebia 24h duas
+  // vezes + 2h). Monta o conjunto de serviços com override ativo; a regra padrão não
+  // dispara para consultas desses serviços (o override cuida delas). serviceId é UUID
+  // único por empresa, então o conjunto não vaza entre inquilinos.
+  // Escolhe, por serviço, UM único override dono. A regra padrão cede a vez a
+  // qualquer override; e, se DOIS overrides cobrem o mesmo serviço (escopos
+  // sobrepostos criados na tela, sem trava de unicidade), só o dono dispara — senão,
+  // como a dedupeKey inclui o rule.id, cada override gerava seu job e o paciente
+  // recebia o lembrete em DOBRO. Dono = menor id (determinístico entre ticks).
+  const overrideForService = new Map<string, string>();
+  for (const r of [...rules].filter((r) => !r.isDefault && r.serviceScope.length > 0).sort((a, b) => a.id.localeCompare(b.id))) {
+    for (const sid of r.serviceScope) if (!overrideForService.has(sid)) overrideForService.set(sid, r.id);
+  }
+
   const horizonBack = new Date(now.getTime() - 48 * 3600 * 1000);
+  // "now" no espaço flutuante (parede SP como UTC), para o pré-filtro SQL que
+  // compara contra o startsAt flutuante: uma consulta é futura quando seu instante
+  // REAL >= now, i.e. startsAt_flutuante >= now + offsetSP (= now - 3h). Sem isto, o
+  // filtro antigo (startsAt >= now) descartava consultas que começam nas próximas
+  // ~3h reais e um lembrete curto (ex. "2h antes") não era enfileirado.
+  const nowFloat = toFloating(now);
 
   for (const rule of rules) {
     // Consultas futuras (início ainda à frente) da empresa/clínica da regra.
-    const conds = [eq(appointments.companyId, rule.companyId), inArray(appointments.status, [...ACTIVE_APPT_STATUSES]), gte(appointments.startsAt, now)];
+    const conds = [eq(appointments.companyId, rule.companyId), inArray(appointments.status, [...ACTIVE_APPT_STATUSES]), gte(appointments.startsAt, nowFloat)];
     if (rule.clinicId) conds.push(eq(appointments.clinicId, rule.clinicId));
     const appts = await db
       .select({ id: appointments.id, clinicId: appointments.clinicId, startsAt: appointments.startsAt, serviceId: appointments.serviceId })
@@ -76,11 +140,23 @@ export async function enqueueDueReminders(now: Date): Promise<EnqueueResult> {
     for (const appt of appts) {
       // Escopo por serviço: regra específica só vale para os serviços listados.
       if (rule.serviceScope.length > 0 && (!appt.serviceId || !rule.serviceScope.includes(appt.serviceId))) continue;
+      // A regra padrão cede a vez a um override que cubra o serviço da consulta.
+      if (rule.isDefault && appt.serviceId && overrideForService.has(appt.serviceId)) continue;
+      // Entre overrides com escopo que cobrem o MESMO serviço, só o dono escolhido
+      // dispara (evita o lembrete em dobro). Overrides sem escopo ficam como estavam.
+      if (!rule.isDefault && rule.serviceScope.length > 0 && appt.serviceId && overrideForService.get(appt.serviceId) !== rule.id) continue;
+      // Instante REAL do início (startsAt flutuante → UTC real), base do horário de envio.
+      const realStart = toRealUtc(appt.startsAt);
       for (const offset of rule.offsetsHours) {
-        const sendAt = new Date(appt.startsAt.getTime() - offset * 3600 * 1000);
+        const sendAt = new Date(realStart.getTime() - offset * 3600 * 1000);
         // Só enfileira o que já venceu (sendAt <= agora) e não é antigo demais.
         if (sendAt > now || sendAt < horizonBack) continue;
-        const dedupeKey = `reminder.appointment:${appt.id}:${offset}:${rule.id}`;
+        // O horário da consulta entra na chave: sem ele, um lembrete já enviado
+        // (linha done persiste) bloquearia para sempre um novo lembrete quando o
+        // paciente REAGENDA — ficaria sem aviso do novo horário. Com o epoch do
+        // startsAt, cada horário agendado gera seu próprio lembrete, e o mesmo
+        // horário continua deduplicado (sem envio em dobro).
+        const dedupeKey = `reminder.appointment:${appt.id}:${offset}:${rule.id}:${appt.startsAt.getTime()}`;
         const res = await db
           .insert(automationJobs)
           .values({
@@ -133,10 +209,15 @@ export async function enqueueDueReturns(now: Date): Promise<EnqueueResult> {
       if (now.getTime() > dueAt.getTime() + 14 * 24 * 3600 * 1000) continue; // muito vencido
 
       // Paciente já reagendou o retorno? (consulta ativa marcada após o atendimento)
+      // happenedAt é um instante UTC REAL (defaultNow/new Date no fechamento do
+      // atendimento); startsAt é FLUTUANTE. Comparar os dois direto erra 3h e, na
+      // faixa de borda, perde uma consulta de retorno já marcada (o paciente
+      // receberia o lembrete "marque seu retorno" mesmo já tendo horário). Traz o
+      // happenedAt ao referencial flutuante antes de comparar.
       const future = await db
         .select({ id: appointments.id })
         .from(appointments)
-        .where(and(eq(appointments.companyId, rule.companyId), eq(appointments.patientId, e.patientId), inArray(appointments.status, [...ACTIVE_APPT_STATUSES]), gt(appointments.startsAt, e.happenedAt)))
+        .where(and(eq(appointments.companyId, rule.companyId), eq(appointments.patientId, e.patientId), inArray(appointments.status, [...ACTIVE_APPT_STATUSES]), gt(appointments.startsAt, toFloating(e.happenedAt))))
         .limit(1);
       if (future.length > 0) continue;
 
@@ -225,17 +306,36 @@ export async function connectedChannel(companyId: string): Promise<{ id: string;
 
 // Garante uma conversa para o paciente (reaproveita a existente, senão cria uma).
 export async function ensureConversation(companyId: string, clinicId: string, channelId: string, patient: { id: string; name: string; phone: string }): Promise<string | null> {
-  const [existing] = await db
-    .select({ id: waConversations.id })
-    .from(waConversations)
-    .where(and(eq(waConversations.companyId, companyId), eq(waConversations.patientId, patient.id)))
-    .limit(1);
-  if (existing) return existing.id;
-  const [created] = await db
-    .insert(waConversations)
-    .values({ companyId, clinicId, channelId, patientId: patient.id, contactName: patient.name, phone: patient.phone, lastMessageAt: new Date() })
-    .returning({ id: waConversations.id });
-  return created?.id ?? null;
+  // Telefone normalizado em dígitos: é como a entrada do WhatsApp (inbound.ts)
+  // grava e procura o telefone. Gravar o cru aqui abria uma brecha de DUPLICAÇÃO
+  // (nem corrida): uma conversa criada por automação para um contato que ainda não
+  // escreveu ficava com o telefone cru e a entrada do WhatsApp, buscando por
+  // dígitos, não a encontrava e criava uma 2a conversa. Normalizar unifica as duas.
+  const phoneDigits = (patient.phone ?? "").replace(/\D+/g, "");
+  const identity = phoneDigits ? `wa:${phoneDigits}` : `patient:${patient.id}`;
+  // Resolve-or-create sob o advisory lock por (empresa, identidade), serializando
+  // contra a entrada do WhatsApp e contra outra execução de automação do mesmo tick.
+  return withContactLock(companyId, identity, async (tx) => {
+    const [byPatient] = await tx
+      .select({ id: waConversations.id })
+      .from(waConversations)
+      .where(and(eq(waConversations.companyId, companyId), eq(waConversations.patientId, patient.id)))
+      .limit(1);
+    if (byPatient) return byPatient.id;
+    if (phoneDigits) {
+      const [byPhone] = await tx
+        .select({ id: waConversations.id })
+        .from(waConversations)
+        .where(and(eq(waConversations.companyId, companyId), eq(waConversations.platform, "whatsapp"), eq(waConversations.phone, phoneDigits)))
+        .limit(1);
+      if (byPhone) return byPhone.id;
+    }
+    const [created] = await tx
+      .insert(waConversations)
+      .values({ companyId, clinicId, channelId, patientId: patient.id, contactName: patient.name, phone: phoneDigits || patient.phone, lastMessageAt: new Date() })
+      .returning({ id: waConversations.id });
+    return created?.id ?? null;
+  });
 }
 
 type ProcessResult = { processed: number; sent: number; failed: number; skipped: number; deferred: number };
@@ -289,7 +389,24 @@ export async function processDueJobs(now: Date, limit = 100): Promise<ProcessRes
     .orderBy(asc(automationJobs.runAt))
     .limit(limit);
 
+  // Reivindicação atômica por job (lockedAt): processDueJobs seleciona os
+  // pendentes e só grava o status terminal DEPOIS do envio — dois ticks
+  // sobrepostos (um tick lento que passa do intervalo do cron, ou o endpoint
+  // chamado duas vezes) selecionavam os mesmos jobs e mandavam a mesma mensagem
+  // em dobro ao paciente. Antes de processar, cada job é reivindicado por um
+  // UPDATE condicionado (status pendente + lock livre OU vencido); só quem a
+  // reivindica (RETURNING com linha) processa, o outro tick pula. Um job
+  // reivindicado que trava (crash antes do terminal) volta a ser reivindicável
+  // após a janela de obsolescência.
+  const STALE_LOCK_MS = 10 * 60 * 1000;
+  const staleBefore = new Date(now.getTime() - STALE_LOCK_MS);
   for (const job of due) {
+    const claimed = await db
+      .update(automationJobs)
+      .set({ lockedAt: now, updatedAt: now })
+      .where(and(eq(automationJobs.id, job.id), eq(automationJobs.status, "pending"), or(isNull(automationJobs.lockedAt), lt(automationJobs.lockedAt, staleBefore))))
+      .returning({ id: automationJobs.id });
+    if (claimed.length === 0) continue; // outro tick (ou um lock ainda válido) já tem este job
     // Horário comercial (§2.5): fora da janela da clínica, adia o lembrete para a
     // próxima abertura em vez de enviar de madrugada — exceto o lembrete de
     // consulta, que nunca é adiado para depois do início da própria consulta
@@ -300,11 +417,14 @@ export async function processDueJobs(now: Date, limit = 100): Promise<ProcessRes
       let defer = next.getTime() > now.getTime();
       if (defer && job.kind === "reminder.appointment" && job.refId) {
         const [appt] = await db.select({ startsAt: appointments.startsAt }).from(appointments).where(eq(appointments.id, job.refId)).limit(1);
-        if (appt && next.getTime() >= appt.startsAt.getTime()) defer = false; // adiar passaria da consulta
+        // `next` é instante real; startsAt é flutuante — compara no mesmo relógio.
+        if (appt && next.getTime() >= toRealUtc(appt.startsAt).getTime()) defer = false; // adiar passaria da consulta
       }
       if (defer) {
         out.deferred++;
-        await db.update(automationJobs).set({ runAt: next, updatedAt: now, lastError: "adiado para o horário comercial" }).where(eq(automationJobs.id, job.id));
+        // Libera o lock ao adiar (status segue pendente): o job precisa ser
+        // reivindicável de novo no horário adiado, sem esperar a janela de obsolescência.
+        await db.update(automationJobs).set({ runAt: next, updatedAt: now, lockedAt: null, lastError: "adiado para o horário comercial" }).where(eq(automationJobs.id, job.id));
         continue;
       }
     }
@@ -330,6 +450,11 @@ export async function processDueJobs(now: Date, limit = 100): Promise<ProcessRes
         if (r === "sent") out.sent++;
         else out.skipped++;
         await db.update(automationJobs).set({ status: "done", processedAt: now, updatedAt: now }).where(eq(automationJobs.id, job.id));
+      } else if (job.kind === "message.scheduled") {
+        const r = await runScheduledMessage(job, now);
+        if (r === "sent") out.sent++;
+        else out.skipped++;
+        await db.update(automationJobs).set({ status: r === "sent" ? "done" : "skipped", processedAt: now, updatedAt: now, lastError: r === "sent" ? null : "não enviada (conversa removida, sem canal/telefone, opt-out ou janela de 24h fechada no disparo)" }).where(eq(automationJobs.id, job.id));
       } else {
         // Tipo ainda não suportado: marca skipped para não retê-lo.
         out.skipped++;
@@ -342,9 +467,12 @@ export async function processDueJobs(now: Date, limit = 100): Promise<ProcessRes
       const errMsg = e instanceof Error ? e.message : String(e);
       // Recuo exponencial simples: próxima tentativa em 2^attempts minutos.
       const nextRun = new Date(now.getTime() + Math.pow(2, attempts) * 60 * 1000);
+      // Libera o lock: na nova tentativa (status volta a pendente) o recuo pode
+      // ser menor que a janela de obsolescência, então sem limpar o lockedAt a
+      // retentativa ficaria presa até a janela vencer.
       await db
         .update(automationJobs)
-        .set({ status: giveUp ? "failed" : "pending", attempts, runAt: giveUp ? job.runAt : nextRun, lastError: errMsg, updatedAt: now })
+        .set({ status: giveUp ? "failed" : "pending", attempts, runAt: giveUp ? job.runAt : nextRun, lastError: errMsg, updatedAt: now, lockedAt: null })
         .where(eq(automationJobs.id, job.id));
       // Ao esgotar as tentativas (§6.2), a falha não some em silêncio: vira um aviso
       // no app para quem administra, com o motivo, para que alguém possa agir.
@@ -367,12 +495,19 @@ async function runAppointmentReminder(job: typeof automationJobs.$inferSelect, n
       patientId: appointments.patientId,
       doctorId: appointments.doctorId,
       serviceId: appointments.serviceId,
+      publicToken: appointments.publicToken,
     })
     .from(appointments)
     .where(eq(appointments.id, job.refId))
     .limit(1);
   // Consulta sumiu/cancelada: não faz sentido lembrar.
   if (!appt || !["scheduled", "confirmed", "pending_payment"].includes(appt.status)) return "skipped";
+  // Consulta já começou/passou: um lembrete "da sua consulta em {data} às {hora}"
+  // para algo que já aconteceu confunde o paciente. Isso ocorre quando o cron
+  // ficou parado (manutenção/queda) e um job pendente só é processado depois do
+  // horário da consulta. startsAt é flutuante (relógio de parede); compara em UTC
+  // real contra o `now` real, mesmo padrão do adiamento (linha ~388).
+  if (toRealUtc(appt.startsAt).getTime() <= now.getTime()) return "skipped";
 
   const [patient] = appt.patientId
     ? await db.select({ id: patients.id, name: patients.name, phone: patients.phone, consent: patients.consentStatus }).from(patients).where(eq(patients.id, appt.patientId)).limit(1)
@@ -393,8 +528,8 @@ async function runAppointmentReminder(job: typeof automationJobs.$inferSelect, n
 
   let body = renderTemplate(template, {
     paciente: patient.name,
-    data: fmtDate(appt.startsAt),
-    hora: fmtTime(appt.startsAt),
+    data: fmtDateFloating(appt.startsAt),
+    hora: fmtTimeFloating(appt.startsAt),
     profissional: doctor?.name ?? "",
     servico: service?.name ?? "consulta",
     clinica: clinic?.name ?? "",
@@ -404,8 +539,15 @@ async function runAppointmentReminder(job: typeof automationJobs.$inferSelect, n
   // mensagem explica como responder. A resposta é tratada deterministicamente
   // no webhook de entrada (reminder-reply). Só acrescenta se o modelo já não
   // instrui a responder, para não duplicar.
-  if (rule?.oneTapConfirm !== false && !/\bSIM\b|responda/i.test(body)) {
-    body = `${body}\n\nResponda SIM para confirmar, REAGENDAR para remarcar ou CANCELAR para cancelar.`;
+  if (rule?.oneTapConfirm !== false) {
+    if (!/\bSIM\b|responda/i.test(body)) {
+      body = `${body}\n\nResponda SIM para confirmar, REAGENDAR para remarcar ou CANCELAR para cancelar.`;
+    }
+    // Caminho de um toque pelo link: quando há uma URL pública configurada e a
+    // consulta tem token, o paciente pode confirmar/remarcar/cancelar (e colocar
+    // na agenda) direto na página de autoatendimento, sem depender de digitar.
+    const selfLink = patientSelfServiceUrl(appt.publicToken);
+    if (selfLink) body = `${body}\nOu acesse: ${selfLink}`;
   }
 
   const channel = await connectedChannel(job.companyId);
@@ -434,6 +576,84 @@ async function runAppointmentReminder(job: typeof automationJobs.$inferSelect, n
   return "sent";
 }
 
+// Envia uma mensagem agendada pela equipe (spec §2b "agendar para enviar depois").
+// A conversa já existe; o corpo vem no payload. Respeita no disparo as mesmas
+// regras do envio normal: opt-out do contato e janela de 24h do WhatsApp (fora
+// dela, texto livre não sai — a mensagem fica como "skipped" com o motivo, em vez
+// de falhar em silêncio). Canais externos (Instagram/e-mail) não têm janela.
+async function runScheduledMessage(job: typeof automationJobs.$inferSelect, now: Date): Promise<"sent" | "skipped"> {
+  if (!job.refId) return "skipped";
+  const body = String((job.payload as { body?: string }).body ?? "").trim();
+  if (!body) return "skipped";
+
+  const [conv] = await db
+    .select({
+      id: waConversations.id,
+      companyId: waConversations.companyId,
+      channelId: waConversations.channelId,
+      phone: waConversations.phone,
+      platform: waConversations.platform,
+      windowExpiresAt: waConversations.windowExpiresAt,
+      patientId: waConversations.patientId,
+    })
+    .from(waConversations)
+    .where(eq(waConversations.id, job.refId))
+    .limit(1);
+  if (!conv || conv.companyId !== job.companyId) return "skipped";
+
+  // Opt-out (LGPD): se o contato vinculado retirou o consentimento, não envia.
+  if (conv.patientId) {
+    const [p] = await db.select({ consent: patients.consentStatus }).from(patients).where(eq(patients.id, conv.patientId)).limit(1);
+    if (p?.consent === "withdrawn") return "skipped";
+  }
+
+  // Janela de 24h no disparo (só WhatsApp). Instagram/e-mail não usam janela.
+  const isExternal = conv.platform !== "whatsapp";
+  const windowOpen = isExternal || (conv.windowExpiresAt != null && conv.windowExpiresAt.getTime() > now.getTime());
+  if (!windowOpen) return "skipped";
+
+  let channelId = conv.channelId;
+  let chan: { mode: string; phoneNumberId: string | null } | null = channelId
+    ? (await db.select({ mode: whatsappChannels.mode, phoneNumberId: whatsappChannels.phoneNumberId }).from(whatsappChannels).where(eq(whatsappChannels.id, channelId)).limit(1))[0] ?? null
+    : null;
+  if (!chan && !isExternal) {
+    const c = await connectedChannel(conv.companyId);
+    if (c) { channelId = c.id; chan = { mode: c.mode, phoneNumberId: c.phoneNumberId }; }
+  }
+
+  let result: { ok: boolean; providerMessageId?: string; error?: string };
+  if (conv.platform === "whatsapp") {
+    if (!chan || !conv.phone) return "skipped";
+    result = await providerSend({ mode: chan.mode, phoneNumberId: chan.phoneNumberId, toPhone: conv.phone, kind: "text", body });
+  } else {
+    // Canais externos: o envio real depende das credenciais da plataforma; aqui
+    // a saída é registrada (paridade com o envio manual no inbox).
+    result = { ok: true };
+  }
+
+  await db.insert(waMessages).values({
+    companyId: job.companyId,
+    conversationId: conv.id,
+    channelId: channelId ?? null,
+    direction: "out",
+    kind: "text",
+    body,
+    providerMessageId: result.ok ? result.providerMessageId ?? null : null,
+    status: result.ok ? "sent" : "failed",
+    statusDetail: result.ok ? "Mensagem agendada" : result.error,
+  });
+  // Só uma mensagem efetivamente enviada é "atividade" da conversa. Bater
+  // lastMessageAt num envio que falhou (e que ainda vai ser retentado a cada
+  // tentativa) jogava a conversa para o topo do inbox sem mensagem real,
+  // enganando a secretária e reordenando a lista a cada retentativa.
+  if (result.ok) {
+    await db.update(waConversations).set({ lastMessageAt: now }).where(eq(waConversations.id, conv.id));
+  } else {
+    throw new Error(result.error || "Falha no envio da mensagem agendada");
+  }
+  return "sent";
+}
+
 // Executa um aviso de retorno (§2.3): monta o texto, envia pelo WhatsApp e
 // registra. Pula se o paciente já reagendou, não tem telefone/canal ou pediu
 // para sair. Retorna "sent" ou "skipped".
@@ -447,10 +667,14 @@ async function runReturnReminder(job: typeof automationJobs.$inferSelect, now: D
   if (!enc || !enc.returnInDays) return "skipped";
 
   // Checagem final: se já reagendou desde que o trabalho foi enfileirado, não avisa.
+  // Mesmo cuidado de frame do enqueueDueReturns: startsAt é flutuante e happenedAt
+  // é instante real, então traz o happenedAt ao referencial flutuante (toFloating)
+  // antes de comparar — senão, na faixa de 3h, um retorno já marcado passa batido
+  // e o lembrete sai mesmo com horário agendado.
   const future = await db
     .select({ id: appointments.id })
     .from(appointments)
-    .where(and(eq(appointments.companyId, job.companyId), eq(appointments.patientId, enc.patientId), inArray(appointments.status, [...ACTIVE_APPT_STATUSES]), gt(appointments.startsAt, enc.happenedAt)))
+    .where(and(eq(appointments.companyId, job.companyId), eq(appointments.patientId, enc.patientId), inArray(appointments.status, [...ACTIVE_APPT_STATUSES]), gt(appointments.startsAt, toFloating(enc.happenedAt))))
     .limit(1);
   if (future.length > 0) return "skipped";
 
@@ -464,10 +688,10 @@ async function runReturnReminder(job: typeof automationJobs.$inferSelect, now: D
   const template = rule?.template || "Olá {paciente}! Está na hora do seu retorno na {clinica}. Quer agendar?";
 
   const [doctor] = enc.doctorId ? await db.select({ name: users.name }).from(users).where(eq(users.id, enc.doctorId)).limit(1) : [undefined];
-  const [clinic] = enc.clinicId ? await db.select({ name: clinics.name }).from(clinics).where(eq(clinics.id, enc.clinicId)).limit(1) : [undefined];
+  const [clinic] = enc.clinicId ? await db.select({ name: clinics.name, publicSlug: clinics.publicSlug, publicBooking: clinics.publicBooking }).from(clinics).where(eq(clinics.id, enc.clinicId)).limit(1) : [undefined];
   const dueAt = new Date(enc.happenedAt.getTime() + enc.returnInDays * 24 * 3600 * 1000);
 
-  const body = renderTemplate(template, {
+  let body = renderTemplate(template, {
     paciente: patient.name,
     data: fmtDate(dueAt),
     hora: fmtTime(dueAt),
@@ -475,6 +699,12 @@ async function runReturnReminder(job: typeof automationJobs.$inferSelect, now: D
     servico: "retorno",
     clinica: clinic?.name ?? "",
   });
+
+  // Caminho de autoagendamento: quando a clínica tem agendamento online ativo e
+  // uma URL pública configurada, o aviso de retorno leva o paciente direto à
+  // página pública para marcar sozinho, sem depender da secretária.
+  const bookingLink = clinicBookingUrl(clinic?.publicSlug, !!clinic?.publicBooking);
+  if (bookingLink) body = `${body}\nAgende aqui: ${bookingLink}`;
 
   const channel = await connectedChannel(job.companyId);
   if (!channel) return "skipped";
@@ -504,12 +734,19 @@ async function runReturnReminder(job: typeof automationJobs.$inferSelect, now: D
 async function runBirthdayReminder(job: typeof automationJobs.$inferSelect, now: Date): Promise<"sent" | "skipped"> {
   if (!job.refId) return "skipped";
   const [patient] = await db
-    .select({ id: patients.id, name: patients.name, phone: patients.phone, consent: patients.consentStatus, clinicId: patients.clinicId })
+    .select({ id: patients.id, name: patients.name, phone: patients.phone, consent: patients.consentStatus, clinicId: patients.clinicId, birthDate: patients.birthDate })
     .from(patients)
     .where(eq(patients.id, job.refId))
     .limit(1);
   if (!patient || !patient.phone) return "skipped";
   if (patient.consent === "withdrawn") return "skipped"; // opt-out respeitado
+  // Só felicita NO dia do aniversário (fuso da clínica). Um job enfileirado no
+  // aniversário mas processado só depois (adiamento para o horário comercial que
+  // atravessa fim de semana/feriado, ou fila atrasada) não deve mandar "feliz
+  // aniversário" com atraso. birthDate é string "YYYY-MM-DD"; compara o MM-DD com
+  // o de hoje em Brasília, sem drift de fuso (mesma base do enfileirador).
+  const todaySP = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  if (!patient.birthDate || patient.birthDate.slice(5, 10) !== todaySP.slice(5, 10)) return "skipped";
 
   const ruleId = String((job.payload as { ruleId?: string }).ruleId ?? "");
   const [rule] = ruleId ? await db.select().from(reminderRules).where(eq(reminderRules.id, ruleId)).limit(1) : [undefined];
@@ -600,7 +837,126 @@ export async function enqueueDueTaskNotifications(now: Date): Promise<EnqueueRes
   return { enqueued };
 }
 
+// Fase 8 §2/§3 — Expiração automática das RESERVAS de pré-pagamento. Uma consulta
+// retida (pending_payment) cuja cobrança segue em aberto além da janela de
+// reserva é liberada: a cobrança vira "expired", o horário é devolvido à agenda
+// (status canceled) e abre-se uma tarefa de recuperação, mantendo o lead no
+// funil (não muda de etapa). Idempotente: só age sobre pending_payment + cobrança
+// em aberto, então um segundo tick não reprocessa o que já foi liberado.
+const HOLD_MINUTES = Number(process.env.AI_PREPAY_HOLD_MINUTES || 1440); // 24h padrão
+
+export async function expireStalePaymentHolds(now: Date): Promise<{ expired: number }> {
+  const cutoff = new Date(now.getTime() - HOLD_MINUTES * 60000);
+  const rows = await db
+    .select({
+      apptId: appointments.id,
+      companyId: appointments.companyId,
+      clinicId: appointments.clinicId,
+      patientId: appointments.patientId,
+      startsAt: appointments.startsAt,
+      payId: payments.id,
+      asaasChargeId: payments.asaasChargeId,
+      sentAt: payments.sentAt,
+      createdAt: payments.createdAt,
+    })
+    .from(appointments)
+    .innerJoin(payments, eq(payments.appointmentId, appointments.id))
+    .where(and(eq(appointments.status, "pending_payment"), inArray(payments.status, ["pending", "sent", "awaiting"])));
+
+  // Config do Asaas por empresa, carregada sob demanda e memorizada (a expiração é
+  // rara e normalmente de uma empresa só por tick).
+  const cfgCache = new Map<string, Awaited<ReturnType<typeof loadAsaasConfig>>>();
+  const cfgFor = async (companyId: string) => {
+    let c = cfgCache.get(companyId);
+    if (!c) { c = await loadAsaasConfig(companyId); cfgCache.set(companyId, c); }
+    return c;
+  };
+
+  let expired = 0;
+  for (const r of rows) {
+    const held = r.sentAt ?? r.createdAt;
+    if (!held || held.getTime() > cutoff.getTime()) continue; // ainda dentro da janela
+    // Libera o horário (idempotente: só se ainda está retido). Se não liberou
+    // (corrida com um pagamento confirmado), não expira a cobrança.
+    const upd = await db
+      .update(appointments)
+      .set({ status: "canceled", canceledReason: "Reserva liberada: pagamento antecipado não concluído na janela" })
+      .where(and(eq(appointments.id, r.apptId), eq(appointments.status, "pending_payment")))
+      .returning({ id: appointments.id });
+    if (!upd.length) continue;
+    // Se este horário encaixou uma vaga da fila de espera, o paciente volta à
+    // lista ativa ao liberar a reserva (mesmo cuidado dos demais cancelamentos).
+    await reopenWaitlistForCanceledAppointment(r.companyId, r.apptId, { id: null, name: "Sistema (reserva não paga)" });
+    // Reserva liberada libera o horário: tira o espelho da agenda do Google.
+    await removeAppointmentFromCalendar(r.companyId, r.apptId);
+    // A cobrança aberta precisa morrer no provedor também (espelho do
+    // cancelOpenChargesForAppointment): sem isto, liberar a reserva deixava o
+    // boleto/Pix vivo no Asaas e o paciente ainda podia pagar por um horário que
+    // não existe mais. Nunca marcamos "expired" localmente uma cobrança que segue
+    // viva no Asaas — se o provedor recusar, deixa uma nota e mantém a cobrança
+    // aberta para um eventual pagamento tardio ser conciliado pelo webhook.
+    let providerOk = true;
+    if (r.asaasChargeId) {
+      const cfg = await cfgFor(r.companyId);
+      if (cfg.connected) {
+        const res = await providerCancelCharge({ mode: cfg.mode, apiKey: cfg.apiKey, chargeId: r.asaasChargeId });
+        providerOk = res.ok;
+        if (!res.ok) {
+          await db.insert(paymentEvents).values({
+            companyId: r.companyId,
+            paymentId: r.payId,
+            type: "note",
+            label: "Falha ao cancelar no provedor",
+            detail: `Reserva liberada, mas o Asaas não cancelou a cobrança (${res.error ?? "erro"}). A cobrança segue aberta; cancele manualmente.`,
+            actorName: "Sistema (automação)",
+          });
+        }
+      }
+    }
+    expired++;
+    // startsAt é flutuante: timeZone:"UTC" mostra a parede SP crua, robusto ao fuso
+    // do servidor (mesma convenção dos lembretes acima).
+    const whenText = r.startsAt.toLocaleString("pt-BR", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" });
+    if (providerOk) {
+      await db
+        .update(payments)
+        .set({ status: "expired", expiredAt: now, statusReason: "Pagamento não concluído na janela de reserva" })
+        .where(and(eq(payments.id, r.payId), inArray(payments.status, ["pending", "sent", "awaiting"])));
+      await db.insert(paymentEvents).values({
+        companyId: r.companyId,
+        paymentId: r.payId,
+        type: "expired",
+        label: "Reserva expirada",
+        detail: "Horário liberado na agenda; pagamento antecipado não concluído na janela.",
+        actorName: "Sistema (automação)",
+      });
+    }
+    await db.insert(contactEvents).values({
+      companyId: r.companyId,
+      clinicId: r.clinicId,
+      patientId: r.patientId,
+      actorName: "Sistema (automação)",
+      kind: "lifecycle",
+      detail: `Reserva do horário ${whenText} liberada: pagamento antecipado não recebido na janela. Lead mantido no funil para recuperação.`,
+    });
+    await db.insert(tasks).values({
+      companyId: r.companyId,
+      clinicId: r.clinicId,
+      title: "Recuperar agendamento (pagamento não recebido)",
+      description: `A reserva do horário ${whenText} foi liberada por falta de pagamento antecipado. Retomar o contato para reagendar.`,
+      type: "follow_up",
+      source: "automation",
+      sourceLabel: "Reserva expirada",
+      linkContactId: r.patientId,
+      linkAppointmentId: r.apptId,
+      linkPaymentId: r.payId,
+    });
+  }
+  return { expired };
+}
+
 export async function runEngineTick(now: Date = new Date()): Promise<{ enqueued: number } & ProcessResult> {
+  await expireStalePaymentHolds(now);
   const er = await enqueueDueReminders(now);
   const rt = await enqueueDueReturns(now);
   const bd = await enqueueDueBirthdays(now);

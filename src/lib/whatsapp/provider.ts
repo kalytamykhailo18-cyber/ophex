@@ -1,4 +1,5 @@
 import "server-only";
+import { fetchWithTimeout } from "@/lib/fetch-timeout";
 
 // Abstração do provedor de WhatsApp. Uma única interface atende os dois modos:
 //   - sandbox: testável no DEV, sem chamar a Meta. Envios são "aceitos" e geram
@@ -29,6 +30,31 @@ export type SendResult =
 
 const GRAPH = "https://graph.facebook.com/v21.0";
 
+// O envio pela Cloud API roda no caminho da conversa (inclui a resposta da
+// assistente no webhook de entrada). Sem timeout, uma Graph API lenta prenderia o
+// handler; o try/catch de cada função devolve erro limpo e não derruba o fluxo.
+const WA_TIMEOUT_MS = Number(process.env.WHATSAPP_TIMEOUT_MS) || 20_000;
+
+// §5: resolve o token permanente do canal a partir do cofre quem chama não
+// precisa carregar o segredo. Só é invocado no modo live (nunca no sandbox/DEV),
+// por isso usa import dinâmico e não acopla este módulo ao banco no caminho comum.
+async function resolveLiveToken(phoneNumberId: string): Promise<string | null> {
+  try {
+    const { db } = await import("@/db");
+    const { whatsappChannels } = await import("@/db/schema");
+    const { eq } = await import("drizzle-orm");
+    const { decryptSecret } = await import("@/lib/secrets");
+    const [row] = await db
+      .select({ enc: whatsappChannels.accessTokenEnc })
+      .from(whatsappChannels)
+      .where(eq(whatsappChannels.phoneNumberId, phoneNumberId))
+      .limit(1);
+    return decryptSecret(row?.enc ?? null);
+  } catch {
+    return null;
+  }
+}
+
 export async function providerSend(input: SendInput): Promise<SendResult> {
   if (input.mode !== "live") {
     // Sandbox: aceita o envio de forma determinística.
@@ -36,17 +62,22 @@ export async function providerSend(input: SendInput): Promise<SendResult> {
   }
 
   // Live: WhatsApp Cloud API. Mantido atrás da interface; exercitado só com
-  // credenciais reais (não no DEV).
-  if (!input.phoneNumberId || !input.accessToken) {
+  // credenciais reais (não no DEV). Se o chamador não trouxe o token, decifra do
+  // cofre pelo phone_number_id do canal.
+  if (!input.phoneNumberId) {
+    return { ok: false, error: "Canal sem phone_number_id ou token." };
+  }
+  const accessToken = input.accessToken ?? (await resolveLiveToken(input.phoneNumberId));
+  if (!accessToken) {
     return { ok: false, error: "Canal sem phone_number_id ou token." };
   }
   try {
     const payload = buildLivePayload(input);
-    const res = await fetch(`${GRAPH}/${input.phoneNumberId}/messages`, {
+    const res = await fetchWithTimeout(`${GRAPH}/${input.phoneNumberId}/messages`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${input.accessToken}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-    });
+    }, WA_TIMEOUT_MS, "WhatsApp");
     const data = (await res.json().catch(() => ({}))) as { messages?: { id: string }[]; error?: { message?: string } };
     if (!res.ok) return { ok: false, error: data.error?.message ?? `Falha HTTP ${res.status}` };
     const id = data.messages?.[0]?.id;
@@ -90,9 +121,9 @@ export async function providerVerify(channel: { mode: string; phoneNumberId: str
   if (channel.mode !== "live") return { ok: true, detail: "Número sandbox pronto para testes." };
   if (!channel.phoneNumberId || !channel.accessToken) return { ok: false, detail: "Informe o phone_number_id e o token permanente." };
   try {
-    const res = await fetch(`${GRAPH}/${channel.phoneNumberId}?fields=display_phone_number,verified_name`, {
+    const res = await fetchWithTimeout(`${GRAPH}/${channel.phoneNumberId}?fields=display_phone_number,verified_name`, {
       headers: { Authorization: `Bearer ${channel.accessToken}` },
-    });
+    }, WA_TIMEOUT_MS, "WhatsApp");
     if (!res.ok) {
       const d = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
       return { ok: false, detail: d.error?.message ?? `Falha HTTP ${res.status}` };

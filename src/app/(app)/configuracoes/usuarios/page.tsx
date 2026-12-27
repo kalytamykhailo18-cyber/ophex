@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users, roles, clinics } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
+import { grantableCapabilities, sanitizeCapabilities } from "@/lib/rbac";
 import { seatCheck } from "@/lib/entitlements";
 import PageHeader from "@/components/PageHeader";
 import UserForm from "@/components/configuracoes/UserForm";
@@ -45,21 +46,27 @@ export default async function UsuariosPage() {
     .where(eq(clinics.companyId, user.companyId))
     .orderBy(asc(clinics.name));
 
-  const customRoleList = await db
-    .select({ id: roles.id, name: roles.name })
+  // `assignable` marca os papéis cujas permissões o ator pode conceder (teto de
+  // privilégio, INC608/609): o UserForm só oferece esses no seletor (mais o papel
+  // que o membro já tem), em vez de listar um papel que daria erro no submit.
+  const grantable = new Set(grantableCapabilities(user));
+  const customRoleRows = await db
+    .select({ id: roles.id, name: roles.name, capabilities: roles.capabilities })
     .from(roles)
     .where(eq(roles.companyId, user.companyId))
     .orderBy(asc(roles.name));
+  const customRoleList = customRoleRows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    assignable: sanitizeCapabilities(r.capabilities).every((c) => grantable.has(c)),
+  }));
 
   const canAssignOwner = user.role === "owner";
   const seat = await seatCheck(user.companyId);
 
   return (
     <div>
-      <PageHeader title="Equipe" subtitle="Quem tem acesso e o que cada pessoa pode fazer.">
-        <Link href="/configuracoes" className="btn btn-outline">
-          Voltar
-        </Link>
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Equipe" subtitle="Quem tem acesso e o que cada pessoa pode fazer.">
       </PageHeader>
 
       <div
@@ -73,7 +80,7 @@ export default async function UsuariosPage() {
         ) : (
           <span>
             Limite atingido. Desative alguém ou{" "}
-            <Link href="/configuracoes/assinatura" className="font-semibold underline">faça upgrade</Link> para adicionar mais.
+            <Link href="/configuracoes/assinatura" className="link font-semibold">faça upgrade</Link> para adicionar mais.
           </span>
         )}
       </div>
@@ -82,7 +89,7 @@ export default async function UsuariosPage() {
         <UserForm clinics={clinicList} customRoles={customRoleList} canAssignOwner={canAssignOwner} />
       </div>
 
-      <div className="grid gap-3">
+      <div className="stagger-cards grid gap-3">
         {members.map((m) => (
           <div key={m.id} className="card card-pad">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -90,7 +97,7 @@ export default async function UsuariosPage() {
                 <div className="flex items-center gap-2">
                   <h3 className="truncate text-sm font-semibold text-ink">{m.name}</h3>
                   {!m.active ? (
-                    <span className="rounded-md bg-surface-2 px-2 py-0.5 text-[11px] text-faint">Inativo</span>
+                    <span className="badge badge-muted">Inativo</span>
                   ) : null}
                 </div>
                 <p className="truncate text-xs text-muted">{m.email}</p>

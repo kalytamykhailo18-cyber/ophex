@@ -81,7 +81,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
   const canViewClinical = user.role === "doctor" || user.role === "admin" || user.role === "owner";
 
   const backLink = (
-    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="link inline-flex items-center gap-1 text-sm font-medium" />
   );
 
   if (!canViewClinical) {
@@ -161,7 +161,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
   );
 
   return (
-    <div>
+    <div className="stagger">
       {backLink}
       <div className="mt-3">
         <SafetyHeader
@@ -171,7 +171,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
       </div>
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-4">
+        <div className="stagger-cards lg:col-span-2 space-y-4">
           {/* Documento imprimível (spec 8.3). Cabeçalho com quem/quando (marca). */}
           <div className="card card-pad">
             <div className="flex items-center justify-between gap-2">
@@ -185,7 +185,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
             </div>
             <div className="mt-3">{itemsTable}</div>
             {rx.status === "signed" && rx.signatureRef ? (
-              <div className="mt-3 rounded-lg border border-success-50 bg-success-50 px-3 py-2 text-xs text-success">
+              <div className="mt-3 rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-xs text-success">
                 Assinada digitalmente · ref. {rx.signatureRef}{rx.signedAt ? ` · ${dtime(rx.signedAt)}` : ""}
               </div>
             ) : null}
@@ -243,7 +243,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
           {/* Assinatura falhou: retry */}
           {isAuthor && rx.status === "signature_failed" ? (
             <div className="card card-pad space-y-3">
-              <div className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{rx.signatureError ?? "A assinatura falhou."}</div>
+              <div className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{rx.signatureError ?? "A assinatura falhou."}</div>
               <RxSignPanel rxId={rx.id} />
             </div>
           ) : null}
@@ -301,7 +301,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
         </div>
 
         {/* Trilho de segurança para prescrever */}
-        <div className="space-y-4">
+        <div className="stagger-cards space-y-4">
           <div className="card card-pad">
             <h2 className="text-sm font-semibold text-ink">Alergias</h2>
             {allergyList.length === 0 ? (

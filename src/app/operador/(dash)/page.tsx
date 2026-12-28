@@ -26,7 +26,7 @@ export default async function TenantsPage() {
   const attention = tenants.filter((t) => t.health.length > 0).length;
 
   return (
-    <div>
+    <div className="stagger">
       <div className="mb-5">
         <h1 className="text-lg font-semibold text-ink">Inquilinos</h1>
         <p className="text-sm text-muted">As clínicas que usam o Ophex. {tenants.length} no total, {active} ativas, {trialing} em teste, {attention} pedindo atenção.</p>
@@ -45,11 +45,11 @@ export default async function TenantsPage() {
               <th className="p-3 font-medium">Última atividade</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="stagger-cards">
             {tenants.map((t) => (
               <tr key={t.id} data-tenant={t.id} data-plan={t.plan ?? ""} className="border-t border-line hover:bg-surface-2">
                 <td className="p-3">
-                  <Link href={`/operador/tenants/${t.id}`} className="font-medium text-ink hover:text-brand">{t.name}</Link>
+                  <Link href={`/operador/tenants/${t.id}`} className="link font-medium">{t.name}</Link>
                   {t.health.length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1">
                       {t.health.map((h) => (

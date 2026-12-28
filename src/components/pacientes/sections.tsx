@@ -126,7 +126,7 @@ export async function DuplicatesIndicator({
   if (dups.length === 0) return null;
 
   return (
-    <div className="mt-3 rounded-xl border border-warn-100 bg-warn-50 px-4 py-3" data-duplicate-indicator>
+    <div className="mt-3 rounded-xl border border-warn/30 bg-warn-50 px-4 py-3" data-duplicate-indicator>
       <div className="flex items-start gap-2">
         <IconUsers className="mt-0.5 h-5 w-5 shrink-0 text-warn" />
         <div className="min-w-0 flex-1">
@@ -233,7 +233,7 @@ export async function DetailsPanel({
           <form action={setPatientInsurance} className="space-y-3" data-insurance-form>
             <input type="hidden" name="patientId" value={patient.id} />
             {insErr === "operadora" ? (
-              <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger" role="alert" data-insurance-error>
+              <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger" role="alert" data-insurance-error>
                 Para marcar como Convênio, escolha um plano (que define a operadora). Selecione um plano ou volte a Particular.
               </p>
             ) : null}

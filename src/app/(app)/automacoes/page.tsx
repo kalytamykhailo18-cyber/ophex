@@ -86,39 +86,39 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
     <div>
       <PageHeader Icon={IconBolt} iconColor="#d97706" title="Automações" subtitle="Fluxos automáticos em linguagem de clínica: um gatilho, condições opcionais e ações. Monte como rascunho, teste e ative.">
         <Link href="/automacoes/execucoes" className="btn btn-sm btn-outline">Execuções</Link>
-        <span className="text-sm opacity-60">{counts.all} automação(ões)</span>
+        <span className="text-sm text-faint">{counts.all} automação(ões)</span>
       </PageHeader>
 
       {/* Criar a partir de modelo */}
       <div className="card p-5">
         <h2 className="font-medium">Começar de um modelo</h2>
-        <p className="mt-1 text-sm opacity-70">Modelos prontos das rotinas mais comuns. Abrem como rascunho para você revisar antes de ativar.</p>
+        <p className="mt-1 text-sm text-muted">Modelos prontos das rotinas mais comuns. Abrem como rascunho para você revisar antes de ativar.</p>
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           {AUTOMATION_TEMPLATES.map((t) => (
-            <form key={t.key} action={createFromTemplate} className="rounded-xl border border-black/10 p-3">
+            <form key={t.key} action={createFromTemplate} className="rounded-xl border border-line p-3">
               <input type="hidden" name="template" value={t.key} />
               <p className="text-sm font-semibold">{t.name}</p>
-              <p className="mt-1 text-xs opacity-70">{t.description}</p>
+              <p className="mt-1 text-xs text-muted">{t.description}</p>
               <SubmitButton className="btn btn-sm btn-outline mt-2" pendingLabel="Criando...">Usar este modelo</SubmitButton>
             </form>
           ))}
         </div>
-        <form action={createBlankAutomation} className="mt-4 flex flex-wrap items-end gap-2 border-t border-black/10 pt-4">
+        <form action={createBlankAutomation} className="mt-4 flex flex-wrap items-end gap-2 border-t border-line pt-4">
           <input name="name" placeholder="Nome da automação em branco" className="input input-sm w-64" />
           <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Criando...">Criar em branco</SubmitButton>
         </form>
       </div>
 
       {/* Lembretes (presets simples, separados dos fluxos) */}
-      <Link href="/automacoes/lembretes" className="card mt-4 flex items-center justify-between gap-3 p-4 hover:bg-black/[0.02]">
+      <Link href="/automacoes/lembretes" className="card card-hover mt-4 flex items-center justify-between gap-3 p-4">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ backgroundColor: "#d977061a", color: "#d97706" }}><IconClock className="h-5 w-5" /></span>
           <div>
             <p className="text-sm font-semibold">Lembretes</p>
-            <p className="text-xs opacity-70">Consulta, retorno e aniversário. Horário, canal e mensagem, com confirmação por um toque.</p>
+            <p className="text-xs text-muted">Consulta, retorno e aniversário. Horário, canal e mensagem, com confirmação por um toque.</p>
           </div>
         </div>
-        <IconArrowRight className="h-4 w-4 opacity-50" />
+        <IconArrowRight className="h-4 w-4 text-faint" />
       </Link>
 
       {/* Filtros */}
@@ -128,18 +128,18 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
         {filterLink("draft", "Rascunhos")}
         {filterLink("paused", "Pausadas")}
         {filterLink("archived", "Arquivadas")}
-        <span className="mx-1 opacity-30">|</span>
+        <span className="mx-1 text-faint">|</span>
         {filterLink("errors", "Com erro")}
       </div>
 
       {/* Erros em destaque */}
       {!onlyErrors && errored.length > 0 && (
-        <div className="mt-4 rounded-lg border border-red-300 bg-red-50 p-4">
-          <h2 className="text-sm font-semibold text-red-800">Automações com erros recentes</h2>
-          <ul className="mt-2 space-y-1 text-sm text-red-800">
+        <div className="mt-4 rounded-lg border border-danger/30 bg-danger-50 p-4">
+          <h2 className="text-sm font-semibold text-danger">Automações com erros recentes</h2>
+          <ul className="mt-2 space-y-1 text-sm text-danger">
             {errored.map(({ a, health }) => (
               <li key={a.id}>
-                • <Link href={`/automacoes/${a.id}`} className="underline">{a.name}</Link>: {health.failures} falha(s){health.lastReason ? ` — ${health.lastReason}` : ""}
+                • <Link href={`/automacoes/${a.id}`} className="link-inherit">{a.name}</Link>: {health.failures} falha(s){health.lastReason ? ` — ${health.lastReason}` : ""}
               </li>
             ))}
           </ul>
@@ -150,9 +150,9 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
       <div className="stagger-cards mt-4 space-y-3">
         {visible.length === 0 ? (
           <div className="card p-8 text-center">
-            <IconBolt className="mx-auto mb-2 h-6 w-6 opacity-40" />
+            <IconBolt className="mx-auto mb-2 h-6 w-6 text-faint" />
             <p className="text-sm font-medium">Nenhuma automação {onlyErrors ? "com erro" : statusF ? statusLabel[statusF].toLowerCase() : "ainda"}.</p>
-            <p className="mt-1 text-xs opacity-60">Comece por um modelo acima.</p>
+            <p className="mt-1 text-xs text-faint">Comece por um modelo acima.</p>
           </div>
         ) : (
           visible.map(({ a, health, canActivate }) => (
@@ -161,13 +161,13 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="flex h-7 w-7 items-center justify-center rounded-lg" style={{ backgroundColor: "#d977061a", color: "#d97706" }}><IconBolt className="h-4 w-4" /></span>
-                    <Link href={`/automacoes/${a.id}`} className="font-semibold hover:underline">{a.name}</Link>
+                    <Link href={`/automacoes/${a.id}`} className="link font-semibold">{a.name}</Link>
                     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusBadge[a.status]}`}>{statusLabel[a.status]}</span>
-                    {health.hasErrors && <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs text-red-800">{health.failures} erro(s)</span>}
+                    {health.hasErrors && <span className="badge badge-danger">{health.failures} erro(s)</span>}
                   </div>
-                  <p className="mt-2 text-xs opacity-70"><span className="font-medium">Quando:</span> {triggerLabel[a.trigger]} · <span className="font-medium">Somente se:</span> {conditionsSummary(a.conditions)}</p>
-                  <p className="mt-1 text-xs opacity-70"><span className="font-medium">Então:</span> {actionsSummary(a.actions)}</p>
-                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs opacity-60">
+                  <p className="mt-2 text-xs text-muted"><span className="font-medium">Quando:</span> {triggerLabel[a.trigger]} · <span className="font-medium">Somente se:</span> {conditionsSummary(a.conditions)}</p>
+                  <p className="mt-1 text-xs text-muted"><span className="font-medium">Então:</span> {actionsSummary(a.actions)}</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-faint">
                     <span>{a.enrolledCount} em andamento</span>
                     <span className="flex items-center gap-1"><IconClock className="h-3.5 w-3.5" /> última execução: {fmtWhen(a.lastRunAt)}</span>
                   </div>
@@ -187,7 +187,7 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
                         <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="..." data-activate={a.id}>Ativar</SubmitButton>
                       </form>
                     ) : (
-                      <button type="button" disabled title="Resolva os ajustes antes de ativar. Abra para ver o que falta." className="btn btn-sm btn-ghost cursor-not-allowed opacity-50" data-activate-blocked={a.id}>Ativar</button>
+                      <button type="button" disabled title="Resolva os ajustes antes de ativar. Abra para ver o que falta." className="btn btn-sm btn-ghost" data-activate-blocked={a.id}>Ativar</button>
                     )
                   ) : null}
                   <form action={duplicateAutomation}>

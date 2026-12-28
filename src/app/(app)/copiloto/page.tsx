@@ -15,7 +15,7 @@ export default async function CopilotoPage() {
   const canClinical = isClinicalRole(user.role);
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader
         Icon={IconSparkles}
         iconColor="#9333ea"

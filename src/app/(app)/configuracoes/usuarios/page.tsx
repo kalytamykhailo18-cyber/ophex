@@ -65,12 +65,12 @@ export default async function UsuariosPage() {
   const seat = await seatCheck(user.companyId);
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Equipe" subtitle="Quem tem acesso e o que cada pessoa pode fazer.">
       </PageHeader>
 
       <div
-        className={`mb-4 rounded-lg px-4 py-2.5 text-sm ${seat.ok ? "bg-surface-2 text-muted" : "bg-amber-50 text-amber-900"}`}
+        className={`mb-4 rounded-lg px-4 py-2.5 text-sm ${seat.ok ? "bg-surface-2 text-muted" : "bg-warn-50 text-warn"}`}
         data-seat-usage
         data-seat-ok={seat.ok ? "yes" : "no"}
       >

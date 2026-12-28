@@ -83,20 +83,35 @@ export default function CampaignComposer({
 
       <div>
         <span className="label">Canal</span>
-        <div className="flex gap-4">
-          <label className="inline-flex items-center gap-1.5 text-sm">
-            <input type="radio" name="channel" value="whatsapp" checked={channel === "whatsapp"} onChange={() => setChannel("whatsapp")} /> WhatsApp
-          </label>
-          <label className="inline-flex items-center gap-1.5 text-sm">
-            <input type="radio" name="channel" value="email" checked={channel === "email"} onChange={() => setChannel("email")} /> E-mail
-          </label>
+        <input type="hidden" name="channel" value={channel} />
+        <div className="seg" role="group" aria-label="Canal" data-channel>
+          <button
+            type="button"
+            onClick={() => { setChannel("whatsapp"); if (!dirty) setDirty(true); }}
+            aria-pressed={channel === "whatsapp"}
+            data-active={channel === "whatsapp"}
+            data-channel-opt="whatsapp"
+            className="seg-item"
+          >
+            WhatsApp
+          </button>
+          <button
+            type="button"
+            onClick={() => { setChannel("email"); if (!dirty) setDirty(true); }}
+            aria-pressed={channel === "email"}
+            data-active={channel === "email"}
+            data-channel-opt="email"
+            className="seg-item"
+          >
+            E-mail
+          </button>
         </div>
       </div>
 
       {channel === "whatsapp" ? (
         <div className="space-y-3">
           {noTemplates ? (
-            <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+            <p className="rounded-xl border border-warn/30 bg-warn-50 p-3 text-sm text-warn">
               Para enviar por WhatsApp fora da janela de 24h, a Meta exige um modelo aprovado. Cadastre e aprove um modelo de marketing antes de disparar.
             </p>
           ) : (

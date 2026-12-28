@@ -151,7 +151,7 @@ function GridRow({
             <Link
               key={d.id}
               href={`/agenda/${a.id}`}
-              className={`block border-b border-l border-line px-2 py-1 text-[11px] transition hover:bg-brand-50 ${closed ? "opacity-60" : ""}`}
+              className={`block border-b border-l border-line px-2 py-1 text-[11px] transition hover:bg-brand-50 focus-visible:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${closed ? "opacity-60" : ""}`}
             >
               <div className="flex items-center justify-between gap-1">
                 <span className="font-semibold text-ink">{hhmm(a.startsAt)}</span>
@@ -170,10 +170,10 @@ function GridRow({
             <Link
               key={d.id}
               href={`/agenda?date=${date}&view=${view}${filterQs}&slot=${encodeURIComponent(cell.slot.iso)}&slotdoc=${d.id}`}
-              className="group flex items-center border-b border-l border-line px-2 py-1 text-[11px] text-faint hover:bg-emerald-50 hover:text-emerald-700"
+              className="group flex items-center border-b border-l border-line px-2 py-1 text-[11px] text-faint transition-colors hover:bg-success-50 hover:text-success focus-visible:bg-success-50 focus-visible:text-success focus-visible:outline-none"
               data-free-slot
             >
-              <span className="opacity-0 transition group-hover:opacity-100">+ Agendar {cell.slot.label}</span>
+              <span className="opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">+ Agendar {cell.slot.label}</span>
             </Link>
           );
         }

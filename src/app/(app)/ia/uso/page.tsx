@@ -70,7 +70,7 @@ export default async function UsoPage() {
   const barPct = Math.min(100, limit.pct);
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader
         backHref="/ia"
         backLabel="Inteligência"
@@ -84,7 +84,7 @@ export default async function UsoPage() {
       <div className="space-y-6">
         {/* Resumo do período (só quando há consumo). */}
         {hasUsage ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="stagger-cards grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="card p-4">
               <p className="text-sm text-muted">Conversas atendidas</p>
               <p className="mt-1 text-2xl font-semibold">{totals.conversations}</p>
@@ -132,12 +132,12 @@ export default async function UsoPage() {
           </p>
 
           {limit.atLimit && (
-            <div className="mt-3 rounded-lg border border-danger-50 bg-danger-50 p-3 text-sm text-danger">
+            <div className="anim-field mt-3 rounded-lg border border-danger/30 bg-danger-50 p-3 text-sm text-danger">
               <strong>Limite atingido.</strong> {DEGRADATION_NOTE}
             </div>
           )}
           {limit.approaching && (
-            <div className="mt-3 rounded-lg border border-warn-100 bg-warn-50 p-3 text-sm text-warn">
+            <div className="anim-field mt-3 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">
               <strong>Consumo próximo do limite.</strong> Já passou de {limit.threshold}% do limite de IA do plano este
               mês. Vale acompanhar ou considerar um plano maior antes do fim do ciclo.
             </div>
@@ -187,7 +187,7 @@ export default async function UsoPage() {
                 Respostas simples usam o nível econômico; só o que precisa sobe para níveis mais caros. É o principal
                 controle de custo.
               </p>
-              <ul className="mt-4 space-y-3">
+              <ul className="stagger-cards mt-4 space-y-3">
                 {tiers.map((t) => (
                   <li key={t.tier}>
                     <div className="flex items-center justify-between text-sm">

@@ -84,7 +84,7 @@ export default async function ChatbotListPage({ searchParams }: { searchParams: 
       ) : (
         <>
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs" data-flow-filters>
-          <span className="opacity-50">Situação:</span>
+          <span className="text-faint">Situação:</span>
           {statusTabs.map((tab) => (
             <FilterLink
               key={tab.key || "all"}
@@ -92,7 +92,7 @@ export default async function ChatbotListPage({ searchParams }: { searchParams: 
               active={(status ?? "") === tab.key}
               data-flow-filter={tab.key || "all"}
             >
-              {tab.label} <span className="tabular-nums opacity-70">{tab.count}</span>
+              {tab.label} <span className="tabular-nums text-muted">{tab.count}</span>
             </FilterLink>
           ))}
         </div>
@@ -105,7 +105,7 @@ export default async function ChatbotListPage({ searchParams }: { searchParams: 
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Link href={`/ia/chatbot/${f.id}`} className="font-medium text-ink hover:underline">{f.name}</Link>
+                      <Link href={`/ia/chatbot/${f.id}`} className="link">{f.name}</Link>
                       <span className={`badge ${agentStatusBadge[f.status]}`}>{agentStatusLabel[f.status]}</span>
                       {f.hasUnpublishedChanges && f.publishedVersion > 0 ? <span className="badge badge-warn">Alterações não publicadas</span> : null}
                     </div>

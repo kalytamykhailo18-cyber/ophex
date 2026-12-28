@@ -23,12 +23,12 @@ export default async function NovoLeadPage({ searchParams }: { searchParams: Pro
     : await db.select({ id: clinicsTable.id, name: clinicsTable.name }).from(clinicsTable).where(eq(clinicsTable.companyId, user.companyId)).orderBy(asc(clinicsTable.name));
 
   return (
-    <div className="mx-auto max-w-lg">
+    <div className="mx-auto max-w-lg stagger">
       <PageHeader title="Novo contato" subtitle="Registre um lead que chegou por telefone ou balcão. Ele entra no inbox e segue a regra de distribuição." />
-      <Link href="/mensagens" className="mb-3 inline-block text-sm font-medium text-muted hover:text-brand">← Voltar ao inbox</Link>
+      <Link href="/mensagens" className="link mb-3 inline-block text-sm font-medium">← Voltar ao inbox</Link>
 
-      {err === "dados" && <div className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Informe nome e telefone.</div>}
-      {err === "clinica" && <div className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Nenhuma clínica configurada para receber o contato.</div>}
+      {err === "dados" && <div className="anim-field mb-3 rounded-lg border border-warn/30 bg-warn-50 p-2 text-sm text-warn">Informe nome e telefone.</div>}
+      {err === "clinica" && <div className="anim-field mb-3 rounded-lg border border-warn/30 bg-warn-50 p-2 text-sm text-warn">Nenhuma clínica configurada para receber o contato.</div>}
 
       <LeadForm assignmentLabel={ASSIGNMENT_MODE_LABEL[settings.mode]} clinics={clinicList} showClinic={clinicList.length > 1} />
     </div>

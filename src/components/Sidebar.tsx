@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import NavPending from "@/components/NavPending";
 import HelpDrawer from "@/components/HelpDrawer";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
+import { useDelayedUnmount } from "@/components/ui/useDelayedUnmount";
 import {
   IconGrid,
   IconCalendar,
@@ -114,6 +115,9 @@ export default function Sidebar({
   const isActive = (href: string) => bestLen >= 0 && href === activeHref;
   const [open, setOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  // Mantém o fundo escuro montado enquanto o drawer desliza para fora (300ms),
+  // em vez de o fundo sumir na hora e o drawer continuar deslizando sozinho.
+  const { mounted: backdropMounted, leaving: backdropLeaving } = useDelayedUnmount(open, 300);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -174,7 +178,7 @@ export default function Sidebar({
             onClick={openPalette}
             aria-label="Busca rápida"
             aria-haspopup="dialog"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted hover:bg-surface-2"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
             data-command-trigger
           >
             <IconSearch className="h-5 w-5" />
@@ -184,14 +188,14 @@ export default function Sidebar({
             onClick={() => setHelpOpen(true)}
             aria-label="Ajuda / Como fazer"
             aria-haspopup="dialog"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted hover:bg-surface-2"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
           >
             <IconHelp className="h-5 w-5" />
           </button>
           <Link
             href="/notificacoes"
             aria-label={unreadNotifications > 0 ? `Avisos (${unreadNotifications} não lidos)` : "Avisos"}
-            className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted hover:bg-surface-2"
+            className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
           >
             <IconBell className="h-5 w-5" />
             {unreadNotifications > 0 ? (
@@ -207,20 +211,23 @@ export default function Sidebar({
             aria-label="Abrir menu"
             aria-expanded={open}
             aria-controls="app-nav-drawer"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted hover:bg-surface-2"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-line text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
           >
             <IconMenu className="h-5 w-5" />
           </button>
         </div>
       </header>
 
-      {/* Backdrop (mobile only) */}
-      {open ? (
+      {/* Backdrop (mobile only) — fica durante o slide-out do drawer */}
+      {backdropMounted ? (
         <button
           type="button"
           aria-label="Fechar menu"
+          aria-hidden={backdropLeaving || undefined}
           onClick={() => setOpen(false)}
-          className="anim-backdrop fixed inset-0 z-40 bg-ink/40 backdrop-blur-[2px] lg:hidden"
+          className={`fixed inset-0 z-40 bg-ink/40 backdrop-blur-[2px] lg:hidden ${
+            backdropLeaving ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"
+          }`}
         />
       ) : null}
 
@@ -248,7 +255,7 @@ export default function Sidebar({
             type="button"
             onClick={() => setOpen(false)}
             aria-label="Fechar menu"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 lg:hidden"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand lg:hidden"
           >
             <IconX className="h-5 w-5" />
           </button>
@@ -260,7 +267,7 @@ export default function Sidebar({
             type="button"
             onClick={openPalette}
             aria-haspopup="dialog"
-            className="flex w-full items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2 text-left text-sm text-faint transition-colors hover:border-line-strong hover:text-muted"
+            className="flex w-full items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2 text-left text-sm text-faint transition-colors hover:border-line-strong hover:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
             data-command-trigger
           >
             <IconSearch className="h-4 w-4 shrink-0" />
@@ -302,7 +309,7 @@ export default function Sidebar({
             <Link
               href="/notificacoes"
               aria-current={isActive("/notificacoes") ? "page" : undefined}
-              className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-all ${
+              className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${
                 isActive("/notificacoes") ? "bg-brand text-white shadow-[var(--shadow-card)]" : "text-muted hover:bg-brand-50 hover:text-brand"
               }`}
             >
@@ -317,14 +324,14 @@ export default function Sidebar({
               type="button"
               onClick={() => setHelpOpen(true)}
               aria-haspopup="dialog"
-              className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-brand-50 hover:text-brand"
+              className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted transition-all hover:bg-brand-50 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             >
               <IconHelp className="h-[18px] w-[18px] text-[#0284c7]" /> Ajuda / Como fazer
             </button>
             <Link
               href="/conta"
               aria-current={isActive("/conta") ? "page" : undefined}
-              className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-all ${
+              className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${
                 isActive("/conta") ? "bg-brand text-white shadow-[var(--shadow-card)]" : "text-muted hover:bg-brand-50 hover:text-brand"
               }`}
             >
@@ -333,7 +340,7 @@ export default function Sidebar({
             <form action={logoutAction} className="mt-1">
               <button
                 type="submit"
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-danger-50 hover:text-danger"
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted transition-all hover:bg-danger-50 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
               >
                 <IconLogout className="h-[18px] w-[18px] text-[#c23b3b]" /> Sair
               </button>
@@ -357,7 +364,7 @@ function Group({ items, isActive }: { items: NavItem[]; isActive: (h: string) =>
             key={href}
             href={href}
             aria-current={active ? "page" : undefined}
-            className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
+            className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${
               active
                 ? "bg-brand text-white shadow-[var(--shadow-card)]"
                 : "text-muted hover:bg-brand-50 hover:text-brand"

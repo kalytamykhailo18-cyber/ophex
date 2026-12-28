@@ -37,17 +37,17 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
   ]);
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="stagger mx-auto max-w-4xl">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="WhatsApp oficial" subtitle="Conecte um ou mais números da WhatsApp Cloud API (Meta). Cada número pode atender uma unidade ou setor.">
         <Link href="/configuracoes/whatsapp/modelos" className="btn btn-sm btn-outline">Modelos</Link>
         <Link href="/configuracoes/integracoes" className="btn btn-sm btn-ghost">Integrações</Link>
       </PageHeader>
 
-      {sp.err ? <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{ERRORS[sp.err] ?? "Não foi possível salvar."}</div> : null}
+      {sp.err ? <div className="mb-4 rounded-lg bg-danger-50 p-3 text-sm text-danger">{ERRORS[sp.err] ?? "Não foi possível salvar."}</div> : null}
       {sp.ok ? <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Alteração salva.</div> : null}
 
       {/* Números conectados */}
-      <div className="space-y-3" data-channels>
+      <div className="stagger-cards space-y-3" data-channels>
         {channels.length === 0 ? (
           <div className="card p-6 text-sm text-muted">Nenhum número conectado ainda. Conecte o primeiro no formulário abaixo.</div>
         ) : (
@@ -91,9 +91,9 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
               </div>
 
               {/* Roteamento por número (§4.5): quem atende dentro/fora do horário */}
-              <details className="mt-3 border-t border-black/5 pt-3" data-routing={c.id}>
-                <summary className="cursor-pointer text-xs font-medium text-muted">Atendimento: quem responde neste número</summary>
-                <form action={setChannelRouting} className="mt-2 grid gap-3 sm:grid-cols-2">
+              <details className="mt-3 border-t border-line pt-3" data-routing={c.id}>
+                <summary className="link w-fit cursor-pointer text-xs">Atendimento: quem responde neste número</summary>
+                <form action={setChannelRouting} className="anim-field mt-2 grid gap-3 sm:grid-cols-2">
                   <input type="hidden" name="id" value={c.id} />
                   <label className="text-xs">Dentro do horário comercial
                     <select name="businessTeamId" defaultValue={c.businessTeamId ?? ""} data-business-team className="input input-sm mt-1 w-full">
@@ -109,7 +109,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
                   </label>
                   <div className="sm:col-span-2">
                     <SubmitButton className="btn btn-xs btn-primary" pendingLabel="Salvando...">Salvar atendimento</SubmitButton>
-                    <span className="ml-2 text-[11px] text-faint">Define a equipe humana por horário. Para um agente de IA neste número, use <Link href="/ia/canais" className="underline">Canais e cobertura</Link>.</span>
+                    <span className="ml-2 text-[11px] text-faint">Define a equipe humana por horário. Para um agente de IA neste número, use <Link href="/ia/canais" className="link-inherit">Canais e cobertura</Link>.</span>
                   </div>
                 </form>
               </details>

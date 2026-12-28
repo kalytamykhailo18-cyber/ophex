@@ -135,7 +135,7 @@ export default function TeamForm({
           type="checkbox"
           name="forDistribution"
           defaultChecked={team?.forDistribution ?? false}
-          className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
+          className="mt-0.5 h-4 w-4 accent-brand"
         />
         <span className="text-sm text-ink">
           Usar na distribuição de atendimento
@@ -152,13 +152,13 @@ export default function TeamForm({
         ) : (
           <div className="grid gap-1.5 rounded-lg border border-line p-2 sm:grid-cols-2">
             {pool.map((m) => (
-              <label key={m.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-surface-2">
+              <label key={m.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-surface-2 has-[:checked]:bg-brand-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-brand">
                 <input
                   type="checkbox"
                   name="member"
                   value={m.id}
                   defaultChecked={team?.memberIds.includes(m.id) ?? false}
-                  className="h-4 w-4 accent-[var(--brand)]"
+                  className="h-4 w-4 accent-brand"
                 />
                 <span className="min-w-0 flex-1 truncate text-sm text-ink">{m.name}</span>
                 <span className="shrink-0 text-[11px] text-faint">{roleLabel[m.role] ?? m.role}</span>

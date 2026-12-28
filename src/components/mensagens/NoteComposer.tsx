@@ -100,7 +100,7 @@ export default function NoteComposer({
                   type="button"
                   data-mention-option={c.id}
                   onMouseDown={(e) => { e.preventDefault(); applyMention(c); }}
-                  className="block w-full truncate rounded px-2 py-1 text-left text-[11px] text-ink hover:bg-surface-2"
+                  className="block w-full truncate rounded px-2 py-1 text-left text-[11px] text-ink transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
                 >
                   {c.name}
                 </button>

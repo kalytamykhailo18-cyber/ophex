@@ -132,7 +132,7 @@ export default function AiConsult({ patientId }: { patientId: string }) {
         <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
           <IconSparkles className="h-4 w-4 text-accent" /> Atendimento com IA
         </h3>
-        <button onClick={() => setOpen(false)} className="text-xs font-medium text-muted hover:text-ink">fechar</button>
+        <button onClick={() => setOpen(false)} className="rounded text-xs font-medium text-muted underline decoration-line decoration-1 underline-offset-2 transition-colors hover:text-ink hover:decoration-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">fechar</button>
       </div>
 
       <div className="flex items-center gap-2" aria-live="polite">

@@ -97,6 +97,33 @@ body {
 }
 
 /* ---------------------------------------------------------------
+   Base element defaults
+---------------------------------------------------------------- */
+@layer base {
+  /* Brand-tint native checkboxes and radios everywhere. Earlier inline
+     accent utilities referenced an undefined var (the token is
+     --color-brand), so controls fell back to the browser blue; this one
+     rule makes every checkbox/radio brand-navy and consistent. */
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--color-brand);
+  }
+  /* A label that wraps a checkbox/radio is itself a click target, so it must
+     read as clickable (cursor + no accidental text selection on toggle). Some
+     forms already set this inline; this makes it consistent app-wide. Native
+     disabled controls get the not-allowed cursor instead. */
+  label:has(input[type="checkbox"]),
+  label:has(input[type="radio"]) {
+    cursor: pointer;
+    user-select: none;
+  }
+  label:has(input[type="checkbox"]:disabled),
+  label:has(input[type="radio"]:disabled) {
+    cursor: not-allowed;
+  }
+}
+
+/* ---------------------------------------------------------------
    Components
 ---------------------------------------------------------------- */
 @layer components {
@@ -196,8 +223,11 @@ body {
   .btn-wa {
     @apply bg-[color:var(--color-wa)] text-white shadow-[var(--shadow-btn)] hover:brightness-110 hover:shadow-[var(--shadow-btn-hover)] active:shadow-[var(--shadow-btn)];
   }
+  /* Low-emphasis destructive action: still carries a resting danger-tinted border + soft fill
+     so it reads as a button at rest (never as plain red text), matching btn-ghost's rule. */
   .btn-danger-ghost {
-    @apply text-danger hover:bg-danger-50 active:brightness-95;
+    @apply border border-danger/25 bg-danger-50/40 text-danger shadow-[0_1px_1px_rgba(16,24,40,0.04)]
+           hover:border-danger hover:bg-danger-50 hover:shadow-[var(--shadow-card)] active:brightness-95;
   }
   .btn-danger {
     @apply bg-danger text-white shadow-[var(--shadow-btn)] hover:brightness-110 hover:shadow-[var(--shadow-btn-hover)] active:shadow-[var(--shadow-btn)];
@@ -208,6 +238,14 @@ body {
     @apply font-medium text-brand underline decoration-brand/30 decoration-1 underline-offset-2
            transition-colors hover:text-brand-600 hover:decoration-brand
            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-canvas focus-visible:rounded;
+  }
+  /* Inline link that KEEPS its surrounding text color — for links inside tonal banners
+     (danger/warn/success) and muted helper text, where brand color would clash. Still
+     underlined at rest, thickens on hover, and shows a currentColor focus ring so keyboard
+     focus is always visible (the plain `underline` it replaces had no focus state). */
+  .link-inherit {
+    @apply font-medium underline decoration-1 underline-offset-2 transition-all
+           hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current focus-visible:rounded;
   }
 
   /* Navigation pending spinner that never shifts layout. Instead of appending a
@@ -286,10 +324,13 @@ body {
   }
 
   /* Filter chip / toggle pill: a clickable filter option in a "Label: a b c" row.
-     At rest it is a bordered pill (clearly a control, not text); hover fills; the
-     selected one is a filled navy pill so "which is selected" is unmistakable. */
+     At rest it is a bordered pill (clearly a control, not text); hover fills.
+     SELECTED uses a soft brand-tint fill + brand border + brand text + a leading
+     check dot, so it reads as an *active filter* -- unmistakable, but deliberately
+     DISTINCT from the sidebar's solid-navy nav pill and from the browser-style
+     .vtab view switcher (one selection metaphor per control role). */
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 py-1 text-[13px] font-medium text-muted
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 py-1 text-[13px] font-medium text-muted
            shadow-[0_1px_1px_rgba(16,29,54,0.04)] transition-all duration-150 ease-out
            hover:-translate-y-px hover:border-brand hover:bg-brand-50 hover:text-brand hover:shadow-[var(--shadow-card)]
            active:translate-y-0
@@ -299,13 +340,20 @@ body {
   .chip[aria-current="true"],
   .chip[data-active="true"],
   .chip.is-active {
-    @apply border-brand bg-brand text-white shadow-[var(--shadow-btn)] hover:border-brand hover:bg-brand-600 hover:text-white;
-    background-image: var(--grad-brand);
+    @apply border-[1.5px] border-brand bg-brand-50 font-semibold text-brand shadow-[inset_0_0_0_1px_var(--color-brand-50),0_1px_2px_rgba(34,56,93,0.12)]
+           hover:-translate-y-0 hover:border-brand hover:bg-brand-100 hover:text-brand;
   }
-  .chip[aria-current="page"]:hover,
-  .chip[data-active="true"]:hover,
-  .chip.is-active:hover {
-    background-image: var(--grad-brand-hover);
+  /* Leading check dot on the selected filter chip, with reserved space so toggling
+     selection never shifts the row (no-layout-shift rule). */
+  .chip::before {
+    content: "";
+    @apply -ml-1 h-0 w-0 rounded-full bg-brand opacity-0 transition-all duration-150 ease-out;
+  }
+  .chip[aria-current="page"]::before,
+  .chip[aria-current="true"]::before,
+  .chip[data-active="true"]::before,
+  .chip.is-active::before {
+    @apply h-1.5 w-1.5 opacity-100;
   }
 
   /* Forms */
@@ -453,6 +501,13 @@ main .stagger > *:nth-child(4) { animation-delay: 0.12s; }
   from { opacity: 0; transform: translateY(-4px); }
   to   { opacity: 1; transform: translateY(0); }
 }
+/* Exit animation for transient overlays (toasts): fade + settle down, then the
+   element is unmounted once it finishes. Fast so dismissal still feels instant. */
+@keyframes mf-fade-out-down {
+  from { opacity: 1; transform: translateY(0); }
+  to   { opacity: 0; transform: translateY(6px); }
+}
+.anim-leave { animation: mf-fade-out-down 0.16s ease-in both; }
 /* Backdrop fade (overlays). */
 .anim-backdrop { animation: mf-fade 0.2s ease both; }
 /* Centered modal / popover: fade + gentle scale. */
@@ -466,6 +521,32 @@ main .stagger > *:nth-child(4) { animation-delay: 0.12s; }
 @media (min-width: 640px) {
   .anim-dialog { animation: mf-scale-in 0.16s cubic-bezier(0.22, 1, 0.36, 1) both; }
 }
+/* Exit animations for modal overlays. Paired with the entrance classes above
+   and driven by a brief "leaving" state that holds the element mounted while
+   the exit plays (see useDelayedUnmount). All honor prefers-reduced-motion. */
+@keyframes mf-fade-out {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+@keyframes mf-scale-out {
+  from { opacity: 1; transform: scale(1); }
+  to   { opacity: 0; transform: scale(0.96); }
+}
+@keyframes mf-slide-down-sheet {
+  from { opacity: 1; transform: translateY(0); }
+  to   { opacity: 0; transform: translateY(24px); }
+}
+@keyframes mf-slide-out-right {
+  from { opacity: 1; transform: translateX(0); }
+  to   { opacity: 0; transform: translateX(16px); }
+}
+.anim-backdrop-out { animation: mf-fade-out 0.16s ease both; }
+.anim-dialog-out { animation: mf-slide-down-sheet 0.18s ease-in both; }
+@media (min-width: 640px) {
+  .anim-dialog-out { animation: mf-scale-out 0.14s ease-in both; }
+}
+.anim-drawer-out { animation: mf-slide-out-right 0.18s ease-in both; }
+
 /* Inline message / tooltip appear. */
 .anim-field { animation: mf-fade-up-sm 0.15s ease-out both; }
 main .stagger > *:nth-child(5) { animation-delay: 0.16s; }

@@ -47,8 +47,8 @@ export default async function TenantDetailPage({ params, searchParams }: { param
   const readOnly = !maySuspend && !mayPlan && !maySupport;
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <BackButton fallbackHref="/operador" label="Inquilinos" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+    <div className="stagger mx-auto max-w-3xl">
+      <BackButton fallbackHref="/operador" label="Inquilinos" className="link inline-flex items-center gap-1 text-sm font-medium" />
 
       <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -58,11 +58,11 @@ export default async function TenantDetailPage({ params, searchParams }: { param
         <span className={`badge ${subStatusBadge[t.status] ?? "badge-muted"}`} data-status={t.status}>{subStatusLabel[t.status] ?? t.status}</span>
       </div>
 
-      {sp.saved && SAVED_MSG[sp.saved] && <div className="mt-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">{SAVED_MSG[sp.saved]}</div>}
-      {sp.err && ERR_MSG[sp.err] && <div className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{ERR_MSG[sp.err]}</div>}
+      {sp.saved && SAVED_MSG[sp.saved] && <div className="anim-field mt-4 rounded-lg border border-success/30 bg-success-50 p-3 text-sm text-success">{SAVED_MSG[sp.saved]}</div>}
+      {sp.err && ERR_MSG[sp.err] && <div className="anim-field mt-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">{ERR_MSG[sp.err]}</div>}
 
       {/* Metadados (spec 15.0: operador trabalha com metadados por padrão) */}
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="stagger-cards mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Plano" value={t.plan ? PLANS[t.plan].name : "—"} />
         <Stat label="Mensalidade" value={t.priceCents != null ? brl(t.priceCents) : "—"} />
         <Stat label="Usuários" value={`${t.users}${t.userLimit ? ` / ${t.userLimit}` : ""}`} />
@@ -72,13 +72,13 @@ export default async function TenantDetailPage({ params, searchParams }: { param
       </div>
 
       {t.status === "suspended" && t.suspendReason && (
-        <div className="mt-4 rounded-lg border border-danger-100 bg-danger-50/50 p-3 text-sm text-danger" data-suspend-reason>
+        <div className="anim-field mt-4 rounded-lg border border-danger/30 bg-danger-50/50 p-3 text-sm text-danger" data-suspend-reason>
           Suspenso. Motivo: {t.suspendReason}
         </div>
       )}
 
       {readOnly ? (
-        <div className="mt-5 rounded-lg bg-surface-2 p-3 text-sm text-muted">Seu papel vê os dados do inquilino, mas não executa ações de ciclo de vida.</div>
+        <div className="anim-field mt-5 rounded-lg border border-line bg-surface-2 p-3 text-sm text-muted">Seu papel vê os dados do inquilino, mas não executa ações de ciclo de vida.</div>
       ) : (
         <div className="mt-5 space-y-4">
           {/* Suspender / reativar */}
@@ -153,7 +153,7 @@ export default async function TenantDetailPage({ params, searchParams }: { param
         {t.recent.length === 0 ? (
           <p className="text-sm text-muted">Nenhuma ação de operador registrada para este inquilino.</p>
         ) : (
-          <ul className="space-y-2 text-xs">
+          <ul className="stagger-cards space-y-2 text-xs">
             {t.recent.map((r) => (
               <li key={r.id} className="flex flex-wrap justify-between gap-2 border-b border-line pb-2 last:border-0 last:pb-0">
                 <span className="text-ink">{r.detail}{r.reason ? ` Motivo: ${r.reason}` : ""}</span>

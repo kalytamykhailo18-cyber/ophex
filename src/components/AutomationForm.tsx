@@ -70,7 +70,7 @@ export default function AutomationForm() {
         <p className="mt-1 text-xs text-faint">Use {"{paciente}"}, {"{clinica}"} e {"{agendamento}"} (link de agendamento online da unidade, quando ativo).</p>
       </div>
 
-      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
 
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-primary flex-1">

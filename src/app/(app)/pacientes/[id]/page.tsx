@@ -222,14 +222,14 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   }
 
   return (
-    <div>
+    <div className="stagger">
       <RecentPatientTracker id={patient.id} name={patient.name} />
-      <BackButton fallbackHref="/pacientes" label="Pacientes" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+      <BackButton fallbackHref="/pacientes" label="Pacientes" className="link inline-flex items-center gap-1 text-sm font-medium" />
 
       {/* Alerta de segurança (alergias) visível a todos os perfis, inclusive o
           balcão, conforme spec 5.3/8.0. */}
       {allergyList.length > 0 ? (
-        <div className="mt-3 flex items-start gap-2 rounded-xl border border-danger-50 bg-danger-50 px-4 py-2.5 text-danger">
+        <div className="mt-3 flex items-start gap-2 rounded-xl border border-danger/30 bg-danger-50 px-4 py-2.5 text-danger">
           <IconHeart className="mt-0.5 h-5 w-5 shrink-0" />
           <div>
             <div className="text-sm font-bold uppercase tracking-wide">Alergias</div>
@@ -261,7 +261,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
       ) : null}
 
       {patient.archivedAt ? (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warn-100 bg-warn-50 px-4 py-2.5">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warn/30 bg-warn-50 px-4 py-2.5">
           <span className="text-sm font-medium text-warn">Contato arquivado — oculto das listas ativas.</span>
           {canEditDetails ? (
             <form action={restorePatient}>

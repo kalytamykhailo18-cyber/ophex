@@ -67,7 +67,7 @@ export default function WaitlistForm({
         <input id="wl-note" name="note" type="text" placeholder="Opcional" className="input" />
       </div>
 
-      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       {state?.ok ? <p className="anim-field rounded-lg bg-success-50 px-3 py-2 text-sm text-success">Adicionado à lista de espera.</p> : null}
 
       <button type="submit" disabled={pending} className="btn btn-primary w-full">

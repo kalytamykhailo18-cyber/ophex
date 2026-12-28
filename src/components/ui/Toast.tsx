@@ -48,19 +48,52 @@ export function useToast(): ToastApi {
   return ctx;
 }
 
+// Quanto tempo o aviso fica na tela tocando a animação de saída antes de ser
+// removido de fato. Casa com a duração de .anim-leave em globals.css.
+const LEAVE_MS = 170;
+
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [leaving, setLeaving] = useState<Set<number>>(() => new Set());
   const timers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
+  const leaveTimers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
   const seq = useRef(0);
 
-  const dismiss = useCallback((id: number) => {
+  const remove = useCallback((id: number) => {
     setToasts((list) => list.filter((t) => t.id !== id));
-    const handle = timers.current.get(id);
-    if (handle) {
-      clearTimeout(handle);
-      timers.current.delete(id);
+    setLeaving((set) => {
+      if (!set.has(id)) return set;
+      const next = new Set(set);
+      next.delete(id);
+      return next;
+    });
+    const lh = leaveTimers.current.get(id);
+    if (lh) {
+      clearTimeout(lh);
+      leaveTimers.current.delete(id);
     }
   }, []);
+
+  // Dispara a animação de saída e só então remove o aviso do DOM. Protegido
+  // contra chamadas repetidas (auto-dismiss + clique) para o mesmo aviso.
+  const dismiss = useCallback(
+    (id: number) => {
+      const handle = timers.current.get(id);
+      if (handle) {
+        clearTimeout(handle);
+        timers.current.delete(id);
+      }
+      if (leaveTimers.current.has(id)) return;
+      setLeaving((set) => {
+        const next = new Set(set);
+        next.add(id);
+        return next;
+      });
+      const lh = setTimeout(() => remove(id), LEAVE_MS);
+      leaveTimers.current.set(id, lh);
+    },
+    [remove],
+  );
 
   const push = useCallback(
     (input: ToastInput, kindArg?: ToastKind) => {
@@ -97,9 +130,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const map = timers.current;
+    const leaveMap = leaveTimers.current;
     return () => {
       map.forEach((h) => clearTimeout(h));
       map.clear();
+      leaveMap.forEach((h) => clearTimeout(h));
+      leaveMap.clear();
     };
   }, []);
 
@@ -113,8 +149,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         className="pointer-events-none fixed inset-x-0 bottom-0 z-[70] flex flex-col items-center gap-2 px-4 pb-4 sm:items-end sm:pr-6"
         data-toast-root
       >
-        <ToastLane toasts={polite} live="polite" role="status" onDismiss={dismiss} />
-        <ToastLane toasts={assertive} live="assertive" role="alert" onDismiss={dismiss} />
+        <ToastLane toasts={polite} leaving={leaving} live="polite" role="status" onDismiss={dismiss} />
+        <ToastLane toasts={assertive} leaving={leaving} live="assertive" role="alert" onDismiss={dismiss} />
       </div>
     </ToastContext.Provider>
   );
@@ -122,11 +158,13 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
 function ToastLane({
   toasts,
+  leaving,
   live,
   role,
   onDismiss,
 }: {
   toasts: Toast[];
+  leaving: Set<number>;
   live: "polite" | "assertive";
   role: "status" | "alert";
   onDismiss: (id: number) => void;
@@ -139,14 +177,17 @@ function ToastLane({
           role={role}
           data-toast
           data-toast-kind={t.kind}
+          data-leaving={leaving.has(t.id) ? "" : undefined}
           className={[
             "pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg",
-            "animate-[mf-fade-up_.2s_cubic-bezier(0.22,1,0.36,1)]",
+            leaving.has(t.id)
+              ? "anim-leave pointer-events-none"
+              : "animate-[mf-fade-up_.2s_cubic-bezier(0.22,1,0.36,1)]",
             t.kind === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              ? "border-success/30 bg-success-50 text-success"
               : t.kind === "error"
-                ? "border-red-200 bg-red-50 text-red-900"
-                : "border-black/10 bg-white text-ink",
+                ? "border-danger/30 bg-danger-50 text-danger"
+                : "border-line bg-surface text-ink",
           ].join(" ")}
         >
           <span aria-hidden className="mt-0.5 select-none text-base leading-none">
@@ -160,7 +201,7 @@ function ToastLane({
                 t.action!.onClick();
                 onDismiss(t.id);
               }}
-              className="pointer-events-auto -my-0.5 shrink-0 rounded px-2 py-0.5 text-sm font-semibold underline underline-offset-2 hover:opacity-80"
+              className="pointer-events-auto -my-0.5 shrink-0 rounded px-2 py-0.5 text-sm font-semibold underline underline-offset-2 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/50"
             >
               {t.action.label}
             </button>
@@ -169,7 +210,7 @@ function ToastLane({
             type="button"
             onClick={() => onDismiss(t.id)}
             aria-label="Fechar aviso"
-            className="pointer-events-auto -mr-1 -mt-0.5 shrink-0 rounded px-1 text-base leading-none opacity-50 hover:opacity-100"
+            className="pointer-events-auto -mr-1 -mt-0.5 shrink-0 rounded px-1 text-base leading-none opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/50"
           >
             ×
           </button>

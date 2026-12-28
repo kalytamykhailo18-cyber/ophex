@@ -76,7 +76,7 @@ export default function ChatbotTester({ nodes, startNodeId, fallback }: { nodes:
     <div className="flex h-full flex-col">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-xs font-semibold text-ink">Testar fluxo (sem efeito real)</span>
-        <button type="button" onClick={reset} className="text-xs text-faint hover:text-ink">Reiniciar</button>
+        <button type="button" onClick={reset} className="rounded text-xs text-faint underline decoration-line decoration-1 underline-offset-2 transition-colors hover:text-ink hover:decoration-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">Reiniciar</button>
       </div>
       <div aria-live="polite" className="min-h-40 flex-1 space-y-2 overflow-y-auto rounded-lg border border-line bg-surface-2 p-3">
         {steps.map((s, i) => (
@@ -88,7 +88,7 @@ export default function ChatbotTester({ nodes, startNodeId, fallback }: { nodes:
         {!ended && node && node.kind === "message" && node.options.length > 0 ? (
           <div className="flex flex-wrap gap-1 pt-1">
             {node.options.map((o, i) => (
-              <button key={i} type="button" onClick={() => go(o.targetNodeId, o.label)} className="rounded-full border border-brand-100 bg-brand-50 px-2 py-1 text-[11px] text-brand hover:bg-brand-100">{o.label || "(sem rótulo)"}</button>
+              <button key={i} type="button" onClick={() => go(o.targetNodeId, o.label)} className="rounded-full border border-brand-100 bg-brand-50 px-2 py-1 text-[11px] text-brand transition-colors hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">{o.label || "(sem rótulo)"}</button>
             ))}
           </div>
         ) : null}

@@ -33,7 +33,7 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
         <PageHeader title="Construir relatório" subtitle="Monte um relatório próprio sem programar.">
           <Link href="/relatorios" className="btn btn-sm btn-ghost">Voltar</Link>
         </PageHeader>
-        <div className="card p-6 text-sm opacity-80">O construtor de relatórios é das funções de gestão (dono, administrador ou gerente). Você continua com todos os relatórios prontos na página de relatórios.</div>
+        <div className="card p-6 text-sm text-muted">O construtor de relatórios é das funções de gestão (dono, administrador ou gerente). Você continua com todos os relatórios prontos na página de relatórios.</div>
       </div>
     );
   }
@@ -94,31 +94,31 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
 
       {/* Assunto */}
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
-        <span className="opacity-50">Assunto:</span>
+        <span className="text-faint">Assunto:</span>
         {subjects.map((s) => (
           <FilterLink key={s.key} href={`/relatorios/novo?subject=${s.key}`} active={config?.subject === s.key}>{s.label}</FilterLink>
         ))}
       </div>
 
       {!subject || !config || !result ? (
-        <div className="card p-6 text-sm opacity-70">Escolha um assunto para começar.</div>
+        <div className="card p-6 text-sm text-muted">Escolha um assunto para começar.</div>
       ) : (
         <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
           {/* Construtor */}
           <div className="space-y-4">
             <ReportPreviewForm action="/relatorios/novo" className="card space-y-3 p-4">
               <input type="hidden" name="subject" value={subject.key} />
-              <p className="text-xs opacity-60">{subject.hint}</p>
+              <p className="text-xs text-faint">{subject.hint}</p>
 
               <label className="block text-sm">
-                <span className="mb-1 block text-xs font-medium opacity-60">Métrica</span>
+                <span className="mb-1 block text-xs font-medium text-faint">Métrica</span>
                 <select name="metric" defaultValue={config.metric} className="input input-sm w-full">
                   {metricsFor(subject).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                 </select>
               </label>
 
               <label className="block text-sm">
-                <span className="mb-1 block text-xs font-medium opacity-60">Agrupar por</span>
+                <span className="mb-1 block text-xs font-medium text-faint">Agrupar por</span>
                 <select name="group" defaultValue={config.groupBy ?? ""} className="input input-sm w-full">
                   <option value="">Sem agrupamento (total)</option>
                   {subject.dims.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
@@ -126,7 +126,7 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
               </label>
 
               <label className="block text-sm">
-                <span className="mb-1 block text-xs font-medium opacity-60">Filtro</span>
+                <span className="mb-1 block text-xs font-medium text-faint">Filtro</span>
                 <select name="filter" defaultValue={currentFilter} className="input input-sm w-full">
                   <option value="">Sem filtro</option>
                   {filterOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -135,13 +135,13 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
 
               <div className="grid grid-cols-2 gap-2">
                 <label className="block text-sm">
-                  <span className="mb-1 block text-xs font-medium opacity-60">Período</span>
+                  <span className="mb-1 block text-xs font-medium text-faint">Período</span>
                   <select name="range" defaultValue={config.range} className="input input-sm w-full">
                     {RANGES.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
                   </select>
                 </label>
                 <label className="block text-sm">
-                  <span className="mb-1 block text-xs font-medium opacity-60">Visualização</span>
+                  <span className="mb-1 block text-xs font-medium text-faint">Visualização</span>
                   <select name="viz" defaultValue={config.viz} className="input input-sm w-full">
                     {VIZ.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
                   </select>
@@ -154,17 +154,17 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
             <form action={saveReport} className="card space-y-3 p-4">
               <input type="hidden" name="config" value={configJson} />
               {editId && <input type="hidden" name="id" value={editId} />}
-              <p className="text-xs font-medium opacity-60">{editId ? "Salvar alterações" : "Salvar este relatório"}</p>
+              <p className="text-xs font-medium text-faint">{editId ? "Salvar alterações" : "Salvar este relatório"}</p>
               <input name="name" required maxLength={120} defaultValue={editName} placeholder="Nome do relatório" className="input input-sm w-full" data-report-name />
               <label className="block text-sm">
-                <span className="mb-1 block text-xs font-medium opacity-60">Quem vê</span>
+                <span className="mb-1 block text-xs font-medium text-faint">Quem vê</span>
                 <select name="visibility" defaultValue={editVisibility} className="input input-sm w-full" data-report-visibility>
                   <option value="private">Só eu</option>
                   <option value="company">A empresa (cada um vê a própria fatia)</option>
                 </select>
               </label>
               <SubmitButton className="btn btn-sm btn-outline w-full" pendingLabel="Salvando...">{editId ? "Salvar alterações" : "Salvar"}</SubmitButton>
-              <p className="text-[11px] opacity-50">Um relatório da empresa roda sempre no acesso de quem abre: cada pessoa vê só a fatia que pode ver.</p>
+              <p className="text-[11px] text-faint">Um relatório da empresa roda sempre no acesso de quem abre: cada pessoa vê só a fatia que pode ver.</p>
             </form>
           </div>
 
@@ -174,16 +174,16 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-sm font-medium">Prévia</h2>
-                  <p className="text-xs opacity-60">
+                  <p className="text-xs text-faint">
                     {subject.label} · {result.metricLabel}{result.groupLabel ? ` por ${result.groupLabel.toLowerCase()}` : ""} · {rangeLabel(config.range)}
-                    {partialPeriod ? <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800" data-partial-badge>período em curso (parcial)</span> : null}
+                    {partialPeriod ? <span className="ml-1 rounded badge badge-warn" data-partial-badge>período em curso (parcial)</span> : null}
                   </p>
                 </div>
                 <a href={`/relatorios/novo/export${exportQs}`} className="btn btn-xs btn-outline">Exportar CSV</a>
               </div>
 
               <div className="mt-3 rounded-lg bg-brand-50/60 p-3">
-                <p className="text-xs opacity-60">Total no período{partialPeriod ? " (parcial, ainda em curso)" : ""}</p>
+                <p className="text-xs text-faint">Total no período{partialPeriod ? " (parcial, ainda em curso)" : ""}</p>
                 <p className="text-2xl font-semibold tabular-nums">{fmt(result.total)}</p>
               </div>
 
@@ -193,25 +193,25 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
                     {result.rows.map((r) => (
                       <li key={r.key}>
                         <div className="flex items-center justify-between text-sm"><span>{r.label}</span><span className="tabular-nums font-medium">{fmt(r.value)}</span></div>
-                        <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-black/5"><div className="h-full rounded-full bg-brand" style={{ width: `${maxVal > 0 ? Math.round((r.value / maxVal) * 100) : 0}%` }} /></div>
+                        <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand" style={{ width: `${maxVal > 0 ? Math.round((r.value / maxVal) * 100) : 0}%` }} /></div>
                       </li>
                     ))}
                   </ul>
                 ) : (
                   <table className="mt-4 w-full text-sm">
-                    <thead><tr className="text-left text-xs opacity-60"><th className="pb-1 font-medium">{result.groupLabel}</th><th className="pb-1 text-right font-medium">{result.metricLabel}</th></tr></thead>
+                    <thead><tr className="text-left text-xs text-faint"><th className="pb-1 font-medium">{result.groupLabel}</th><th className="pb-1 text-right font-medium">{result.metricLabel}</th></tr></thead>
                     <tbody className="stagger">
                       {result.rows.map((r) => (
-                        <tr key={r.key} className="border-t border-black/5"><td className="py-1.5">{r.label}</td><td className="py-1.5 text-right tabular-nums">{fmt(r.value)}</td></tr>
+                        <tr key={r.key} className="border-t border-line"><td className="py-1.5">{r.label}</td><td className="py-1.5 text-right tabular-nums">{fmt(r.value)}</td></tr>
                       ))}
                     </tbody>
                   </table>
                 )
               )}
-              {result.groupLabel && result.rows.length === 0 && <p className="mt-4 text-xs opacity-50">Sem dados no período para este recorte.</p>}
+              {result.groupLabel && result.rows.length === 0 && <p className="mt-4 text-xs text-faint">Sem dados no período para este recorte.</p>}
             </div>
 
-            <div className="card border-dashed p-4 text-xs opacity-70">
+            <div className="card border-dashed p-4 text-xs text-muted">
               <p>Primeira versão do construtor: uma métrica, um agrupamento e um filtro por vez, em tabela ou barras. Vários cruzamentos, linha e funil, e o detalhamento linha a linha entram nas próximas versões.</p>
               <p className="mt-2">O envio agendado por e-mail fica na central de agendamentos e exportações (em preparação).</p>
             </div>
@@ -223,7 +223,7 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
       <section className="mt-8">
         <h2 className="mb-2 text-sm font-semibold">Relatórios salvos</h2>
         {saved.length === 0 ? (
-          <p className="text-sm opacity-60">Você ainda não salvou relatórios. Monte um acima e salve.</p>
+          <p className="text-sm text-faint">Você ainda não salvou relatórios. Monte um acima e salve.</p>
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {saved.map((r) => {
@@ -233,7 +233,7 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
                 <div key={r.id} className="card flex flex-col gap-2 p-4">
                   <div>
                     <p className="text-sm font-semibold">{r.name}</p>
-                    <p className="mt-0.5 text-xs opacity-60">{subj?.label ?? r.subject} · {r.visibility === "company" ? "empresa" : "privado"}{!mine ? " · compartilhado" : ""}</p>
+                    <p className="mt-0.5 text-xs text-faint">{subj?.label ?? r.subject} · {r.visibility === "company" ? "empresa" : "privado"}{!mine ? " · compartilhado" : ""}</p>
                   </div>
                   <div className="mt-auto flex flex-wrap items-center gap-2">
                     <Link href={`/relatorios/novo?saved=${r.id}`} className="btn btn-xs btn-outline">Abrir <IconArrowRight className="h-3.5 w-3.5" /></Link>
@@ -243,7 +243,7 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
                         action={deleteReport}
                         fields={{ id: r.id }}
                         triggerLabel="Apagar"
-                        triggerClassName="btn btn-xs btn-ghost text-red-700"
+                        triggerClassName="btn btn-xs btn-danger-ghost"
                         title="Apagar este relatório salvo?"
                         description={<>O relatório <strong>{r.name}</strong> será removido. Esta ação não pode ser desfeita.</>}
                         confirmLabel="Apagar relatório"

@@ -65,8 +65,8 @@ export default async function DocumentosClinicosPage({
     <div data-clinical-docs>
       <PageHeader backHref={`/pacientes/${id}/prontuario`} backLabel="Voltar ao prontuário" title="Documentos clínicos" subtitle={patient.name} />
 
-      {err === "perfil" ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">Apenas o profissional emite ou assina documentos.</p> : null}
-      {err === "dados" ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">Informe o título e o corpo do documento.</p> : null}
+      {err === "perfil" ? <p className="mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">Apenas o profissional emite ou assina documentos.</p> : null}
+      {err === "dados" ? <p className="mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">Informe o título e o corpo do documento.</p> : null}
 
       <div className="grid gap-5 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-5">
@@ -78,7 +78,7 @@ export default async function DocumentosClinicosPage({
                 <div className="mb-3 flex flex-wrap items-center gap-2" data-doc-templates-picker>
                   <span className="text-xs text-faint">Usar modelo:</span>
                   {templates.map((t) => (
-                    <Link key={t.id} href={`/pacientes/${id}/prontuario/documentos-clinicos?tpl=${t.id}`} className={`rounded border px-2 py-0.5 text-xs ${picked?.id === t.id ? "border-brand bg-brand-50 text-brand" : "border-line text-muted hover:text-brand"}`} data-doc-template-use={t.id}>{t.title}</Link>
+                    <Link key={t.id} href={`/pacientes/${id}/prontuario/documentos-clinicos?tpl=${t.id}`} className={`rounded border px-2 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${picked?.id === t.id ? "border-brand bg-brand-50 text-brand" : "border-line text-muted hover:border-brand/40 hover:text-brand"}`} data-doc-template-use={t.id}>{t.title}</Link>
                   ))}
                 </div>
               ) : (
@@ -143,7 +143,7 @@ export default async function DocumentosClinicosPage({
             <ul className="stagger-cards space-y-2" data-doc-list>
               {docs.map((d) => (
                 <li key={d.id}>
-                  <Link href={`/pacientes/${id}/prontuario/documentos-clinicos?doc=${d.id}`} className={`card card-pad block hover:border-brand-100 ${selected?.id === d.id ? "border-brand" : ""}`} data-doc-item data-doc-item-status={d.status}>
+                  <Link href={`/pacientes/${id}/prontuario/documentos-clinicos?doc=${d.id}`} className={`card card-hover card-pad block ${selected?.id === d.id ? "border-brand" : ""}`} data-doc-item data-doc-item-status={d.status}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-medium text-ink">{d.title}</span>
                       <span className={`badge ${docStatusBadge[d.status] ?? "badge-muted"}`}>{docStatusLabel[d.status] ?? d.status}</span>

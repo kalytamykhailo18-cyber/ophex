@@ -48,14 +48,14 @@ export default async function SaudePage({ searchParams }: { searchParams: Promis
   const [health, clearPreview, migrations, dataOps] = await Promise.all([getSystemHealth(), previewClearStuck(), listMigrations(), listDataOps()]);
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="stagger mx-auto max-w-5xl">
       <div className="mb-5">
         <h1 className="text-lg font-semibold text-ink">Saúde e operações</h1>
         <p className="text-sm text-muted">O back-office de engenharia: saúde do sistema, migrações e operações de dados guardadas. Toda operação direta tem prévia, exige motivo, é auditada e reversível onde dá.</p>
       </div>
 
-      {sp.saved && SAVED_MSG[sp.saved] && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">{SAVED_MSG[sp.saved]}</div>}
-      {sp.err && ERR_MSG[sp.err] && <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{ERR_MSG[sp.err]}</div>}
+      {sp.saved && SAVED_MSG[sp.saved] && <div className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 p-3 text-sm text-success">{SAVED_MSG[sp.saved]}</div>}
+      {sp.err && ERR_MSG[sp.err] && <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">{ERR_MSG[sp.err]}</div>}
 
       {/* Saúde do sistema */}
       <section className="card card-pad" data-health-panel>
@@ -63,7 +63,7 @@ export default async function SaudePage({ searchParams }: { searchParams: Promis
           <h2 className="text-sm font-semibold">Saúde do sistema</h2>
           <span className={`badge ${HEALTH_LEVEL_BADGE[health.level]}`} data-health={health.level}>{HEALTH_LEVEL_LABEL[health.level]}</span>
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <div className="stagger-cards mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
           <Metric label="Integrações com erro" value={health.integrationErrors} dataAttr="int-errors" />
           <Metric label="Jobs parados" value={health.stuckJobs} dataAttr="stuck-count" />
           <Metric label="Jobs com falha" value={health.failedJobs} dataAttr="failed-count" />
@@ -149,7 +149,7 @@ export default async function SaudePage({ searchParams }: { searchParams: Promis
         {migrations.length === 0 ? (
           <p className="text-sm text-muted" data-no-migrations>Nenhuma migração registrada.</p>
         ) : (
-          <ul className="space-y-3" data-migration-list>
+          <ul className="stagger-cards space-y-3" data-migration-list>
             {migrations.map((m) => (
               <li key={m.id} className="rounded-lg border border-line p-3" data-migration={m.id}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -168,7 +168,7 @@ export default async function SaudePage({ searchParams }: { searchParams: Promis
                 </div>
                 {m.description && <p className="mt-1 text-xs text-muted">{m.description}</p>}
                 <div className="mt-2 h-2 w-full overflow-hidden rounded bg-surface-2">
-                  <div className="h-full bg-brand" style={{ width: `${clampProgress(m.progress)}%` }} data-mig-progress={clampProgress(m.progress)} />
+                  <div className="bar-grow h-full bg-brand" style={{ width: `${clampProgress(m.progress)}%` }} data-mig-progress={clampProgress(m.progress)} />
                 </div>
                 <p className="mt-1 text-[11px] text-faint">{clampProgress(m.progress)}% · atualizado {fmtDateTime(m.updatedAt)}{m.note ? ` · ${m.note}` : ""}</p>
               </li>

@@ -47,7 +47,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
   const canViewClinical = user.role === "doctor" || user.role === "admin" || user.role === "owner";
 
   const backLink = (
-    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="link inline-flex items-center gap-1 text-sm font-medium" />
   );
 
   // Papéis não-clínicos nunca enxergam o conteúdo clínico do encaminhamento (spec 8.10).
@@ -89,7 +89,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
   const destino = ref.type === "internal" ? (toDoctor?.name ?? "Profissional da clínica") : (ref.toExternalName ?? "Externo");
 
   return (
-    <div>
+    <div className="stagger">
       {backLink}
       <div className="mt-3">
         <SafetyHeader
@@ -99,7 +99,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
       </div>
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-4">
+        <div className="stagger-cards lg:col-span-2 space-y-4">
           {/* Documento do encaminhamento (externo imprime como a receita, spec 8.10). */}
           <div className="card card-pad">
             <div className="flex items-center justify-between gap-2">
@@ -157,7 +157,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
               ) : null}
             </dl>
             {ref.status === "declined" || ref.status === "returned" ? (
-              <div className="mt-3 rounded-lg border border-danger-50 bg-danger-50 px-3 py-2 text-xs text-danger">
+              <div className="mt-3 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-xs text-danger">
                 {ref.status === "declined" ? "Recusado" : "Devolvido"} pelo profissional de destino
                 {ref.declineReason ? `: ${ref.declineReason}` : "."}
               </div>
@@ -169,7 +169,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
               </div>
             ) : null}
             {ref.completedAt ? (
-              <div className="mt-3 rounded-lg border border-success-50 bg-success-50 px-3 py-2 text-xs text-success">
+              <div className="mt-3 rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-xs text-success">
                 Concluído em {dtime(ref.completedAt)}.
               </div>
             ) : null}
@@ -239,7 +239,7 @@ export default async function ReferralPage({ params }: { params: Promise<{ id: s
         </div>
 
         {/* Trilho lateral: quem encaminhou e linha do tempo. */}
-        <div className="space-y-4">
+        <div className="stagger-cards space-y-4">
           <div className="card card-pad">
             <h2 className="text-sm font-semibold text-ink">Encaminhado por</h2>
             <p className="mt-2 text-sm text-ink">{fromDoctor?.name ?? "—"}</p>

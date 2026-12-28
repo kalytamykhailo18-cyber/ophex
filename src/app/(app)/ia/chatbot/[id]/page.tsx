@@ -61,7 +61,7 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
   const actions = chatbotActions();
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/ia/chatbot" backLabel="Voltar" title={f.name} subtitle={`Chatbot de menu · ${f.publishedVersion > 0 ? `v${f.publishedVersion} publicada` : "nunca publicado"}`}>
       </PageHeader>
 
@@ -98,14 +98,14 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
       </div>
 
       {issues.length > 0 ? (
-        <div className="mb-5 rounded-xl border border-warn-50 bg-warn-50 px-4 py-3">
+        <div className="mb-5 rounded-xl border border-warn/30 bg-warn-50 px-4 py-3">
           <p className="text-sm font-semibold text-warn">Antes de publicar, resolva:</p>
           <ul className="mt-2 space-y-1 text-sm text-warn">
             {issues.map((i, idx) => <li key={idx} className="flex items-start gap-2"><IconX className="mt-0.5 h-4 w-4 shrink-0" /><span>{i.message}</span></li>)}
           </ul>
         </div>
       ) : (
-        <div className="mb-5 rounded-xl border border-success-50 bg-success-50 px-4 py-3 text-sm text-success">Fluxo válido: todo caminho leva a uma resposta ou a um humano. Teste à direita antes de publicar.</div>
+        <div className="mb-5 rounded-xl border border-success/30 bg-success-50 px-4 py-3 text-sm text-success">Fluxo válido: todo caminho leva a uma resposta ou a um humano. Teste à direita antes de publicar.</div>
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -132,11 +132,11 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
           </form>
 
           {/* Nós */}
-          <div className="space-y-3">
+          <div className="stagger-cards space-y-3">
             <h2 className="section-title">Nós do fluxo</h2>
             {nodes.length === 0 ? <div className="empty"><p className="text-sm text-ink">Nenhum nó. Adicione o primeiro abaixo (vira o início).</p></div> : null}
             {nodes.map((n) => (
-              <div key={n.id} className={`card card-pad ${f.startNodeId === n.id ? "border-brand-100" : ""}`}>
+              <div key={n.id} className={`card card-pad transition-colors ${f.startNodeId === n.id ? "border-[1.5px] border-brand bg-brand-50/30" : ""}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={`badge ${nodeKindBadge[n.kind]}`}>{nodeKindLabel[n.kind]}</span>
@@ -201,7 +201,7 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
                               action={deleteOption}
                               fields={{ nodeId: n.id, index: String(idx) }}
                               triggerLabel={<IconX className="h-4 w-4" />}
-                              triggerClassName="text-faint hover:text-danger"
+                              triggerClassName="text-muted transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger rounded"
                               triggerProps={{ "aria-label": `Remover opção ${o.label}` }}
                               triggerTitle="Remover opção"
                               title="Remover esta opção do menu?"
@@ -263,7 +263,7 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
                     </div>
                     {v.version !== f.publishedVersion ? (
                       vIssues.length ? (
-                        <span className="shrink-0 text-xs text-amber-700" title={vIssues.map((i) => i.message).join(" ")}>Não pode reativar: {vIssues[0].message}</span>
+                        <span className="shrink-0 text-xs text-warn" title={vIssues.map((i) => i.message).join(" ")}>Não pode reativar: {vIssues[0].message}</span>
                       ) : (
                         <ConfirmSubmitButton
                           action={rollbackFlow}

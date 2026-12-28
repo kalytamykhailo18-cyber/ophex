@@ -66,7 +66,7 @@ export default function LeadForm({
           </select>
         </div>
       ) : null}
-      <p className="text-xs text-faint">Distribuição atual: {assignmentLabel}. <Link href="/configuracoes/distribuicao" className="text-brand">Alterar</Link></p>
+      <p className="text-xs text-faint">Distribuição atual: {assignmentLabel}. <Link href="/configuracoes/distribuicao" className="link">Alterar</Link></p>
       <SubmitButton className="btn btn-primary" pendingLabel="Registrando...">Registrar contato</SubmitButton>
     </form>
   );

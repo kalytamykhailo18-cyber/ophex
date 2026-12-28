@@ -45,7 +45,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
   const histHref = (itemId?: string) => `/configuracoes/estoque?clinic=${selectedId}${itemId ? `&item=${itemId}` : ""}#estoque-mov-h`;
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="stagger mx-auto max-w-5xl">
       <PageHeader Icon={IconGrid} iconColor="#ea580c" title="Estoque e materiais" subtitle="Controle os materiais da clínica, registre entradas e saídas e acompanhe o consumo dos procedimentos.">
         <div className="flex items-center gap-2">
           <a href={`/configuracoes/estoque/export?clinic=${selectedId}`} className="btn btn-sm btn-outline">Exportar CSV</a>
@@ -62,17 +62,17 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         </div>
       )}
 
-      {sp.err && <div className={`mb-4 rounded-lg p-3 text-sm ${sp.err === "negative" ? "bg-amber-50 text-amber-900" : "bg-red-50 text-red-800"}`}>{ERRORS[sp.err] ?? "Não foi possível salvar."}</div>}
+      {sp.err && <div className={`mb-4 rounded-lg p-3 text-sm ${sp.err === "negative" ? "bg-warn-50 text-warn" : "bg-danger-50 text-danger"}`}>{ERRORS[sp.err] ?? "Não foi possível salvar."}</div>}
 
       {low.length > 0 && (
-        <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        <div className="mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn">
           <strong>Estoque baixo:</strong> {low.map((i) => `${i.name} (${i.quantity}${i.unit ? " " + i.unit : ""})`).join(", ")}. Reponha ou revise o nível mínimo.
         </div>
       )}
 
       <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
         {/* Itens */}
-        <div className="space-y-3">
+        <div className="stagger-cards space-y-3">
           <h2 className="text-sm font-semibold">Itens</h2>
           {items.length === 0 ? (
             <p className="text-sm text-muted">Nenhum item ainda. Adicione ao lado.</p>
@@ -90,8 +90,8 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                 <StockMovementForm itemId={i.id} currentQty={i.quantity} unit={i.unit} />
                 {/* Editar */}
                 <details className="mt-2">
-                  <summary className="cursor-pointer text-xs text-brand">Editar item</summary>
-                  <form action={updateStockItem} className="mt-2 grid grid-cols-2 gap-2 border-t border-black/5 pt-2 text-xs">
+                  <summary className="link w-fit cursor-pointer text-xs">Editar item</summary>
+                  <form action={updateStockItem} className="anim-field mt-2 grid grid-cols-2 gap-2 border-t border-line pt-2 text-xs">
                     <input type="hidden" name="id" value={i.id} />
                     <label>Nome<input name="name" defaultValue={i.name} className="input input-xs w-full" /></label>
                     <label>Unidade<input name="unit" defaultValue={i.unit ?? ""} className="input input-xs w-full" /></label>
@@ -142,7 +142,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
               <thead><tr className="text-left text-xs text-faint"><th className="p-3 font-medium">Item</th><th className="p-3 font-medium">Tipo</th><th className="p-3 text-right font-medium">Qtd.</th><th className="p-3 text-right font-medium">Saldo</th><th className="p-3 font-medium">Motivo</th><th className="p-3 font-medium">Por</th><th className="p-3 font-medium">Quando</th></tr></thead>
               <tbody>
                 {movements.map((m) => (
-                  <tr key={m.id} className="border-t border-black/5">
+                  <tr key={m.id} className="border-t border-line">
                     <td className="p-3">{m.itemName}</td>
                     <td className="p-3">{m.kind === "consumption" ? "Consumo" : movementKindLabel(m.kind)}</td>
                     <td className={`p-3 text-right font-medium tabular-nums ${m.delta < 0 ? "text-danger" : "text-success"}`}>{deltaLabel(m.delta)}</td>

@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Spinner } from "@/components/ui/SubmitButton";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
+import { useDelayedUnmount } from "@/components/ui/useDelayedUnmount";
 
 // Diálogo de confirmação acessível para ações destrutivas ou sensíveis
 // (spec §137): nomeia o alvo e a consequência, confirma mostrando carregando,
@@ -38,6 +39,8 @@ export default function ConfirmDialog({
   const panelRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
+  // Segura o diálogo montado por um instante no fechamento p/ tocar a saída.
+  const { mounted, leaving } = useDelayedUnmount(open);
 
   // Ao abrir: guarda o foco atual e move o foco para o botão confirmar.
   // Ao fechar: devolve o foco ao elemento que abriu o diálogo.
@@ -67,13 +70,15 @@ export default function ConfirmDialog({
     return () => document.removeEventListener("keydown", onKey);
   }, [open, pending, onClose]);
 
-  if (!open || typeof document === "undefined") return null;
+  if ((!open && !mounted) || typeof document === "undefined") return null;
 
   return createPortal(
     <div
-      className="anim-backdrop fixed inset-0 z-[80] flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
+      className={`fixed inset-0 z-[80] flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4 ${
+        leaving ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"
+      }`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !pending) onClose();
+        if (e.target === e.currentTarget && !pending && !leaving) onClose();
       }}
     >
       <div
@@ -81,7 +86,10 @@ export default function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
-        className="anim-dialog w-full max-w-md rounded-t-2xl border border-line bg-surface p-5 shadow-xl sm:rounded-2xl"
+        aria-hidden={leaving || undefined}
+        className={`w-full max-w-md rounded-t-2xl border border-line bg-surface p-5 shadow-xl sm:rounded-2xl ${
+          leaving ? "anim-dialog-out" : "anim-dialog"
+        }`}
       >
         <h2 id="confirm-dialog-title" className="text-base font-semibold text-ink">{title}</h2>
         {description ? <div className="mt-2 text-sm text-muted">{description}</div> : null}

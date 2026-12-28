@@ -55,7 +55,7 @@ export default async function EquipesPage() {
   const whenLabel = (w: "business" | "after") => (w === "business" ? "horário comercial" : "fora do horário");
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader
         backHref="/configuracoes"
         backLabel="Administração"
@@ -79,7 +79,7 @@ export default async function EquipesPage() {
           <TeamForm clinics={clinicList} pool={pool} />
         </div>
       ) : (
-        <div className="grid gap-4">
+        <div className="stagger-cards grid gap-4">
           {teams.map((t) => (
             <div key={t.id} className="card card-pad">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -114,14 +114,14 @@ export default async function EquipesPage() {
 
               {routingByTeam.has(t.id) ? (
                 <div
-                  className={`mt-3 rounded-lg px-3 py-2 text-xs ${t.members.length === 0 ? "border border-warn-50 bg-warn-50 text-warn" : "bg-surface-2 text-muted"}`}
+                  className={`mt-3 rounded-lg px-3 py-2 text-xs ${t.members.length === 0 ? "border border-warn/30 bg-warn-50 text-warn" : "bg-surface-2 text-muted"}`}
                   data-team-routing={t.id}
                   data-routing-orphan={t.members.length === 0 ? "yes" : "no"}
                 >
                   {t.members.length === 0 ? (
                     <>
                       Esta equipe atende {routingByTeam.get(t.id)!.map((r) => `${r.label} (${whenLabel(r.when)})`).join(", ")}, mas não tem integrantes. As conversas caem na fila geral da empresa até você adicionar alguém. Ajuste o número em{" "}
-                      <Link href="/configuracoes/whatsapp" className="font-medium underline">Canais de WhatsApp</Link>.
+                      <Link href="/configuracoes/whatsapp" className="link-inherit">Canais de WhatsApp</Link>.
                     </>
                   ) : (
                     <>Recebe conversas de: {routingByTeam.get(t.id)!.map((r) => `${r.label} (${whenLabel(r.when)})`).join(", ")}.</>

@@ -28,8 +28,8 @@ function WindowControls({
   const def = modeByKey[mode];
 
   return (
-    <div className="rounded-lg border border-black/10 p-3">
-      <p className="mb-2 text-xs font-medium opacity-70">{label}</p>
+    <div className="rounded-lg border border-line bg-surface-2/40 p-3">
+      <p className="mb-2 text-xs font-medium text-muted">{label}</p>
       <select
         name={`${prefix}Mode`}
         value={mode}
@@ -41,7 +41,7 @@ function WindowControls({
           <option key={m.key} value={m.key}>{m.label}</option>
         ))}
       </select>
-      <p className="mt-1 text-xs opacity-55">{def?.hint}</p>
+      <p className="mt-1 text-xs text-faint">{def?.hint}</p>
 
       {def?.needsAgent && (
         <select name={`${prefix}AgentId`} required defaultValue={value.agentId ?? ""} className="input input-sm mt-2 w-full" aria-label={`Agente — ${label}`}>

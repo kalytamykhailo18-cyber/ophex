@@ -34,7 +34,7 @@ export function ExamItemForm({ examId }: { examId: string }) {
       </div>
       <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "..." : "Adicionar"}</button>
       <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Fechar</button>
-      {state?.error ? <p className="w-full rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="w-full rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
     </form>
   );
 }
@@ -96,7 +96,7 @@ export function ExamResultUpload({ examId }: { examId: string }) {
         <input type="checkbox" name="confirmIdentity" value="1" className="h-4 w-4 rounded border-line-strong" />
         Confirmo que o resultado é deste paciente
       </label>
-      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Anexando..." : "Anexar"}</button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>

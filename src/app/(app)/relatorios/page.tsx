@@ -54,7 +54,7 @@ export default async function RelatoriosPage() {
     return (
       <div>
         <PageHeader Icon={IconChart} iconColor="#4338ca" title="Relatórios" subtitle="Indicadores da clínica." />
-        <div className="card p-8 text-center text-sm opacity-70">Você ainda não tem relatórios disponíveis para o seu perfil.</div>
+        <div className="card p-8 text-center text-sm text-muted">Você ainda não tem relatórios disponíveis para o seu perfil.</div>
       </div>
     );
   }
@@ -84,7 +84,7 @@ export default async function RelatoriosPage() {
         <div>
           <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">Clínica</p>
           {user.clinicId ? (
-            <span className="text-sm">{boundClinicName ?? "Sua clínica"} <span className="opacity-50">(fixa pelo seu acesso)</span></span>
+            <span className="text-sm">{boundClinicName ?? "Sua clínica"} <span className="text-faint">(fixa pelo seu acesso)</span></span>
           ) : (
             <form action={setDefaultClinic} className="flex items-center gap-2">
               <select name="clinic" defaultValue={activeClinic ?? ""} className="input input-sm w-52">
@@ -110,7 +110,7 @@ export default async function RelatoriosPage() {
       {/* Vistos recentemente */}
       {recent.length > 0 && (
         <section className="mt-5" aria-labelledby="rel-recent-h">
-          <h2 id="rel-recent-h" className="mb-2 flex items-center gap-1.5 text-sm font-semibold"><IconClock className="h-4 w-4 opacity-60" /> Vistos recentemente</h2>
+          <h2 id="rel-recent-h" className="mb-2 flex items-center gap-1.5 text-sm font-semibold"><IconClock className="h-4 w-4 text-faint" /> Vistos recentemente</h2>
           <div className="flex flex-wrap gap-2">
             {recent.map((r) => (
               <Link key={r.key} href={href(r.href)} className="btn btn-sm btn-outline">{r.title}</Link>
@@ -126,7 +126,7 @@ export default async function RelatoriosPage() {
             <div className="mb-2 flex items-center gap-2">
               <span style={{ color: CAT_COLOR[cat.key] ?? "#4338ca" }}><IconChart className="h-4 w-4" /></span>
               <h2 id={`relcat-${cat.key}-h`} className="text-sm font-semibold">{cat.title}</h2>
-              <span className="text-xs opacity-50">{cat.hint}</span>
+              <span className="text-xs text-faint">{cat.hint}</span>
             </div>
             <div className="stagger-cards grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {reports.map((r) => <ReportTile key={r.key} r={r} href={href} pinned={(prefs.pinned ?? []).includes(r.key)} />)}
@@ -157,7 +157,7 @@ function ReportTile({
         {r.available && (
           <form action={pinned ? unpinReport : pinReport}>
             <input type="hidden" name="key" value={r.key} />
-            <SubmitButton aria-label={pinned ? "Desafixar" : "Fixar"} className={`shrink-0 rounded-lg p-1.5 transition-colors ${pinned ? "text-amber-500 hover:bg-amber-50" : "text-faint hover:bg-amber-50 hover:text-amber-500"}`}>
+            <SubmitButton aria-label={pinned ? "Desafixar" : "Fixar"} className={`shrink-0 rounded-lg p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${pinned ? "text-amber-500 hover:bg-warn-50" : "text-faint hover:bg-warn-50 hover:text-amber-500"}`}>
               <IconStar className="h-4 w-4" />
             </SubmitButton>
           </form>

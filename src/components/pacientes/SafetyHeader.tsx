@@ -58,7 +58,7 @@ export default function SafetyHeader({
   return (
     <div className="sticky top-0 z-20 -mx-1 mb-5 space-y-2 bg-surface/95 px-1 pt-1 pb-2 backdrop-blur">
       {allergyList.length > 0 ? (
-        <div className="flex items-start gap-2 rounded-xl border border-danger-50 bg-danger-50 px-4 py-2.5 text-danger">
+        <div className="flex items-start gap-2 rounded-xl border border-danger/30 bg-danger-50 px-4 py-2.5 text-danger">
           <IconHeart className="mt-0.5 h-5 w-5 shrink-0" />
           <div>
             <div className="text-sm font-bold uppercase tracking-wide">Alergias</div>
@@ -115,7 +115,7 @@ export default function SafetyHeader({
         ) : null}
 
         {patient.consentStatus === "withdrawn" ? (
-          <div className="mt-3 rounded-lg border border-warn-100 bg-warn-50 px-3 py-2 text-xs text-warn">
+          <div className="mt-3 rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-xs text-warn">
             Consentimento retirado (LGPD): mensagens ao paciente estão bloqueadas. O prontuário segue acessível à equipe clínica.
           </div>
         ) : null}

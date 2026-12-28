@@ -10,7 +10,7 @@ export default async function ImportarPage() {
   await requireCap(user, "settings.view");
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader
         title="Importar dados"
         subtitle="Traga pacientes, serviços e profissionais de uma planilha CSV. Duplicados são ignorados; você pode rodar de novo com segurança."

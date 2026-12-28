@@ -77,10 +77,10 @@ export default async function PacotesPage({
   const errMsg = err === "nome" ? "Informe um nome ou escolha um serviço." : err === "total" ? "O total de sessões deve ser pelo menos 1." : err === "esgotado" ? "Pacote sem sessões disponíveis." : null;
 
   return (
-    <div data-packages>
+    <div data-packages className="stagger">
       <PageHeader backHref={`/pacientes/${id}`} backLabel="Voltar ao contato" title="Pacotes de sessões" subtitle={patient.name} />
 
-      {errMsg ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
+      {errMsg ? <p className="anim-field mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
 
       {/* Novo pacote */}
       <div className="card card-pad mb-5" data-package-new>
@@ -114,7 +114,7 @@ export default async function PacotesPage({
       {pkgs.length === 0 ? (
         <div className="card card-pad text-sm text-muted">Nenhum pacote para este paciente.</div>
       ) : (
-        <div className="space-y-4">
+        <div className="stagger-cards space-y-4">
           {pkgs.map((p) => {
             const remaining = Math.max(0, p.total - p.used);
             const pctUsed = p.total > 0 ? Math.round((p.used / p.total) * 100) : 0;
@@ -134,7 +134,7 @@ export default async function PacotesPage({
                     <span className="text-muted">Sessões</span>
                     <span className="tabular-nums" data-package-count><span className="font-semibold text-ink">{p.used}</span> / {p.total} usadas · <span data-package-remaining>{remaining}</span> restantes</span>
                   </div>
-                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-black/5"><div className="h-full rounded-full bg-brand" style={{ width: `${pctUsed}%` }} /></div>
+                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="bar-grow h-full rounded-full bg-brand" style={{ width: `${pctUsed}%` }} /></div>
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">

@@ -39,7 +39,7 @@ export default async function PapeisPage() {
   const grantable = grantableCapabilities(user) as string[];
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Papéis e permissões" subtitle="Defina exatamente o que cada pessoa pode acessar.">
       </PageHeader>
 
@@ -54,7 +54,7 @@ export default async function PapeisPage() {
             sem depender dos cargos padrão.
           </p>
         ) : (
-          <div className="grid gap-3">
+          <div className="stagger-cards grid gap-3">
             {custom.map((r) => (
               <RoleCard
                 key={r.id}
@@ -77,7 +77,7 @@ export default async function PapeisPage() {
           Cargos internos do sistema, usados quando a pessoa não tem um papel personalizado. Servem de
           referência e não podem ser editados.
         </p>
-        <div className="grid gap-3">
+        <div className="stagger-cards grid gap-3">
           {BUILTIN.map((b) => {
             const caps = defaultCapabilitiesFor(b.role);
             return (

@@ -197,10 +197,10 @@ export default function EncounterEditor({ id, initial, previous }: EncounterEdit
       </div>
 
       {signState?.error ? (
-        <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{signState.error}</p>
+        <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{signState.error}</p>
       ) : null}
       {saveState?.error ? (
-        <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{saveState.error}</p>
+        <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{saveState.error}</p>
       ) : null}
 
       <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-4 py-3">

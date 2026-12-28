@@ -5,11 +5,11 @@ import { dryRunAutomation } from "@/lib/actions/automations";
 import { SCENARIOS, type DryRunResult, type StepResult } from "@/lib/automation-builder";
 
 const STATUS_STYLE: Record<StepResult["status"], string> = {
-  run: "text-emerald-700",
-  skipped: "text-zinc-500",
-  held: "text-amber-700",
-  blocked: "text-red-700",
-  exit: "text-indigo-700",
+  run: "text-success",
+  skipped: "text-muted",
+  held: "text-warn",
+  blocked: "text-danger",
+  exit: "text-accent",
 };
 const STATUS_WORD: Record<StepResult["status"], string> = {
   run: "faria",
@@ -35,7 +35,7 @@ export default function AutomationTester({ id }: { id: string }) {
   return (
     <div className="card p-4">
       <h2 className="text-sm font-medium">Testar (sem executar)</h2>
-      <p className="mt-1 text-xs opacity-60">Veja o que cada passo faria num cenário. Nada real é enviado.</p>
+      <p className="mt-1 text-xs text-muted">Veja o que cada passo faria num cenário. Nada real é enviado.</p>
 
       <div className="mt-3 space-y-1.5">
         {SCENARIOS.map((s) => (
@@ -44,7 +44,7 @@ export default function AutomationTester({ id }: { id: string }) {
             type="button"
             onClick={() => run(s.key)}
             disabled={pending}
-            className={`block w-full rounded-lg border px-3 py-2 text-left text-sm transition ${scenario === s.key ? "border-brand-200 bg-brand-50" : "border-black/10 hover:border-brand-100"}`}
+            className={`block w-full rounded-lg border px-3 py-2 text-left text-sm shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-wait ${scenario === s.key ? "border-[1.5px] border-brand bg-brand-50" : "border-line bg-surface hover:border-brand hover:bg-brand-50/40"}`}
           >
             {s.label}
           </button>
@@ -52,7 +52,7 @@ export default function AutomationTester({ id }: { id: string }) {
       </div>
 
       <div aria-live="polite">
-        {pending && <p className="mt-3 text-xs opacity-60">Simulando…</p>}
+        {pending && <p className="mt-3 text-xs text-muted">Simulando…</p>}
 
         {result && !pending && (
           <div className="mt-4">
@@ -60,15 +60,15 @@ export default function AutomationTester({ id }: { id: string }) {
             {result.steps.map((st, i) => (
               <li key={i} className="text-sm">
                 <span className="flex items-center gap-2">
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black/5 text-xs">{i + 1}</span>
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface-2 text-xs">{i + 1}</span>
                   <span className="font-medium">{st.label}</span>
                   <span className={`text-xs ${STATUS_STYLE[st.status]}`}>· {STATUS_WORD[st.status]}</span>
                 </span>
-                <span className="mt-0.5 block pl-7 text-xs opacity-70">{st.note}</span>
+                <span className="mt-0.5 block pl-7 text-xs text-faint">{st.note}</span>
               </li>
             ))}
           </ol>
-          <p className="mt-3 rounded-lg bg-black/[0.03] p-2 text-xs opacity-80">{result.summary}</p>
+          <p className="mt-3 rounded-lg bg-surface-2 p-2 text-xs text-muted">{result.summary}</p>
           </div>
         )}
       </div>

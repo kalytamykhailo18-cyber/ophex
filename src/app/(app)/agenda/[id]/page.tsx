@@ -159,7 +159,7 @@ export default async function AppointmentDetailPage({
   const apptFieldDefs = await listFieldDefs(user, { activeOnly: true, entity: "appointment" });
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader
         backHref="/agenda"
         backLabel="Voltar à agenda"
@@ -173,15 +173,15 @@ export default async function AppointmentDetailPage({
       </div>
 
       {a.status === "canceled" && a.canceledReason ? (
-        <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">Cancelada: {a.canceledReason}</p>
+        <p className="anim-field mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">Cancelada: {a.canceledReason}</p>
       ) : null}
 
       {a.patientNotes ? (
-        <p className="mb-4 rounded-lg bg-warn-50 px-3 py-2 text-sm text-warn">Observações do paciente: {a.patientNotes}</p>
+        <p className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-sm text-warn">Observações do paciente: {a.patientNotes}</p>
       ) : null}
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-5">
+        <div className="stagger-cards lg:col-span-2 space-y-5">
           {/* Core details */}
           <div className="card card-pad">
             <h2 className="section-title mb-3">Detalhes</h2>
@@ -302,7 +302,7 @@ export default async function AppointmentDetailPage({
           ) : null}
         </div>
 
-        <div className="space-y-5">
+        <div className="stagger-cards space-y-5">
           {/* Linked charge */}
           <div className="card card-pad">
             <h2 className="section-title mb-3">Cobrança vinculada</h2>
@@ -312,10 +312,10 @@ export default async function AppointmentDetailPage({
               <ul className="space-y-2">
                 {charges.map((c) => (
                   <li key={c.id}>
-                    <Link href={`/financeiro/${c.id}`} className="block rounded-lg bg-surface-2 px-3 py-2 text-sm transition-colors hover:bg-black/[0.04]" data-charge-link={c.id}>
+                    <Link href={`/financeiro/${c.id}`} className="group block rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm shadow-sm transition-colors hover:border-brand hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand" data-charge-link={c.id}>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-ink">{c.description}</span>
-                        <span className="flex items-center gap-1 font-semibold text-ink">{brl(c.amountCents)} <IconArrowRight className="h-4 w-4 text-faint" /></span>
+                        <span className="flex items-center gap-1 font-semibold text-ink">{brl(c.amountCents)} <IconArrowRight className="h-4 w-4 text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-brand" /></span>
                       </div>
                       <div className="mt-0.5 text-xs text-muted">
                         {paymentStatusLabel[c.status] ?? c.status}{c.dueDate ? ` · vence ${c.dueDate.split("-").reverse().join("/")}` : ""}
@@ -346,7 +346,7 @@ export default async function AppointmentDetailPage({
           {/* Reminders (honest Phase 5 pointer) */}
           <div className="card card-pad">
             <h2 className="section-title mb-2">Lembretes</h2>
-            <p className="text-sm text-muted">Os lembretes automáticos (ex.: 24h e 2h antes) são configurados em <Link href="/automacoes" className="text-brand hover:underline">Automações</Link>. O disparo e o resultado de entrega entram com o motor de lembretes (Fase 5).</p>
+            <p className="text-sm text-muted">Os lembretes automáticos (ex.: 24h e 2h antes) são configurados em <Link href="/automacoes" className="link">Automações</Link>. O disparo e o resultado de entrega entram com o motor de lembretes (Fase 5).</p>
           </div>
         </div>
       </div>

@@ -72,12 +72,12 @@ export default async function GuiasPage({ searchParams }: { searchParams: Promis
   const filterHref = (s: GuideStatus | null) => `/financeiro/guias${s ? `?status=${s}` : ""}`;
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader Icon={IconWallet} iconColor="#0e7490" title="Guias de convênio" subtitle="Guias TISS geradas a partir das consultas em convênio.">
         <Link href="/financeiro" className="btn btn-outline">Voltar ao financeiro</Link>
       </PageHeader>
 
-      <div className="mb-3 grid gap-3 sm:grid-cols-3">
+      <div className="stagger-cards mb-3 grid gap-3 sm:grid-cols-3">
         <Link href={filterHref(activeStatus === "draft" ? null : "draft")} aria-current={activeStatus === "draft" ? "true" : undefined} className={`card card-pad card-hover ${activeStatus === "draft" ? "ring-2 ring-brand" : ""}`} data-guide-tile="draft">
           <p className="text-xs text-faint">Rascunhos</p><p className="text-xl font-semibold text-ink">{draftCount}</p>
         </Link>
@@ -125,7 +125,7 @@ export default async function GuiasPage({ searchParams }: { searchParams: Promis
               {rows.map((r) => (
                 <tr key={r.id} className="group border-b border-line transition-colors last:border-0 hover:bg-brand-50" data-guide-row data-guide-status={r.status}>
                   <td className="px-4 py-3">
-                    <Link href={`/financeiro/guias/${r.id}`} className="font-semibold text-brand underline decoration-brand/30 decoration-1 underline-offset-2 transition-colors group-hover:decoration-brand">{r.number}</Link>
+                    <Link href={`/financeiro/guias/${r.id}`} className="link font-semibold group-hover:decoration-brand">{r.number}</Link>
                   </td>
                   <td className="px-4 py-3 text-ink">{r.patientName ?? "—"}</td>
                   <td className="px-4 py-3 text-muted">{[r.insurerName, r.planName].filter(Boolean).join(" · ") || "—"}</td>

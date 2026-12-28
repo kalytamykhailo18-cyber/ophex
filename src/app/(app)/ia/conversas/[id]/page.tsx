@@ -69,7 +69,7 @@ export default async function ConversaDetailPage({ params }: { params: Promise<{
   }
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="mx-auto max-w-4xl stagger">
       <PageHeader
         backHref="/ia/conversas"
         backLabel="Voltar"
@@ -86,7 +86,7 @@ export default async function ConversaDetailPage({ params }: { params: Promise<{
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* Transcrito anotado */}
-        <div className="space-y-3 lg:col-span-2">
+        <div className="stagger-cards space-y-3 lg:col-span-2">
           {turns.map((t) => {
             const a = t.annotation;
             const isAgent = t.role === "agent";
@@ -124,7 +124,7 @@ export default async function ConversaDetailPage({ params }: { params: Promise<{
         </div>
 
         {/* Ações corretivas */}
-        <div className="space-y-4">
+        <div className="stagger-cards space-y-4">
           {/* Encaminhamento para humano: motivo + atalho para o thread do inbox.
               O dado existe (handoffReason + waConversationId), mas sem isto o
               revisor não vê por que a IA passou o caso nem o que o atendente
@@ -185,7 +185,7 @@ export default async function ConversaDetailPage({ params }: { params: Promise<{
                         <Link href={`/ia/conhecimento/${kbEntry.collectionId}`} className="link">Ver em {kbEntry.collectionName}</Link>.
                       </p>
                     ) : (
-                      <div className="rounded-lg border border-warn-50 bg-warn-50 px-3 py-2 text-xs text-warn" data-kb-needs-index>
+                      <div className="rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-xs text-warn" data-kb-needs-index>
                         <p className="font-medium">A entrada ainda não está ativa.</p>
                         <p className="mt-0.5">
                           {kbEntry.needsConsent

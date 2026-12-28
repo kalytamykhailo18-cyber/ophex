@@ -44,12 +44,12 @@ export default function SandboxChat({ agentId }: { agentId: string }) {
     <div className="flex h-full flex-col">
       <div className="mb-2 flex items-center justify-between">
         <span className="text-xs font-semibold text-ink">Teste (sem efeito real)</span>
-        {msgs.length > 0 ? <button type="button" onClick={() => setMsgs([])} className="text-xs text-faint hover:text-ink">Limpar</button> : null}
+        {msgs.length > 0 ? <button type="button" onClick={() => setMsgs([])} className="rounded text-xs text-faint underline decoration-line decoration-1 underline-offset-2 transition-colors hover:text-ink hover:decoration-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">Limpar</button> : null}
       </div>
 
       <div className="mb-2 flex flex-wrap gap-1">
         {PRESETS.map((p) => (
-          <button key={p} type="button" onClick={() => send(p)} className="rounded-full border border-line px-2 py-1 text-[11px] text-muted hover:bg-surface-2">{p}</button>
+          <button key={p} type="button" onClick={() => send(p)} className="rounded-full border border-line px-2 py-1 text-[11px] text-muted transition-colors hover:border-brand hover:bg-brand-50/40 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">{p}</button>
         ))}
       </div>
 

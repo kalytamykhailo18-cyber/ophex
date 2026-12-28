@@ -117,7 +117,7 @@ export default async function ConversasPage({
   const periodPhrase = period === "prev" ? "no mês passado" : period === "7d" ? "nos últimos 7 dias" : "no mês";
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader
         backHref="/ia"
         backLabel="Inteligência"
@@ -157,7 +157,7 @@ export default async function ConversasPage({
       ) : (
         <div className="space-y-6">
           {/* Visão agregada */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="stagger-cards grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="card p-4">
               <p className="text-sm text-muted" data-agg-count-label>Conversas {periodPhrase}</p>
               <p className="mt-1 text-2xl font-semibold">{all.length}</p>
@@ -176,7 +176,7 @@ export default async function ConversasPage({
 
           <div className="card p-5">
             <h2 className="font-medium" data-agg-outcomes-label>Desfechos {periodPhrase}</h2>
-            <ul className="mt-3 space-y-2">
+            <ul className="stagger-cards mt-3 space-y-2">
               {counts.map((c) => (
                 <li key={c.outcome}>
                   <div className="flex items-center justify-between text-sm">
@@ -253,7 +253,7 @@ export default async function ConversasPage({
               <span className="text-xs text-faint" data-conversas-range>{rangeFrom}–{rangeTo} de {list.length}</span>
             </div>
           ) : null}
-          <div className="card divide-y divide-line" data-conversas-list>
+          <div className="stagger-cards card divide-y divide-line" data-conversas-list>
             {list.length === 0 ? (
               <p className="p-6 text-center text-sm text-faint">Nenhuma conversa com esses filtros.</p>
             ) : (
@@ -264,7 +264,7 @@ export default async function ConversasPage({
                   className="group flex items-center gap-3 p-4 transition-colors hover:bg-brand-50 focus-visible:bg-brand-50 focus-visible:outline-none"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-brand underline decoration-brand/30 decoration-1 underline-offset-2 transition-colors group-hover:decoration-brand">
+                    <p className="truncate link group-hover:decoration-brand">
                       {c.contactName}
                       {c.flagged && <span className="badge badge-danger ml-2 align-middle">Sinalizada</span>}
                     </p>

@@ -30,15 +30,15 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
   const templates = await listTemplates(user);
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="stagger mx-auto max-w-4xl">
       <PageHeader backHref="/configuracoes/whatsapp" backLabel="WhatsApp oficial" title="Modelos de mensagem" subtitle="Modelos aprovados pela Meta reabrem conversas fora da janela de 24h. Use variáveis como {{1}}, {{2}} para nome, data etc.">
         <Link href="/configuracoes/whatsapp" className="btn btn-sm btn-ghost">Números</Link>
       </PageHeader>
 
-      {sp.err ? <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{ERRORS[sp.err] ?? "Não foi possível salvar."}</div> : null}
+      {sp.err ? <div className="mb-4 rounded-lg bg-danger-50 p-3 text-sm text-danger">{ERRORS[sp.err] ?? "Não foi possível salvar."}</div> : null}
       {sp.ok ? <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Alteração salva.</div> : null}
 
-      <div className="space-y-3" data-templates>
+      <div className="stagger-cards space-y-3" data-templates>
         {templates.length === 0 ? (
           <div className="card p-6 text-sm text-muted">Nenhum modelo ainda. Crie o primeiro no formulário abaixo.</div>
         ) : (

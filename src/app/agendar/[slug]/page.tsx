@@ -24,7 +24,7 @@ export default async function PublicBookingPage({ params }: { params: Promise<{ 
   const brand = clinic.brandColor || "#22385D";
 
   return (
-    <main className="mx-auto min-h-screen max-w-md p-4 sm:p-6">
+    <main className="stagger mx-auto min-h-screen max-w-md p-4 sm:p-6">
       <header className="mb-5 rounded-2xl p-5 text-white" style={{ backgroundColor: brand }}>
         <div className="flex items-center gap-3">
           {clinic.logoUrl ? (

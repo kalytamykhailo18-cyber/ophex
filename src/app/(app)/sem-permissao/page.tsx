@@ -10,7 +10,7 @@ export default async function SemPermissaoPage() {
   await requireUser();
 
   return (
-    <div className="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center text-center">
+    <div className="stagger mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center text-center">
       <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-warn-50 text-warn">
         <svg viewBox="0 0 24 24" fill="none" className="h-7 w-7" aria-hidden="true">
           <rect x="5" y="11" width="14" height="9" rx="2" stroke="currentColor" strokeWidth="1.7" />

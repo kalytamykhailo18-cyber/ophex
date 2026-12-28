@@ -66,14 +66,14 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
   const [announcements, flags, tenants] = await Promise.all([listAnnouncements(), listFeatureFlags(), listTenants()]);
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="stagger mx-auto max-w-5xl">
       <div className="mb-5">
         <h1 className="text-lg font-semibold text-ink">Anúncios e flags</h1>
         <p className="text-sm text-muted">Comunique mudanças aos inquilinos e libere recursos em etapas. Anúncios respeitam o plano e o papel; flags ligam para um grupo e têm kill-switch para reverter na hora.</p>
       </div>
 
-      {sp.saved && SAVED_MSG[sp.saved] && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">{SAVED_MSG[sp.saved]}</div>}
-      {sp.err && ERR_MSG[sp.err] && <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{ERR_MSG[sp.err]}</div>}
+      {sp.saved && SAVED_MSG[sp.saved] && <div className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 p-3 text-sm text-success">{SAVED_MSG[sp.saved]}</div>}
+      {sp.err && ERR_MSG[sp.err] && <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">{ERR_MSG[sp.err]}</div>}
 
       {/* ---- Anúncios ---- */}
       <section className="card card-pad" data-announcements>
@@ -115,7 +115,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
         {announcements.length === 0 ? (
           <p className="text-sm text-muted" data-no-ann>Nenhum anúncio ainda.</p>
         ) : (
-          <ul className="space-y-3" data-ann-list>
+          <ul className="stagger-cards space-y-3" data-ann-list>
             {announcements.map((a) => {
               const st = annStatus(a);
               return (
@@ -159,7 +159,7 @@ export default async function LancamentosPage({ searchParams }: { searchParams: 
         {flags.length === 0 ? (
           <p className="text-sm text-muted" data-no-flags>Nenhuma flag criada ainda.</p>
         ) : (
-          <ul className="space-y-4" data-flag-list>
+          <ul className="stagger-cards space-y-4" data-flag-list>
             {flags.map((f) => (
               <li key={f.id} className="rounded-lg border border-line p-3" data-flag={f.key}>
                 <div className="flex flex-wrap items-center justify-between gap-2">

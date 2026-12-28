@@ -82,10 +82,10 @@ export default async function OdontogramaPage({
   );
 
   return (
-    <div data-odontograma>
+    <div data-odontograma className="stagger">
       <PageHeader backHref={`/pacientes/${id}/prontuario`} backLabel="Voltar ao prontuário" title="Odontograma" subtitle={patient.name} />
 
-      {errMsg ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
+      {errMsg ? <p className="anim-field mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
 
       {/* Legenda */}
       <div className="card card-pad mb-4">
@@ -112,7 +112,7 @@ export default async function OdontogramaPage({
 
       {/* Dente selecionado: evolução + registro */}
       {selected ? (
-        <div className="card card-pad" data-tooth-detail data-selected-tooth={selected}>
+        <div className="anim-field card card-pad" data-tooth-detail data-selected-tooth={selected}>
           <h2 className="section-title mb-1">Dente {selected}</h2>
           <p className="mb-3 text-xs text-faint">Estado atual: <span className="text-ink" data-tooth-current>{current.get(selected) ? conditionLabel[current.get(selected)!] : "sem registro"}</span></p>
 
@@ -144,7 +144,7 @@ export default async function OdontogramaPage({
           {selectedHistory.length === 0 ? (
             <p className="text-sm text-muted">Nenhum registro para este dente.</p>
           ) : (
-            <ul className="space-y-2" data-tooth-history>
+            <ul className="stagger-cards space-y-2" data-tooth-history>
               {selectedHistory.map((e) => (
                 <li key={e.id} className="rounded-lg border border-line p-3 text-sm" data-tooth-history-item>
                   <div className="flex items-center justify-between gap-2">

@@ -53,12 +53,12 @@ export default function RecordSummaryButton({ patientId }: { patientId: string }
         <div id={panelId} data-record-summary-panel aria-live="polite" className="anim-pop origin-top mt-3 rounded-xl border border-accent/30 bg-accent-50 p-3 text-sm">
           <div className="mb-1 flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-accent">Resumo do prontuário (IA · apoio)</span>
-            <button type="button" onClick={() => setOpen(false)} className="text-xs text-muted hover:text-ink no-print">Fechar</button>
+            <button type="button" onClick={() => setOpen(false)} className="no-print rounded text-xs text-muted underline decoration-line decoration-1 underline-offset-2 transition-colors hover:text-ink hover:decoration-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">Fechar</button>
           </div>
           {pending ? (
             <p className="text-xs text-muted">Gerando o resumo…</p>
           ) : err ? (
-            <p className="rounded-lg bg-danger-50 px-3 py-2 text-xs text-danger" role="alert">
+            <p className="rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-xs text-danger" role="alert">
               {err}{" "}
               <button type="button" onClick={run} className="ml-1 font-medium underline">Tentar de novo</button>
             </p>

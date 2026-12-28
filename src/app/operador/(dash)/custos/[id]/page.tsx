@@ -25,8 +25,8 @@ export default async function TenantCostPage({ params }: { params: Promise<{ id:
   ];
 
   return (
-    <div className="mx-auto max-w-xl">
-      <BackButton fallbackHref="/operador/custos" label="Uso e custo" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+    <div className="stagger mx-auto max-w-xl">
+      <BackButton fallbackHref="/operador/custos" label="Uso e custo" className="link inline-flex items-center gap-1 text-sm font-medium" />
 
       <div className="mt-3 flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -36,7 +36,7 @@ export default async function TenantCostPage({ params }: { params: Promise<{ id:
         <span className={`badge ${MARGIN_FLAG_BADGE[t.flag]}`} data-flag={t.flag}>{MARGIN_FLAG_LABEL[t.flag]}</span>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="stagger-cards mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Tile label="Receita" value={brl(t.revenueCents)} />
         <Tile label="Custo" value={brl(t.cost.totalCents)} />
         <Tile label="Margem" value={brl(t.marginCents)} danger={t.marginCents < 0} />
@@ -59,12 +59,12 @@ export default async function TenantCostPage({ params }: { params: Promise<{ id:
       </section>
 
       {t.flag === "loss" && (
-        <div className="mt-4 rounded-lg border border-danger-100 bg-danger-50/50 p-3 text-sm text-danger" data-loss-note>
+        <div className="anim-field mt-4 rounded-lg border border-danger/30 bg-danger-50/50 p-3 text-sm text-danger" data-loss-note>
           Este inquilino custa mais do que paga. Vale uma conversa de upgrade ou um ajuste de limite, em vez de absorver o prejuízo.
         </div>
       )}
       {t.flag === "idle" && (
-        <div className="mt-4 rounded-lg bg-surface-2 p-3 text-sm text-muted" data-idle-note>
+        <div className="anim-field mt-4 rounded-lg border border-line bg-surface-2 p-3 text-sm text-muted" data-idle-note>
           Ainda não está pagando (teste, suspenso ou cancelado). O custo é esperado nesta fase e não conta como prejuízo.
         </div>
       )}

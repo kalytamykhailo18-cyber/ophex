@@ -286,7 +286,7 @@ function TodayAgenda({ todayList, nextId, multiUnit }: { todayList: { id: string
             const isNext = a.id === nextId;
             return (
               <li key={a.id} className={`group flex items-center gap-3 px-5 py-3 transition-colors hover:bg-surface-2 ${isNext ? "bg-brand-50/40" : ""}`}>
-                <Link href={`/pacientes/${a.patientId}`} aria-label={`Abrir ficha de ${a.patientName}`} className="flex min-w-0 flex-1 items-center gap-3">
+                <Link href={`/pacientes/${a.patientId}`} aria-label={`Abrir ficha de ${a.patientName}`} className="flex min-w-0 flex-1 items-center gap-3 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                   <div className="flex w-12 shrink-0 flex-col items-center">
                     <span className="text-sm font-bold leading-tight text-ink">{hhmm(a.startsAt)}</span>
                     {a.endsAt ? <span className="text-[11px] leading-tight text-faint">{hhmm(a.endsAt)}</span> : null}
@@ -357,7 +357,7 @@ function ClinicalAlertsTile({ count, critical }: { count: number; critical: numb
   return (
     <Link
       href="/alertas"
-      className={`group flex items-center justify-between gap-3 rounded-xl border px-4 py-3 shadow-[var(--shadow-card)] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-[var(--shadow-lift)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas active:translate-y-0 ${critical > 0 ? "border-danger-50 bg-danger-50 focus-visible:ring-danger" : "border-warn-50 bg-warn-50 focus-visible:ring-warn"}`}
+      className={`group flex items-center justify-between gap-3 rounded-xl border px-4 py-3 shadow-[var(--shadow-card)] transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-[var(--shadow-lift)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas active:translate-y-0 ${critical > 0 ? "border-danger/30 bg-danger-50 focus-visible:ring-danger" : "border-warn/30 bg-warn-50 focus-visible:ring-warn"}`}
     >
       <span className="flex items-center gap-2 text-sm">
         <IconActivity className={`h-5 w-5 transition-transform duration-200 group-hover:scale-110 ${critical > 0 ? "text-danger" : "text-warn"}`} />

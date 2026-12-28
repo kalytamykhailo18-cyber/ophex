@@ -38,13 +38,13 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
   const history = selected ? await getConsentHistory(user, selected.id) : [];
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="stagger mx-auto max-w-3xl">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="LGPD e dados do titular" subtitle="Consentimento, exportação, anonimização e retenção dos dados de saúde." />
 
-      {sp.saved === "retencao" && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Retenção salva.</div>}
-      {sp.saved === "consent" && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Consentimento atualizado.</div>}
-      {sp.saved === "anon" && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Titular anonimizado. Os dados pessoais foram removidos.</div>}
-      {sp.err === "confirm" && <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Digite {ANONYMIZE_CONFIRM_WORD} para confirmar a anonimização.</div>}
+      {sp.saved === "retencao" && <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Retenção salva.</div>}
+      {sp.saved === "consent" && <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Consentimento atualizado.</div>}
+      {sp.saved === "anon" && <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Titular anonimizado. Os dados pessoais foram removidos.</div>}
+      {sp.err === "confirm" && <div className="mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn">Digite {ANONYMIZE_CONFIRM_WORD} para confirmar a anonimização.</div>}
       {sp.err === "jaanon" && <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Este titular já estava anonimizado.</div>}
 
       {!manage && (
@@ -71,7 +71,7 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
               <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line">
                 {results.map((r) => (
                   <li key={r.id} data-patient={r.id}>
-                    <Link href={`/configuracoes/lgpd?q=${encodeURIComponent(q)}&p=${r.id}`} className="flex items-center justify-between gap-3 p-2.5 text-sm hover:bg-surface-2">
+                    <Link href={`/configuracoes/lgpd?q=${encodeURIComponent(q)}&p=${r.id}`} className="flex items-center justify-between gap-3 p-2.5 text-sm transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                       <span className="min-w-0">
                         <span className="block truncate font-medium text-ink">{r.name}</span>
                         <span className="block text-xs text-faint">{r.clinicName}{r.phone ? ` · ${formatPhone(r.phone)}` : ""}</span>
@@ -154,7 +154,7 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
 
             {/* Anonimização */}
             {manage && selected.lgpdStatus !== "anonymized" && (
-              <form action={anonymizePatient} className="rounded-lg border border-danger-100 bg-danger-50/40 p-3" data-anon-form>
+              <form action={anonymizePatient} className="anim-field rounded-lg border border-danger/30 bg-danger-50/40 p-3" data-anon-form>
                 <input type="hidden" name="id" value={selected.id} />
                 <div className="text-sm font-semibold text-danger">Pedido de exclusão / anonimização</div>
                 <div className="mt-2 grid gap-3 sm:grid-cols-2">

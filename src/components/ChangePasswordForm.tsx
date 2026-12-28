@@ -59,7 +59,7 @@ function PasswordField({
           onClick={() => setShow((s) => !s)}
           aria-label={show ? "Ocultar senha" : "Mostrar senha"}
           aria-pressed={show}
-          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-faint hover:text-muted"
+          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-faint transition-colors hover:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
         >
           <EyeIcon off={show} />
         </button>
@@ -118,7 +118,7 @@ export default function ChangePasswordForm() {
       <p id="pwd-next-hint" className="text-[11px] text-faint">Use ao menos 8 caracteres. A nova senha deve ser diferente da atual.</p>
 
       {state?.error ? (
-        <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>
+        <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>
       ) : null}
       {state?.ok ? (
         <p className="flex items-center gap-1.5 rounded-lg bg-success-50 px-3 py-2 text-sm text-success">

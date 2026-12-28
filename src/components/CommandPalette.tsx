@@ -7,6 +7,7 @@ import { searchContacts } from "@/lib/actions/patients";
 import { IconSearch, IconUsers, IconArrowRight, IconPlus, IconClock } from "@/components/icons";
 import { Spinner } from "@/components/ui/SubmitButton";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
+import { useDelayedUnmount } from "@/components/ui/useDelayedUnmount";
 import { RECENT_PATIENTS_KEY } from "@/components/pacientes/RecentPatientTracker";
 
 // Paleta de comandos (⌘K / Ctrl+K): de qualquer tela, o usuário salta para uma
@@ -77,6 +78,7 @@ export default function CommandPalette({ allowedCaps, role }: { allowedCaps: str
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [recents, setRecents] = useState<Recent[]>([]);
   const [active, setActive] = useState(0);
+  const { mounted, leaving } = useDelayedUnmount(open);
   const [pending, startTransition] = useTransition();
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -200,13 +202,15 @@ export default function CommandPalette({ allowedCaps, role }: { allowedCaps: str
     }
   }
 
-  if (!open || typeof document === "undefined") return null;
+  if ((!open && !mounted) || typeof document === "undefined") return null;
 
   return createPortal(
     <div
-      className="anim-backdrop fixed inset-0 z-[90] flex items-start justify-center bg-black/40 p-4 pt-[12vh]"
+      className={`fixed inset-0 z-[90] flex items-start justify-center bg-black/40 p-4 pt-[12vh] ${
+        leaving ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"
+      }`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) setOpen(false);
+        if (e.target === e.currentTarget && !leaving) setOpen(false);
       }}
     >
       <div
@@ -214,7 +218,10 @@ export default function CommandPalette({ allowedCaps, role }: { allowedCaps: str
         role="dialog"
         aria-modal="true"
         aria-label="Busca e comandos"
-        className="anim-dialog w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-surface shadow-xl"
+        aria-hidden={leaving || undefined}
+        className={`w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-surface shadow-xl ${
+          leaving ? "anim-dialog-out" : "anim-dialog"
+        }`}
       >
         <div className="flex items-center gap-2 border-b border-line px-4">
           <IconSearch className="h-4 w-4 shrink-0 text-faint" />

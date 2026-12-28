@@ -88,29 +88,29 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
   const hasShortfall = materials.some((m) => m.shortfall);
 
   const backLink = (
-    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="link inline-flex items-center gap-1 text-sm font-medium" />
   );
 
   return (
-    <div>
+    <div className="stagger">
       {backLink}
       <div className="mt-3">
         <SafetyHeader patient={patient} right={<span className="badge badge-muted">{proc.name}</span>} />
       </div>
 
       {proc.requiresConsent && !proc.consentAttached ? (
-        <div className="mb-4 rounded-xl border border-warn-50 bg-warn-50 px-4 py-2.5 text-sm text-warn">
+        <div className="anim-field mb-4 rounded-xl border border-warn/30 bg-warn-50 px-4 py-2.5 text-sm text-warn">
           Procedimento exige termo de consentimento — ainda não anexado. Registre o termo abaixo.
         </div>
       ) : null}
       {hasShortfall ? (
-        <div className="mb-4 rounded-xl border border-warn-50 bg-warn-50 px-4 py-2.5 text-sm text-warn">
+        <div className="anim-field mb-4 rounded-xl border border-warn/30 bg-warn-50 px-4 py-2.5 text-sm text-warn">
           Houve consumo de material acima do estoque disponível. Sinalizado para a gestão repor e conferir.
         </div>
       ) : null}
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-4">
+        <div className="stagger-cards lg:col-span-2 space-y-4">
           {/* Documento do procedimento */}
           <div className="card card-pad">
             <div className="flex items-center justify-between gap-2">
@@ -126,7 +126,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
               <div className="flex justify-between gap-2"><dt className="text-faint">Realizado por</dt><dd className="text-ink">{performerName}</dd></div>
             </dl>
             {proc.encounterId ? (
-              <Link href={`/pacientes/${id}/prontuario/atendimento/${proc.encounterId}`} className="mt-2 inline-block text-xs text-brand hover:underline">Ver atendimento de origem</Link>
+              <Link href={`/pacientes/${id}/prontuario/atendimento/${proc.encounterId}`} className="mt-2 inline-block link text-xs">Ver atendimento de origem</Link>
             ) : null}
           </div>
 
@@ -193,7 +193,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
         </div>
 
         {/* Trilho: situação e cobrança */}
-        <div className="space-y-4">
+        <div className="stagger-cards space-y-4">
           <div className="card card-pad">
             <h2 className="text-sm font-semibold text-ink">Situação</h2>
             <dl className="mt-2 space-y-1.5 text-sm">
@@ -207,7 +207,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
             {charge ? (
               <div className="text-sm">
                 <p className="text-ink">R$ {(charge.amountCents / 100).toFixed(2)} · <span className="text-muted">{chargeLabel[charge.status] ?? charge.status}</span></p>
-                <Link href="/financeiro" className="mt-1 inline-block text-xs text-brand hover:underline">Abrir no financeiro</Link>
+                <Link href="/financeiro" className="mt-1 inline-block link text-xs">Abrir no financeiro</Link>
               </div>
             ) : (
               <>

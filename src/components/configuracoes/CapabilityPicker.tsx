@@ -19,14 +19,14 @@ export default function CapabilityPicker({ selected, allowed }: { selected: stri
         {visible.map((c) => (
           <label
             key={c}
-            className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line p-3 hover:bg-surface-2"
+            className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line p-3 transition-colors hover:bg-surface-2 has-[:checked]:border-[1.5px] has-[:checked]:border-brand has-[:checked]:bg-brand-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-brand"
           >
             <input
               type="checkbox"
               name="cap"
               value={c}
               defaultChecked={set.has(c)}
-              className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
+              className="mt-0.5 h-4 w-4 accent-brand"
             />
             <span className="min-w-0">
               <span className="block text-sm font-medium text-ink">{CAPABILITY_LABELS[c].title}</span>

@@ -28,11 +28,15 @@ function EventRows({ resolved }: { resolved: Resolved }) {
                 <div className="font-medium text-ink">{event.label}{critical ? <span className="badge badge-muted ml-2">crítico</span> : null}</div>
                 <div className="text-xs text-faint">{event.desc}</div>
               </td>
-              <td className="p-2.5 text-center">
-                <input type="checkbox" name={`ev_${event.key}_inapp`} defaultChecked={pref.inapp} disabled={critical} aria-label={`${event.label} no app`} />
+              <td className="text-center">
+                <label className="flex items-center justify-center p-2.5">
+                  <input type="checkbox" name={`ev_${event.key}_inapp`} defaultChecked={pref.inapp} disabled={critical} aria-label={`${event.label} no app`} />
+                </label>
               </td>
-              <td className="p-2.5 text-center">
-                <input type="checkbox" name={`ev_${event.key}_email`} defaultChecked={pref.email} aria-label={`${event.label} por e-mail`} />
+              <td className="text-center">
+                <label className="flex items-center justify-center p-2.5">
+                  <input type="checkbox" name={`ev_${event.key}_email`} defaultChecked={pref.email} aria-label={`${event.label} por e-mail`} />
+                </label>
               </td>
             </tr>
           ))}
@@ -67,17 +71,17 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
   const roleQuiet = roleRow ? { enabled: roleRow.quietEnabled, start: roleRow.quietStart, end: roleRow.quietEnd } : DEFAULT_QUIET;
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto max-w-3xl stagger">
       <PageHeader backHref="/conta" backLabel="Minha conta" title="Notificações" subtitle="Escolha o que chega até você e por qual canal.">
         <Link href="/conta" className="btn btn-sm btn-ghost">Minha conta</Link>
       </PageHeader>
 
-      {sp.saved && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Preferências salvas.</div>}
-      {sp.reset && <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Preferências restauradas para o padrão.</div>}
-      {sp.savedrole && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Padrão do papel salvo.</div>}
+      {sp.saved && <div className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 p-3 text-sm text-success">Preferências salvas.</div>}
+      {sp.reset && <div className="anim-field mb-4 rounded-lg border border-line bg-surface-2 p-3 text-sm text-muted">Preferências restauradas para o padrão.</div>}
+      {sp.savedrole && <div className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 p-3 text-sm text-success">Padrão do papel salvo.</div>}
 
       {silenced && (
-        <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">
           Você silenciou quase tudo. Avisos importantes de segurança continuam chegando, mas você pode perder pedidos de agendamento, pagamentos e erros de automação.
         </div>
       )}
@@ -101,7 +105,7 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
           <p className="mb-3 text-xs text-muted">Define o que cada papel recebe por padrão. Cada pessoa ainda pode ajustar o seu.</p>
           <div className="mb-4 flex flex-wrap gap-2 text-xs">
             {EDITABLE_ROLES.map((r) => (
-              <Link key={r} href={`/conta/notificacoes?role=${r}`} className={`rounded-lg px-2.5 py-1 font-medium ${role === r ? "bg-brand text-white" : "bg-surface-2 text-muted hover:text-brand"}`}>{ROLE_LABELS[r]}</Link>
+              <Link key={r} href={`/conta/notificacoes?role=${r}`} aria-current={role === r ? "true" : undefined} data-active={role === r ? "" : undefined} className="chip">{ROLE_LABELS[r]}</Link>
             ))}
           </div>
           <form action={saveRoleNotificationDefault} data-prefs="role">

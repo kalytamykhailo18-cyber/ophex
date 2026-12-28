@@ -27,8 +27,8 @@ export default function RoutingPresetButton({
       data-preset={presetKey}
       data-preset-active={active ? "" : undefined}
       data-pending={pending ? "" : undefined}
-      className={`w-full rounded-xl border p-4 text-left transition disabled:cursor-wait ${
-        active ? "border-brand-200 bg-brand-50" : "border-black/10 hover:border-brand-100"
+      className={`w-full rounded-xl border p-4 text-left shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-wait ${
+        active ? "border-[1.5px] border-brand bg-brand-50" : "border-line bg-surface hover:border-brand hover:bg-brand-50/40"
       } ${pending ? "opacity-70" : ""}`}
     >
       <span className="flex items-center gap-2 text-sm font-semibold">
@@ -39,7 +39,7 @@ export default function RoutingPresetButton({
           <span className="rounded bg-brand-100 px-1.5 py-0.5 text-xs text-brand">atual</span>
         ) : null}
       </span>
-      <span className="mt-1 block text-xs opacity-70">{hint}</span>
+      <span className="mt-1 block text-xs text-muted">{hint}</span>
     </button>
   );
 }

@@ -52,7 +52,7 @@ export function MaterialForm({ procedureId, stock }: { procedureId: string; stoc
           <input name="quantity" type="number" min={1} defaultValue={1} className="input" />
         </div>
       </div>
-      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       {state?.warn ? <p className="rounded-lg bg-warn-50 px-3 py-2 text-sm text-warn">{state.warn}</p> : null}
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "..." : "Adicionar"}</button>
@@ -73,7 +73,7 @@ export function ConsentForm({ procedureId, note }: { procedureId: string; note: 
         <input name="consentNote" defaultValue={note} placeholder="Ex.: Termo assinado em consulta" className="input" />
         <p className="mt-0.5 text-[11px] text-faint">O upload do PDF do termo entra com o armazenamento de arquivos; aqui registramos o anexo e a observação.</p>
       </div>
-      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "..." : "Anexar consentimento"}</button>
     </form>
   );

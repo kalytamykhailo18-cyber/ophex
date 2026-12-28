@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import Link from "next/link";
 import { loginAction } from "@/lib/actions/auth";
 import { IconActivity, IconCheck } from "@/components/icons";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 export default function LoginPage() {
   const [state, action, pending] = useActionState(loginAction, undefined);
@@ -51,7 +52,7 @@ export default function LoginPage() {
 
       {/* Form */}
       <div className="flex items-center justify-center bg-canvas px-6 py-12">
-        <div className="w-full max-w-sm">
+        <div className="stagger w-full max-w-sm">
           <div className="mb-8 lg:hidden">
             <div className="flex items-center gap-2.5">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white">
@@ -75,17 +76,18 @@ export default function LoginPage() {
             </div>
 
             {state?.error ? (
-              <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm font-medium text-danger">{state.error}</p>
+              <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm font-medium text-danger">{state.error}</p>
             ) : null}
 
-            <button type="submit" disabled={pending} className="btn btn-primary w-full">
+            <button type="submit" disabled={pending} aria-busy={pending || undefined} className="btn btn-primary w-full">
+              {pending ? <Spinner className="mr-2" /> : null}
               {pending ? "Entrando..." : "Entrar"}
             </button>
           </form>
 
           <p className="mt-6 text-center text-sm text-muted">
             Ainda não tem conta?{" "}
-            <Link href="/cadastro" className="font-medium text-brand hover:underline">
+            <Link href="/cadastro" className="link font-medium">
               Criar conta
             </Link>
           </p>

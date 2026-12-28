@@ -46,7 +46,7 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
       </PageHeader>
 
       {/* Uso vs. limite do plano */}
-      <div className={`mb-5 rounded-xl border px-4 py-3 text-sm ${atCap ? "border-warn-50 bg-warn-50 text-warn" : "border-line bg-surface-2 text-muted"}`}>
+      <div className={`mb-5 rounded-xl border px-4 py-3 text-sm ${atCap ? "border-warn/30 bg-warn-50 text-warn" : "border-line bg-surface-2 text-muted"}`}>
         {used} de {cap} fontes usadas no plano {PLANS[plan].name}.
         {atCap ? " Limite atingido: remova fontes ou faça upgrade para adicionar mais." : ""}
       </div>
@@ -97,7 +97,7 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
               <div key={c.id} className="card card-pad group transition-colors hover:border-brand-100">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <Link href={`/ia/conhecimento/${c.id}`} className="font-medium text-brand underline decoration-brand/30 decoration-1 underline-offset-2 transition-colors group-hover:decoration-brand">{c.name}</Link>
+                    <Link href={`/ia/conhecimento/${c.id}`} className="link group-hover:decoration-brand">{c.name}</Link>
                     {c.description ? <p className="mt-0.5 text-xs text-faint">{c.description}</p> : null}
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-faint">
                       <span>{n.total} fontes</span>

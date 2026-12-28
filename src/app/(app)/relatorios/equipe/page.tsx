@@ -154,13 +154,13 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
 
       {/* Período + clínica */}
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-        <span className="opacity-50">Período:</span>
+        <span className="text-faint">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
           <FilterLink key={k} href={reportHref("/relatorios/equipe", k, clinicFilter)} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
         {teamView && !user.clinicId && clinicList.length > 0 && (
           <>
-            <span className="ml-2 opacity-50">Clínica:</span>
+            <span className="ml-2 text-faint">Clínica:</span>
             <FilterLink href={reportHref("/relatorios/equipe", range, null)} active={!clinicFilter}>Todas</FilterLink>
             {clinicList.map((c) => (
               <FilterLink key={c.id} href={reportHref("/relatorios/equipe", range, c.id)} active={clinicFilter === c.id}>{c.name}</FilterLink>
@@ -169,9 +169,9 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
         )}
       </div>
 
-      <p className="mb-4 text-xs opacity-60">
+      <p className="mb-4 text-xs text-faint">
         {rangeLabel(range)} · fuso de Brasília · tarefas atribuídas ao responsável atual; concluídas contadas pela data de conclusão no período; atrasadas e em aberto são o retrato de hoje.
-        {partial && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">período em curso (parcial)</span>}
+        {partial && <span className="ml-1 rounded badge badge-warn">período em curso (parcial)</span>}
       </p>
 
       {/* Destaques */}
@@ -186,9 +186,10 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
       {/* Por pessoa */}
       <div className="card mt-5 p-5">
         <h2 className="text-sm font-medium">{teamView ? "Por pessoa" : "Você no período"}</h2>
-        <table className="mt-3 w-full text-sm">
+        <div className="mt-3 overflow-x-auto">
+        <table className="w-full min-w-[44rem] text-sm">
           <thead>
-            <tr className="text-left text-xs opacity-60">
+            <tr className="text-left text-xs text-faint">
               <th className="pb-1 font-medium">Pessoa</th>
               <th className="pb-1 text-right font-medium">Concluídas</th>
               <th className="pb-1 text-right font-medium">Em aberto</th>
@@ -201,38 +202,39 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
           </thead>
           <tbody className="stagger">
             {rows.map((p) => (
-              <tr key={p.id} className="border-t border-black/5">
+              <tr key={p.id} className="border-t border-line">
                 <td className="py-1.5">
                   {p.name}
                   {!p.active && <span className="badge badge-muted ml-2">inativo</span>}
                 </td>
                 <td className="py-1.5 text-right tabular-nums">{p.done}</td>
-                <td className="py-1.5 text-right tabular-nums opacity-70">{p.open}</td>
-                <td className={`py-1.5 text-right tabular-nums ${p.overdue > 0 ? "text-red-700" : "opacity-70"}`}>{p.overdue}</td>
+                <td className="py-1.5 text-right tabular-nums text-muted">{p.open}</td>
+                <td className={`py-1.5 text-right tabular-nums ${p.overdue > 0 ? "text-danger" : "text-muted"}`}>{p.overdue}</td>
                 <td className="py-1.5 text-right tabular-nums" data-replies>{p.replies || "—"}</td>
-                <td className="py-1.5 text-right tabular-nums opacity-70" data-avg-response>{p.replies ? formatResponseTime(p.avgSeconds) : "—"}</td>
+                <td className="py-1.5 text-right tabular-nums text-muted" data-avg-response>{p.replies ? formatResponseTime(p.avgSeconds) : "—"}</td>
                 {hasProfessionals && <td className="py-1.5 text-right tabular-nums">{p.appts || "—"}</td>}
-                {hasProfessionals && <td className="py-1.5 text-right tabular-nums opacity-70">{p.appts ? p.apptsDone : "—"}</td>}
+                {hasProfessionals && <td className="py-1.5 text-right tabular-nums text-muted">{p.appts ? p.apptsDone : "—"}</td>}
               </tr>
             ))}
             {rows.length === 0 && (
-              <tr><td colSpan={hasProfessionals ? 8 : 6} className="py-4 text-center text-xs opacity-50">Sem atividade no período.</td></tr>
+              <tr><td colSpan={hasProfessionals ? 8 : 6} className="py-4 text-center text-xs text-faint">Sem atividade no período.</td></tr>
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* O que ainda não é atribuível — honestidade (13.0) */}
       <div className="card mt-4 border-dashed p-5">
         <h2 className="text-sm font-medium">Como ler o tempo de resposta</h2>
-        <p className="mt-2 text-xs opacity-70">
+        <p className="mt-2 text-xs text-muted">
           Conta só o atendimento humano real: uma resposta enviada pela caixa de entrada que fecha uma espera aberta por uma mensagem do contato. Respostas da IA ou de automação encerram a espera mas não entram para nenhuma pessoa, porque não houve atendente. A conversão por pessoa (quantos atendimentos viraram agendamento) ainda depende de ligar cada conversa ao seu desfecho e entra num próximo passo, em vez de aparecer estimada.
         </p>
       </div>
 
       <div className="mt-4 flex items-center gap-4">
-        <Link href="/tarefas" className="inline-flex items-center gap-1 text-sm text-brand hover:underline">Ver as tarefas <IconArrowRight className="h-4 w-4" /></Link>
-        {hasProfessionals && <Link href="/agenda" className="inline-flex items-center gap-1 text-sm text-brand hover:underline">Ver a agenda <IconArrowRight className="h-4 w-4" /></Link>}
+        <Link href="/tarefas" className="inline-flex items-center gap-1 text-sm link">Ver as tarefas <IconArrowRight className="h-4 w-4" /></Link>
+        {hasProfessionals && <Link href="/agenda" className="inline-flex items-center gap-1 text-sm link">Ver a agenda <IconArrowRight className="h-4 w-4" /></Link>}
       </div>
     </div>
   );
@@ -241,16 +243,19 @@ export default async function TeamReportPage({ searchParams }: { searchParams: P
 function Stat({ label, value, tone }: { label: string; value: number | string; tone?: "danger" }) {
   return (
     <div className="card p-4">
-      <p className="text-xs opacity-60">{label}</p>
-      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-red-700" : ""}`}>{value}</p>
+      <p className="text-xs text-faint">{label}</p>
+      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-danger" : ""}`}>{value}</p>
     </div>
   );
 }
 function StatLink({ label, value, href, tone }: { label: string; value: number | string; href: string; tone?: "danger" }) {
   return (
-    <Link href={href} className="card p-4 transition hover:border-brand/40">
-      <p className="text-xs opacity-60">{label}</p>
-      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-red-700" : ""}`}>{value}</p>
+    <Link href={href} className="group card card-hover p-4 block">
+      <p className="flex items-center justify-between text-xs text-faint">
+        {label}
+        <IconArrowRight className="h-3.5 w-3.5 text-faint transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-brand" />
+      </p>
+      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-danger" : ""}`}>{value}</p>
     </Link>
   );
 }

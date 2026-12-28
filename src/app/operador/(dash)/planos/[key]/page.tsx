@@ -28,12 +28,12 @@ export default async function PlanEditPage({ params, searchParams }: { params: P
   };
 
   return (
-    <div className="mx-auto max-w-2xl">
-      <BackButton fallbackHref="/operador/planos" label="Planos" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+    <div className="stagger mx-auto max-w-2xl">
+      <BackButton fallbackHref="/operador/planos" label="Planos" className="link inline-flex items-center gap-1 text-sm font-medium" />
       <h1 className="mt-3 text-lg font-semibold text-ink" data-plan-name>{plan.name}</h1>
       <p className="text-xs text-faint">{plan.key} · {brl(plan.priceCents)}/mês{plan.isDefault ? " · padrão" : ""}{plan.retiredAt ? " · aposentado" : ""}</p>
 
-      {sp.saved && <div className="mt-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Plano salvo.</div>}
+      {sp.saved && <div className="anim-field mt-4 rounded-lg border border-success/30 bg-success-50 p-3 text-sm text-success">Plano salvo.</div>}
 
       {/* Aviso de impacto (spec 15.2): quantos inquilinos a mudança afeta. */}
       <div className="mt-4 rounded-lg border border-line bg-surface-2 p-3 text-sm text-muted" data-impact>

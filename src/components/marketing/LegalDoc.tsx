@@ -19,7 +19,7 @@ export default function LegalDoc({
   sections: LegalSection[];
 }) {
   return (
-    <div>
+    <div className="stagger">
       {/* Cabeçalho do documento */}
       <div className="border-b border-line pb-8">
         <span className="eyebrow text-brand">{eyebrow}</span>
@@ -37,9 +37,9 @@ export default function LegalDoc({
               <li key={s.id}>
                 <a
                   href={`#${s.id}`}
-                  className="group flex items-start gap-2 rounded-lg px-2 py-1.5 text-sm text-muted transition-colors hover:bg-canvas hover:text-brand"
+                  className="group flex items-start gap-2 rounded-lg px-2 py-1.5 text-sm text-ink transition-colors hover:bg-canvas hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                 >
-                  <span className="mt-0.5 w-5 shrink-0 text-right text-xs font-semibold text-faint group-hover:text-brand">
+                  <span className="mt-0.5 w-5 shrink-0 text-right text-xs font-semibold text-brand">
                     {i + 1}.
                   </span>
                   <span>{s.heading}</span>
@@ -50,7 +50,7 @@ export default function LegalDoc({
         </aside>
 
         {/* Conteúdo */}
-        <article className="max-w-3xl space-y-10">
+        <article className="stagger-cards max-w-3xl space-y-10">
           {sections.map((s, i) => (
             <section key={s.id} id={s.id} className="scroll-mt-24">
               <h2 className="flex items-baseline gap-2 font-display text-xl font-bold tracking-tight text-ink">

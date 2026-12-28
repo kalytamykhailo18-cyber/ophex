@@ -194,7 +194,7 @@ export default function PatientDetailsForm({ patient, canEdit }: { patient: Pati
             </select>
           </div>
           {payer === "insurance" ? (
-            <div>
+            <div className="anim-field">
               <label htmlFor="d-ins" className="label">Convênio</label>
               <input id="d-ins" name="insuranceName" defaultValue={patient.insuranceName ?? ""} className="input" />
             </div>

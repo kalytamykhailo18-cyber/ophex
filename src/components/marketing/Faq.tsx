@@ -19,10 +19,11 @@ export default function Faq({ items }: { items: Item[] }) {
           >
             <button
               onClick={() => setOpen(isOpen ? null : i)}
-              className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left"
+              aria-expanded={isOpen}
+              className="group flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-brand-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
             >
-              <span className="font-semibold text-ink">{it.q}</span>
-              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand transition-transform ${isOpen ? "rotate-45" : ""}`}>
+              <span className="font-semibold text-ink transition-colors group-hover:text-brand">{it.q}</span>
+              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand transition-transform group-hover:bg-brand-100 ${isOpen ? "rotate-45" : ""}`}>
                 <IconPlus className="h-4 w-4" />
               </span>
             </button>

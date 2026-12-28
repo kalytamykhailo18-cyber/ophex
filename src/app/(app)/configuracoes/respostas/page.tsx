@@ -37,11 +37,11 @@ export default async function QuickRepliesPage({ searchParams }: { searchParams:
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <span className="text-sm font-semibold">/{r.shortcut}</span>
-            {r.title ? <span className="ml-2 text-xs opacity-60">{r.title}</span> : null}
+            {r.title ? <span className="ml-2 text-xs text-faint">{r.title}</span> : null}
             <p className="mt-1 whitespace-pre-wrap text-sm text-muted">{r.body}</p>
             <p className="mt-1 text-xs text-faint">Prévia: {renderReply(r.body, SAMPLE)}</p>
             {unknownVars.length > 0 ? (
-              <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-900" data-unknown-vars={unknownVars.join(",")}>
+              <p className="mt-1 rounded bg-warn-50 px-2 py-1 text-[11px] text-warn" data-unknown-vars={unknownVars.join(",")}>
                 {unknownVars.length === 1 ? "Variável não reconhecida" : "Variáveis não reconhecidas"}: {unknownVars.map((t) => `{{${t}}}`).join(", ")}. Some(m) no envio — confira a grafia.
               </p>
             ) : null}
@@ -50,8 +50,8 @@ export default async function QuickRepliesPage({ searchParams }: { searchParams:
         </div>
         {editable ? (
           <details className="mt-2">
-            <summary className="cursor-pointer text-xs text-brand">Editar</summary>
-            <ToastForm action={updateQuickReply} className="mt-2 grid gap-2 border-t border-black/5 pt-2 text-xs sm:grid-cols-2">
+            <summary className="link w-fit cursor-pointer text-xs">Editar</summary>
+            <ToastForm action={updateQuickReply} className="anim-field mt-2 grid gap-2 border-t border-line pt-2 text-xs sm:grid-cols-2">
               <input type="hidden" name="id" value={r.id} />
               <label>Atalho<input name="shortcut" defaultValue={r.shortcut} className="input input-xs w-full" /></label>
               <label>Pasta<input name="folder" defaultValue={r.folder ?? ""} className="input input-xs w-full" /></label>
@@ -86,7 +86,7 @@ export default async function QuickRepliesPage({ searchParams }: { searchParams:
   const CreateForm = ({ scope }: { scope: "shared" | "personal" }) => (
     <ToastForm action={createQuickReply} className="card space-y-2 p-3">
       <input type="hidden" name="scope" value={scope} />
-      <p className="text-xs font-medium opacity-60">Nova resposta {scope === "shared" ? "compartilhada" : "pessoal"}</p>
+      <p className="text-xs font-medium text-faint">Nova resposta {scope === "shared" ? "compartilhada" : "pessoal"}</p>
       <div className="grid grid-cols-2 gap-2">
         <label className="text-xs">Atalho<input name="shortcut" placeholder="ola" className="input input-sm w-full" /></label>
         <label className="text-xs">Pasta<input name="folder" placeholder="Geral" className="input input-sm w-full" /></label>
@@ -102,7 +102,7 @@ export default async function QuickRepliesPage({ searchParams }: { searchParams:
   );
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="stagger mx-auto max-w-4xl">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Respostas rápidas" subtitle="Mensagens prontas para o inbox, com variáveis e atalhos. As compartilhadas são da clínica; as pessoais só suas.">
         <Link href="/mensagens" className="btn btn-sm btn-ghost">Ir para o inbox</Link>
       </PageHeader>
@@ -118,7 +118,7 @@ export default async function QuickRepliesPage({ searchParams }: { searchParams:
           ) : (
             <span>{all.length} {all.length === 1 ? "resposta encontrada" : "respostas encontradas"} para <strong>&ldquo;{q}&rdquo;</strong>.</span>
           )}
-          <Link href="/configuracoes/respostas" className="font-medium text-brand hover:underline" data-clear-search>Limpar busca</Link>
+          <Link href="/configuracoes/respostas" className="link font-medium" data-clear-search>Limpar busca</Link>
         </p>
       ) : null}
 
@@ -130,9 +130,9 @@ export default async function QuickRepliesPage({ searchParams }: { searchParams:
         <section className="space-y-3" aria-labelledby="resp-compart-h">
           <h2 id="resp-compart-h" className="text-sm font-semibold">Compartilhadas</h2>
           {manageShared ? <CreateForm scope="shared" /> : <p className="text-xs text-faint">Só administradores e gerentes criam respostas compartilhadas.</p>}
-          {shared.length === 0 ? <p className="text-sm opacity-60" data-shared-empty>{searching ? "Nenhuma resposta compartilhada corresponde à busca." : "Nenhuma resposta compartilhada."}</p> : shared.map((g) => (
+          {shared.length === 0 ? <p className="text-sm text-faint" data-shared-empty>{searching ? "Nenhuma resposta compartilhada corresponde à busca." : "Nenhuma resposta compartilhada."}</p> : shared.map((g) => (
             <div key={g.folder}>
-              <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide opacity-50">{g.folder}</h3>
+              <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-faint">{g.folder}</h3>
               <div className="space-y-2">{g.items.map((r) => <Reply key={r.id} r={r} />)}</div>
             </div>
           ))}
@@ -141,9 +141,9 @@ export default async function QuickRepliesPage({ searchParams }: { searchParams:
         <section className="space-y-3" aria-labelledby="resp-minhas-h">
           <h2 id="resp-minhas-h" className="text-sm font-semibold">Minhas respostas</h2>
           <CreateForm scope="personal" />
-          {personal.length === 0 ? <p className="text-sm opacity-60" data-personal-empty>{searching ? "Nenhuma resposta pessoal corresponde à busca." : "Você ainda não tem respostas pessoais."}</p> : personal.map((g) => (
+          {personal.length === 0 ? <p className="text-sm text-faint" data-personal-empty>{searching ? "Nenhuma resposta pessoal corresponde à busca." : "Você ainda não tem respostas pessoais."}</p> : personal.map((g) => (
             <div key={g.folder}>
-              <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide opacity-50">{g.folder}</h3>
+              <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-faint">{g.folder}</h3>
               <div className="space-y-2">{g.items.map((r) => <Reply key={r.id} r={r} />)}</div>
             </div>
           ))}

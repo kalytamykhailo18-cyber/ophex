@@ -88,19 +88,19 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
   const hits = previewQ ? retrieve(previewQ, sources.map((s) => ({ id: s.id, title: s.title, content: s.content, status: s.status, enabled: s.enabled }))) : [];
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/ia/conhecimento" backLabel="Voltar" title={c.name} subtitle={c.scope === "tenant" ? "Disponível para toda a empresa" : "Disponível para os agentes atribuídos"}>
       </PageHeader>
 
       {conflicts.length > 0 ? (
-        <div className="mb-5 rounded-xl border border-warn-50 bg-warn-50 px-4 py-3 text-sm text-warn">
+        <div className="mb-5 rounded-xl border border-warn/30 bg-warn-50 px-4 py-3 text-sm text-warn">
           Informações divergentes nesta coleção: valores {conflicts.join(", ")}. A IA não deve adivinhar — ajuste as fontes para um valor único.
         </div>
       ) : null}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* Fontes */}
-        <div className="space-y-3 lg:col-span-2">
+        <div className="stagger-cards space-y-3 lg:col-span-2">
           <h2 className="section-title">Fontes</h2>
           {sources.length === 0 ? (
             <div className="empty"><p className="text-sm font-medium text-ink">Nenhuma fonte ainda</p><p className="text-xs text-faint">Adicione texto, uma FAQ, um arquivo ou um link ao lado.</p></div>
@@ -124,7 +124,7 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
                   {s.status === "outdated" ? <p className="mt-1 text-xs text-warn">{statusFix.outdated}</p> : null}
                   {s.status === "processing" ? <p className="mt-1 text-xs text-muted">{statusFix.processing} <span className="text-faint">(Fase 4: extração/index real)</span></p> : null}
                   {s.sensitiveFlagged && !s.sensitiveConfirmed ? (
-                    <div className="mt-2 rounded-lg border border-warn-50 bg-warn-50 px-3 py-2 text-xs text-warn">
+                    <div className="mt-2 rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-xs text-warn">
                       Possível dado sensível detectado (LGPD). Confirme o tratamento antes de indexar.
                       <form action={confirmSensitive} className="mt-1"><input type="hidden" name="id" value={s.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Confirmando...">Confirmar e permitir</SubmitButton></form>
                     </div>
@@ -140,7 +140,7 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
                 ) : null}
                 <details className="inline">
                   <summary className="btn btn-sm btn-ghost cursor-pointer">Editar</summary>
-                  <form action={editSource} className="mt-2 space-y-2 rounded-lg border border-line p-3">
+                  <form action={editSource} className="anim-field mt-2 space-y-2 rounded-lg border border-line p-3">
                     <input type="hidden" name="id" value={s.id} />
                     <input name="title" defaultValue={s.title} className="input input-sm" />
                     <textarea name="content" rows={3} defaultValue={s.content} className="input" />
@@ -154,7 +154,7 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
                     controle a ação existia mas não tinha como ser acionada na tela. */}
                 <details className="inline">
                   <summary className="btn btn-sm btn-ghost cursor-pointer">Substituir</summary>
-                  <form action={replaceSource} className="mt-2 space-y-2 rounded-lg border border-line p-3">
+                  <form action={replaceSource} className="anim-field mt-2 space-y-2 rounded-lg border border-line p-3">
                     <input type="hidden" name="id" value={s.id} />
                     <textarea name="content" rows={3} defaultValue={s.content} className="input" aria-label={`Novo conteúdo de ${s.title}`} />
                     <p className="text-[11px] text-faint">Cria a versão v{s.version + 1} e reindexa. Use quando o conteúdo mudou de verdade (ou a fonte falhou); para um ajuste pequeno, use Editar.</p>
@@ -201,14 +201,14 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
         </div>
 
         {/* Lateral: adicionar fonte, escopo/atribuição */}
-        <div className="space-y-4">
+        <div className="stagger-cards space-y-4">
           <div className="card card-pad space-y-3">
             <h3 className="text-sm font-semibold text-ink">Adicionar fonte</h3>
             {atCap ? <p className="text-xs text-warn">Limite de fontes do plano atingido. Remova alguma ou faça upgrade.</p> : null}
 
             <details open>
-              <summary className="cursor-pointer text-xs font-medium text-muted">Texto</summary>
-              <form action={addTextSource} className="mt-2 space-y-2">
+              <summary className="link w-fit cursor-pointer text-xs font-medium">Texto</summary>
+              <form action={addTextSource} className="anim-field mt-2 space-y-2">
                 <input type="hidden" name="collectionId" value={c.id} />
                 <input name="title" required className="input input-sm" placeholder="Título (ex.: Tabela de preços)" />
                 <textarea name="content" required rows={3} className="input" placeholder="Cole aqui o texto (ex.: Consulta R$ 350...)" />
@@ -217,8 +217,8 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
             </details>
 
             <details>
-              <summary className="cursor-pointer text-xs font-medium text-muted">FAQ (pergunta e resposta)</summary>
-              <form action={addFaqSource} className="mt-2 space-y-2">
+              <summary className="link w-fit cursor-pointer text-xs font-medium">FAQ (pergunta e resposta)</summary>
+              <form action={addFaqSource} className="anim-field mt-2 space-y-2">
                 <input type="hidden" name="collectionId" value={c.id} />
                 <input name="question" required className="input input-sm" placeholder="Pergunta" />
                 <textarea name="answer" required rows={2} className="input" placeholder="Resposta" />
@@ -227,8 +227,8 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
             </details>
 
             <details>
-              <summary className="cursor-pointer text-xs font-medium text-muted">Link do site</summary>
-              <form action={addLinkSource} className="mt-2 space-y-2">
+              <summary className="link w-fit cursor-pointer text-xs font-medium">Link do site</summary>
+              <form action={addLinkSource} className="anim-field mt-2 space-y-2">
                 <input type="hidden" name="collectionId" value={c.id} />
                 <input name="url" type="url" required className="input input-sm" placeholder="https://..." />
                 <input name="title" className="input input-sm" placeholder="Título (opcional)" />
@@ -238,8 +238,8 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
             </details>
 
             <details>
-              <summary className="cursor-pointer text-xs font-medium text-muted">Arquivo (PDF/Word/TXT)</summary>
-              <form action={addFileSource} className="mt-2 space-y-2">
+              <summary className="link w-fit cursor-pointer text-xs font-medium">Arquivo (PDF/Word/TXT)</summary>
+              <form action={addFileSource} className="anim-field mt-2 space-y-2">
                 <input type="hidden" name="collectionId" value={c.id} />
                 <input name="file" type="file" required accept=".pdf,.docx,.txt,.md,.csv" className="input input-sm" />
                 <p className="text-xs text-muted">PDF, Word (.docx), TXT, MD ou CSV. Até 10 MB. O texto é extraído automaticamente.</p>

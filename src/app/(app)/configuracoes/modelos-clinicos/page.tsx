@@ -38,11 +38,11 @@ export default async function TemplatesPage() {
   const procs = favorites.filter((f) => f.kind === "procedure");
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Modelos clínicos" subtitle="Monte, sem programar, como cada especialidade registra atendimentos, sinais vitais e favoritos." />
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-4">
+        <div className="stagger-cards lg:col-span-2 space-y-4">
           <div className="card card-pad space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="section-title">Biblioteca de modelos</h2>
@@ -54,7 +54,7 @@ export default async function TemplatesPage() {
               <ul className="divide-y divide-line">
                 {templates.map((t) => (
                   <li key={t.id}>
-                    <Link href={`/configuracoes/modelos-clinicos/${t.id}`} className="flex items-center justify-between gap-3 py-3 hover:text-brand">
+                    <Link href={`/configuracoes/modelos-clinicos/${t.id}`} className="group -mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-3 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-ink">{t.name}</span>
@@ -69,7 +69,7 @@ export default async function TemplatesPage() {
                           {" · "}{t.sections.length} seções · {t.vitals.length} sinais vitais
                         </div>
                       </div>
-                      <IconArrowRight className="h-4 w-4 shrink-0 text-faint" />
+                      <IconArrowRight className="h-4 w-4 shrink-0 text-faint transition-all duration-150 group-hover:translate-x-0.5 group-hover:text-brand" />
                     </Link>
                   </li>
                 ))}
@@ -79,7 +79,7 @@ export default async function TemplatesPage() {
         </div>
 
         {/* Favoritos */}
-        <div className="space-y-4">
+        <div className="stagger-cards space-y-4">
           <div className="card card-pad space-y-3">
             <h3 className="text-sm font-semibold text-ink">Medicamentos favoritos</h3>
             {meds.length === 0 ? <p className="text-xs text-muted">Nenhum favorito.</p> : (

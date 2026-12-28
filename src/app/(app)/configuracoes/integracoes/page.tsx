@@ -40,11 +40,11 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         ) : null}
       </div>
 
-      {it.statusDetail ? <p className={`mt-2 rounded-lg p-2 text-xs ${it.status === "error" ? "bg-red-50 text-red-800" : it.status === "pending" ? "bg-amber-50 text-amber-900" : "bg-surface-2 text-muted"}`}>{it.statusDetail}</p> : null}
+      {it.statusDetail ? <p className={`mt-2 rounded-lg p-2 text-xs ${it.status === "error" ? "bg-danger-50 text-danger" : it.status === "pending" ? "bg-warn-50 text-warn" : "bg-surface-2 text-muted"}`}>{it.statusDetail}</p> : null}
 
       {/* O que a clínica fornece */}
       <div className="mt-3 text-xs">
-        <p className="font-medium opacity-60">Para conectar, você precisa de:</p>
+        <p className="font-medium text-faint">Para conectar, você precisa de:</p>
         <ul className="mt-1 list-inside list-disc text-muted">
           {it.provides.map((p) => <li key={p}>{p}</li>)}
         </ul>
@@ -55,11 +55,11 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       ) : null}
 
       {/* Ações por estado */}
-      <div className="mt-3 space-y-2 border-t border-black/5 pt-3">
+      <div className="mt-3 space-y-2 border-t border-line pt-3">
         {(it.status === "not_connected") && (
           it.locked ? (
-            <div className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900" data-integration-locked={it.key}>
-              Disponível no plano <strong>{it.requiredPlanName}</strong>. <Link href="/configuracoes/assinatura" className="font-semibold underline">Ver planos</Link> para liberar e conectar — assim você não digita a credencial à toa.
+            <div className="rounded-lg bg-warn-50 p-2 text-xs text-warn" data-integration-locked={it.key}>
+              Disponível no plano <strong>{it.requiredPlanName}</strong>. <Link href="/configuracoes/assinatura" className="rounded font-semibold underline transition-all hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current">Ver planos</Link> para liberar e conectar — assim você não digita a credencial à toa.
             </div>
           ) : (
             <form action={connectIntegration} className="flex flex-wrap items-end gap-2">
@@ -106,17 +106,17 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   );
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="stagger mx-auto max-w-4xl">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Canais e integrações" subtitle="Conecte as plataformas externas. O estado de cada uma é honesto: o que falta você fornecer e o que aguarda aprovação da plataforma." />
 
-      {sp.ok && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">Integração atualizada.</div>}
+      {sp.ok && <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Integração atualizada.</div>}
       {sp.off && <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Integração desconectada.</div>}
       {sp.tested && <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Teste de conexão registrado.</div>}
-      {sp.err && <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">Informe a credencial para conectar esta integração.</div>}
+      {sp.err && <div className="mb-4 rounded-lg bg-danger-50 p-3 text-sm text-danger">Informe a credencial para conectar esta integração.</div>}
       {sp.bloqueado && isFeatureKey(sp.bloqueado) && (
-        <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-feature-blocked={sp.bloqueado}>
+        <div className="mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn" data-feature-blocked={sp.bloqueado}>
           {FEATURE_LABEL[sp.bloqueado]} faz parte do plano {PLANS[minPlanForFeature(sp.bloqueado)].name}.{" "}
-          <Link href="/configuracoes/assinatura" className="font-semibold underline">Ver planos</Link> para liberar.
+          <Link href="/configuracoes/assinatura" className="rounded font-semibold underline transition-all hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current">Ver planos</Link> para liberar.
         </div>
       )}
 
@@ -124,8 +124,8 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
 
       {categories.map((cat) => (
         <section key={cat} className="mt-5" aria-labelledby={`intg-${cat}-h`}>
-          <h2 id={`intg-${cat}-h`} className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-60">{cat}</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <h2 id={`intg-${cat}-h`} className="mb-2 text-xs font-semibold uppercase tracking-wide text-faint">{cat}</h2>
+          <div className="stagger-cards grid gap-3 sm:grid-cols-2">
             {list.filter((i) => i.category === cat).map((it) => <Card key={it.key} it={it} />)}
           </div>
         </section>
@@ -139,7 +139,7 @@ function DisconnectButton({ it }: { it: IntegrationView }) {
   return (
     <details className="inline-block">
       <summary className="btn btn-xs btn-danger-ghost cursor-pointer list-none">Desconectar</summary>
-      <div className="mt-2 rounded-lg bg-red-50 p-2 text-xs text-red-800">
+      <div className="anim-field mt-2 rounded-lg border border-danger/30 bg-danger-50 p-2 text-xs text-danger">
         Ao desconectar, param de funcionar: {it.dependents.join(", ")}.
         <form action={disconnectIntegration} className="mt-2">
           <input type="hidden" name="key" value={it.key} />

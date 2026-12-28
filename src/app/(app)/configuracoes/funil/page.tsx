@@ -42,7 +42,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
   const pipelineContacts = [...counts.values()].reduce((a, b) => a + b, 0);
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="stagger mx-auto max-w-4xl">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Funis e etapas" subtitle="Modele o funil do CRM: crie etapas, defina cor e tipo (ganho/perda), reordene e escreva as regras de cada passo." />
 
       {sp.err && <div className="mb-4 rounded-lg bg-danger-50 p-3 text-sm text-danger">{ERRORS[sp.err] ?? "Não foi possível salvar."}</div>}
@@ -50,7 +50,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
       {/* Seletor de funis + novo funil */}
       <div className="mb-5 flex flex-wrap items-center gap-2">
         {pipes.map((p) => (
-          <Link key={p.id} href={`/configuracoes/funil?p=${p.id}`} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${selected?.id === p.id ? "bg-brand text-white" : "bg-surface-2 text-muted hover:text-brand"}`}>
+          <Link key={p.id} href={`/configuracoes/funil?p=${p.id}`} aria-current={selected?.id === p.id ? "page" : undefined} className="chip">
             {p.name}{p.isDefault ? " · padrão" : ""}
           </Link>
         ))}
@@ -114,7 +114,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
 
           {/* Etapas ativas */}
           <h2 className="mb-2 text-sm font-semibold">Etapas</h2>
-          <div className="space-y-3">
+          <div className="stagger-cards space-y-3">
             {active.map((s, i) => {
               const n = counts.get(s.key) ?? 0;
               return (
@@ -134,7 +134,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
                   </div>
 
                   {/* Editar etapa */}
-                  <form action={updateStage} className="mt-3 grid gap-2 border-t border-black/5 pt-3 text-xs sm:grid-cols-2">
+                  <form action={updateStage} className="mt-3 grid gap-2 border-t border-line pt-3 text-xs sm:grid-cols-2">
                     <input type="hidden" name="id" value={s.id} />
                     <label>Nome<input name="label" defaultValue={s.label} className="input input-xs w-full" /></label>
                     <div className="grid grid-cols-2 gap-2">

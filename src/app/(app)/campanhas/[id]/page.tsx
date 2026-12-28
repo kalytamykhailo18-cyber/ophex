@@ -107,7 +107,7 @@ export default async function CampaignDetailPage({
   const rangeTo = Math.min(page * PAGE_SIZE, matchCount);
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/campanhas" backLabel="Voltar" title={c.name} subtitle={`${CHANNEL_LABEL[c.channel]} · ${STATUS_LABEL[c.status] ?? c.status}${segName ? ` · público: ${segName}` : ""}`}>
         {c.status === "scheduled" || c.status === "sending" ? (
           <ConfirmSubmitButton
@@ -135,7 +135,7 @@ export default async function CampaignDetailPage({
         ) : null}
       </PageHeader>
 
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4" data-campaign-tiles>
+      <div className="stagger-cards mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4" data-campaign-tiles>
         <StatLink label="Destinatários" value={total} href={qs({ g: undefined, pg: undefined })} active={!group} />
         <StatLink label="Enviadas" value={tile("sent") + tile("delivered")} tone="ok" href={qs({ g: group === "sent" ? undefined : "sent", pg: undefined })} active={group === "sent"} filter="sent" />
         <StatLink label="Responderam" value={tile("replied")} tone="brand" href={qs({ g: group === "replied" ? undefined : "replied", pg: undefined })} active={group === "replied"} filter="replied" />
@@ -171,10 +171,10 @@ export default async function CampaignDetailPage({
         </div>
       ) : (
         <>
-          <div className="space-y-1.5" data-campaign-recips>
+          <div className="space-y-1.5 stagger-cards" data-campaign-recips>
             {recips.map((r) => (
               <div key={r.id} className="card flex items-center justify-between gap-3 px-4 py-2.5">
-                <Link href={`/pacientes/${r.patientId}`} className="truncate text-sm font-medium text-ink hover:underline">{r.name}</Link>
+                <Link href={`/pacientes/${r.patientId}`} className="truncate text-sm link">{r.name}</Link>
                 <div className="flex items-center gap-2 text-xs text-faint">
                   {r.repliedAt ? <span>{timeAgo(r.repliedAt)}</span> : null}
                   {r.skipReason ? <span>{r.skipReason}</span> : null}
@@ -217,13 +217,13 @@ function StatLink({
   active: boolean;
   filter?: string;
 }) {
-  const color = tone === "ok" ? "text-emerald-600" : tone === "brand" ? "text-brand" : tone === "muted" ? "text-faint" : "text-ink";
+  const color = tone === "ok" ? "text-success" : tone === "brand" ? "text-brand" : tone === "muted" ? "text-faint" : "text-ink";
   return (
     <Link
       href={href}
       data-campaign-filter={filter ?? "all"}
       data-active={active ? "1" : undefined}
-      className={`card card-pad block text-left transition-[box-shadow,border-color] hover:border-brand/40 ${active ? "ring-2 ring-brand/60 border-brand/40" : ""}`}
+      className={`card card-hover card-pad block text-left ${active ? "border-brand ring-2 ring-brand/50" : ""}`}
       aria-pressed={active}
     >
       <div className="flex items-center gap-1.5">

@@ -84,7 +84,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
   const flowsByKey = Object.fromEntries((a.flows ?? []).map((f) => [f.key, f]));
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/ia/agentes" backLabel="Voltar" title={a.name} subtitle={`${agentRoleLabel[a.role]} · ${a.publishedVersion > 0 ? `v${a.publishedVersion} publicada` : "nunca publicado"}`}>
       </PageHeader>
 
@@ -123,19 +123,19 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
 
       {/* Validação antes de publicar */}
       {issues.length > 0 ? (
-        <div className="mb-5 rounded-xl border border-warn-50 bg-warn-50 px-4 py-3">
+        <div className="mb-5 rounded-xl border border-warn/30 bg-warn-50 px-4 py-3">
           <p className="text-sm font-semibold text-warn">Antes de publicar, resolva:</p>
           <ul className="mt-2 space-y-1 text-sm text-warn">
             {issues.map((i) => (
               <li key={i.code} className="flex items-start gap-2">
                 <IconX className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{i.message} <a href={`#${i.step}`} className="underline">Ir para o passo</a></span>
+                <span>{i.message} <a href={`#${i.step}`} className="link-inherit">Ir para o passo</a></span>
               </li>
             ))}
           </ul>
         </div>
       ) : (
-        <div className="mb-5 rounded-xl border border-success-50 bg-success-50 px-4 py-3 text-sm text-success">
+        <div className="mb-5 rounded-xl border border-success/30 bg-success-50 px-4 py-3 text-sm text-success">
           Tudo pronto para publicar. Teste à direita antes, se quiser: o teste não tem efeito real.
         </div>
       )}
@@ -144,7 +144,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
         {/* Nav de passos */}
         <nav className="hidden lg:col-span-2 lg:block">
           <ul className="sticky top-4 space-y-1 text-sm">
-            {STEPS.map((s) => <li key={s.id}><a href={`#${s.id}`} className="block rounded px-2 py-1 text-muted hover:bg-surface-2 hover:text-ink">{s.label}</a></li>)}
+            {STEPS.map((s) => <li key={s.id}><a href={`#${s.id}`} className="block rounded-lg border border-l-2 border-transparent border-l-brand/40 bg-surface-2/50 px-2 py-1 font-medium text-brand transition-all hover:border-line hover:border-l-brand hover:bg-brand-50 hover:translate-x-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">{s.label}</a></li>)}
           </ul>
         </nav>
 
@@ -199,8 +199,8 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               {FLOW_KEYS.map((key) => {
                 const f = flowsByKey[key];
                 return (
-                  <div key={key} className="rounded-lg border border-line p-3">
-                    <label className="flex items-center gap-2 text-sm font-medium text-ink">
+                  <div key={key} className="rounded-lg border border-line p-3 transition-colors has-[:checked]:border-brand has-[:checked]:bg-brand-50/40">
+                    <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-ink">
                       <input type="checkbox" name="flowEnabled" value={key} defaultChecked={f?.enabled ?? false} className="h-4 w-4" />
                       {flowLabel[key]}
                     </label>
@@ -216,7 +216,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               <div className="rounded-lg border border-line p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-ink">Coleções disponíveis</span>
-                  <Link href="/ia/conhecimento" className="text-xs text-brand hover:underline">Gerenciar base de conhecimento</Link>
+                  <Link href="/ia/conhecimento" className="link text-xs">Gerenciar base de conhecimento</Link>
                 </div>
                 {attachedCollections.length === 0 ? (
                   <p className="mt-1 text-xs text-faint">Nenhuma coleção disponível para este agente ainda. Crie e atribua coleções na base de conhecimento.</p>
@@ -232,7 +232,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
 
             <section id="canais" className="card card-pad space-y-3" aria-labelledby="canais-h">
               <h2 id="canais-h" className="section-title">Canais</h2>
-              <p className="text-xs text-faint">Onde este agente responde. Para a grade completa de cobertura por horário (comercial e fora dele), use <a href="/ia/canais" className="text-brand underline">Canais e cobertura</a>.</p>
+              <p className="text-xs text-faint">Onde este agente responde. Para a grade completa de cobertura por horário (comercial e fora dele), use <a href="/ia/canais" className="link">Canais e cobertura</a>.</p>
               <div className="flex flex-wrap gap-3">
                 {CHANNEL_OPTIONS.map((c) => (
                   <label key={c} className="flex items-center gap-2 text-sm text-ink">
@@ -263,7 +263,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
                 {MODEL_TIERS.map((m) => {
                   const locked = !planAllowsTier(plan, m.key);
                   return (
-                    <label key={m.key} className={`rounded-lg border p-3 ${locked ? "border-line opacity-60" : "border-line"} `}>
+                    <label key={m.key} className={`rounded-lg border p-3 transition-colors ${locked ? "border-line text-faint" : "cursor-pointer border-line hover:border-brand hover:bg-brand-50/40 has-[:checked]:border-[1.5px] has-[:checked]:border-brand has-[:checked]:bg-brand-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-brand"} `}>
                       <span className="flex items-center gap-2 text-sm font-medium text-ink">
                         <input type="radio" name="modelTier" value={m.key} defaultChecked={a.modelTier === m.key} disabled={locked} />
                         {m.label}
@@ -344,7 +344,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
                     </div>
                     {v.version !== a.publishedVersion ? (
                       vIssues.length ? (
-                        <span className="shrink-0 text-xs text-amber-700" title={vIssues.map((i) => i.message).join(" ")}>Não pode reativar: {vIssues[0].message}</span>
+                        <span className="shrink-0 text-xs text-warn" title={vIssues.map((i) => i.message).join(" ")}>Não pode reativar: {vIssues[0].message}</span>
                       ) : (
                         <ConfirmSubmitButton
                           action={rollbackAgent}

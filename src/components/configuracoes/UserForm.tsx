@@ -222,7 +222,7 @@ export default function UserForm({
                 type="checkbox"
                 name="active"
                 defaultChecked={member!.active}
-                className="h-4 w-4 accent-[var(--brand)]"
+                className="h-4 w-4 accent-brand"
               />
               <span className="text-sm text-ink">Conta ativa</span>
             </label>

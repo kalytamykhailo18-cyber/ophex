@@ -161,7 +161,7 @@ export default async function PacientesPage({
                     {list.map((p) => (
                       <tr key={p.id} className="t-row">
                         <td>
-                          <Link href={`/pacientes/${p.id}`} className="group/name inline-flex items-center gap-3">
+                          <Link href={`/pacientes/${p.id}`} className="group/name inline-flex items-center gap-3 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                             <span className="avatar transition-transform duration-150 group-hover/name:scale-105">{initials(p.name)}</span>
                             <span className="font-semibold text-brand underline decoration-brand/25 decoration-1 underline-offset-2 transition-colors group-hover/name:decoration-brand">{p.name}</span>
                           </Link>
@@ -183,7 +183,7 @@ export default async function PacientesPage({
                   <li key={p.id}>
                     <Link
                       href={`/pacientes/${p.id}`}
-                      className="card card-pad flex items-center gap-3 active:bg-brand-50"
+                      className="card card-hover card-pad flex items-center gap-3 active:bg-brand-50"
                     >
                       <span className="avatar">{initials(p.name)}</span>
                       <span className="min-w-0 flex-1">

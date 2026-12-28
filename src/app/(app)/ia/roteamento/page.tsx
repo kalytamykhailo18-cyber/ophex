@@ -54,7 +54,7 @@ export default async function RoteamentoPage() {
   const taskFields: (keyof typeof TASK_LABELS)[] = ["simpleTier", "replyTier", "complexTier"];
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="mx-auto max-w-4xl stagger">
       <PageHeader
         backHref="/ia"
         backLabel="Inteligência"
@@ -65,9 +65,9 @@ export default async function RoteamentoPage() {
       </PageHeader>
 
       {clamped.length > 0 && (
-        <div className="mb-4 rounded-lg border border-warn-100 bg-warn-50 p-3 text-sm text-warn">
+        <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">
           Alguns níveis foram ajustados para caber no plano {PLANS[plan].name}: {clamped.join(", ")}. Para liberar o nível
-          de melhor qualidade, suba de plano em <Link href="/configuracoes/assinatura" className="underline">Assinatura</Link>.
+          de melhor qualidade, suba de plano em <Link href="/configuracoes/assinatura" className="link">Assinatura</Link>.
         </div>
       )}
 
@@ -82,7 +82,7 @@ export default async function RoteamentoPage() {
           )}
         </div>
         <p className="mt-1 text-sm text-muted">Escolha o que priorizar. Isso ajusta todos os níveis de uma vez.</p>
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="stagger-cards mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           {PREFERENCES.map((p) => {
             const active = activePreset === p.key;
             return (
@@ -94,7 +94,7 @@ export default async function RoteamentoPage() {
           })}
         </div>
 
-        <div className="mt-4 flex items-center gap-2 rounded-lg bg-black/[0.03] p-3 text-sm">
+        <div className="mt-4 flex items-center gap-2 rounded-lg bg-surface-2 p-3 text-sm">
           <IconSparkles className="h-4 w-4 text-[#7c3aed]" />
           <span>
             Efeito estimado de custo: <strong>{profile.level}</strong>. {profile.qualityNote}
@@ -127,7 +127,7 @@ export default async function RoteamentoPage() {
             </div>
           ))}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-black/10 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
             <div>
               <p className="text-sm font-medium">Recuperação de conhecimento</p>
               <p className="text-xs text-faint">Quanto da base de conhecimento puxar por resposta.</p>
@@ -139,7 +139,7 @@ export default async function RoteamentoPage() {
             </select>
           </div>
 
-          <label className="flex items-start gap-3 border-t border-black/10 pt-4">
+          <label className="flex items-start gap-3 border-t border-line pt-4">
             <input type="checkbox" name="cachingEnabled" defaultChecked={config.cachingEnabled} className="mt-0.5" />
             <span>
               <span className="block text-sm font-medium">Cache de perguntas repetidas</span>

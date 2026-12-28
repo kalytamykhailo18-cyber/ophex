@@ -18,7 +18,7 @@ export default async function ContaPage() {
   const user = await requireUser();
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader title="Minha conta" subtitle="Seus dados de acesso." />
 
       <div className="card card-pad mb-4 max-w-md space-y-1.5">
@@ -38,12 +38,14 @@ export default async function ContaPage() {
         </div>
       </div>
 
-      <Link href="/conta/notificacoes" className="card card-pad mb-4 flex max-w-md items-center justify-between gap-3 hover:border-brand/40">
+      <Link href="/conta/notificacoes" className="group card card-hover card-pad mb-4 flex max-w-md items-center justify-between gap-3">
         <span>
           <span className="block text-sm font-semibold text-ink">Notificações</span>
           <span className="block text-xs text-muted">Escolha o que chega até você e por qual canal.</span>
         </span>
-        <span className="text-xs font-medium text-brand">Abrir →</span>
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-brand">
+          Abrir <span className="transition-transform duration-150 group-hover:translate-x-0.5">&rarr;</span>
+        </span>
       </Link>
 
       <div className="space-y-4">

@@ -34,7 +34,7 @@ function brl(cents: number) {
 
 function ErrorBanner({ state }: { state: OnbState }) {
   if (!state?.error) return null;
-  return <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>;
+  return <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>;
 }
 
 // Botões de navegação entre passos (Voltar / Pular / Continuar), server-driven.
@@ -75,7 +75,7 @@ export default function OnboardingWizard(props: {
   const { step } = props;
 
   return (
-    <div>
+    <div className="stagger">
       <div className="mb-6">
         <h1 className="font-display text-2xl font-bold text-ink">Vamos configurar a sua clínica</h1>
         <p className="mt-1 text-sm text-muted">
@@ -104,7 +104,7 @@ export default function OnboardingWizard(props: {
         })}
       </ol>
 
-      <div className="card card-pad">
+      <div key={step} className="anim-field card card-pad">
         {step === 0 ? <ClinicStep clinic={props.clinic} /> : null}
         {step === 1 ? <SpecialtyStep specialty={props.specialty} /> : null}
         {step === 2 ? <UsersStep invited={props.invited} /> : null}
@@ -163,8 +163,8 @@ function SpecialtyStep({ specialty }: { specialty: string | null }) {
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
         {SPECIALTIES.map((s) => (
-          <label key={s.key} className="flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-2.5 hover:border-brand/40 has-[:checked]:border-brand has-[:checked]:bg-brand-50">
-            <input type="radio" name="specialty" value={s.key} defaultChecked={specialty === s.key} required className="h-4 w-4 accent-[var(--brand)]" />
+          <label key={s.key} className="flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-2.5 transition-colors hover:border-brand/40 hover:bg-brand-50/40 has-[:checked]:border-[1.5px] has-[:checked]:border-brand has-[:checked]:bg-brand-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-brand">
+            <input type="radio" name="specialty" value={s.key} defaultChecked={specialty === s.key} required className="h-4 w-4 accent-brand" />
             <span className="text-sm text-ink">{s.label}</span>
           </label>
         ))}

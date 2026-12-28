@@ -245,7 +245,7 @@ export function RuleDeleteButton({ id, conflicts }: { id: string; conflicts: num
         aria-label="Remover janela"
         title={`${conflicts} consulta(s) futura(s) usam esta janela`}
         onClick={() => setConfirming(true)}
-        className="text-warn hover:text-danger"
+        className="rounded text-warn transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger"
       >
         ×
       </button>
@@ -258,9 +258,9 @@ export function RuleDeleteButton({ id, conflicts }: { id: string; conflicts: num
       <form action={deleteAvailabilityRule} className="inline">
         <input type="hidden" name="id" value={id} />
         <input type="hidden" name="force" value="1" />
-        <SubmitButton className="text-[11px] font-medium text-danger hover:underline" pendingLabel="Removendo...">Remover mesmo assim</SubmitButton>
+        <SubmitButton className="rounded text-[11px] font-medium text-danger underline decoration-danger/40 decoration-1 underline-offset-2 transition-colors hover:decoration-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger" pendingLabel="Removendo...">Remover mesmo assim</SubmitButton>
       </form>
-      <button type="button" onClick={() => setConfirming(false)} className="text-[11px] text-faint hover:text-ink">Cancelar</button>
+      <button type="button" onClick={() => setConfirming(false)} className="rounded text-[11px] text-faint underline decoration-line decoration-1 underline-offset-2 transition-colors hover:text-ink hover:decoration-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">Cancelar</button>
     </span>
   );
 }

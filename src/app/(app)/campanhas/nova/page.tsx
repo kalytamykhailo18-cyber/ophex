@@ -34,7 +34,7 @@ export default async function NovaCampanhaPage({ searchParams }: { searchParams:
     .orderBy(whatsappTemplates.name);
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader title="Nova campanha" subtitle="Uma mensagem única para um público, respeitando opt-in, regras de modelo e quem pediu para não receber.">
         <Link href="/campanhas" className="btn btn-outline">Voltar</Link>
       </PageHeader>

@@ -141,7 +141,7 @@ export function BulkBar({
           {tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
       ) : null}
-      <button type="button" onClick={() => (allSelected ? clear() : setMany(allIds))} className="ml-auto rounded px-2 py-0.5 font-medium text-muted hover:bg-surface-2">
+      <button type="button" onClick={() => (allSelected ? clear() : setMany(allIds))} className="ml-auto rounded px-2 py-0.5 font-medium text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
         {allSelected ? "Limpar seleção" : "Selecionar todas"}
       </button>
     </div>

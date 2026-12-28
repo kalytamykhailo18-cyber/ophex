@@ -25,13 +25,13 @@ export default async function FaturamentoPage() {
   const [summary, dunning, recent] = await Promise.all([getBillingSummary(), getDunningQueue(), getRecentInvoices()]);
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="stagger mx-auto max-w-4xl">
       <div className="mb-5">
         <h1 className="text-lg font-semibold text-ink">Faturamento da plataforma</h1>
         <p className="text-sm text-muted">A receita que a plataforma cobra das clínicas. Assinaturas, faturas, inadimplência e MRR.</p>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6" data-summary>
+      <div className="stagger-cards grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6" data-summary>
         <Tile label="MRR" value={brl(summary.mrrCents)} />
         <Tile label="Ativas" value={String(summary.counts.active)} />
         <Tile label="Em teste" value={String(summary.counts.trialing)} />
@@ -46,11 +46,11 @@ export default async function FaturamentoPage() {
         {dunning.length === 0 ? (
           <p className="text-sm text-muted">Nenhum inquilino em atraso. Tudo em dia.</p>
         ) : (
-          <ul className="space-y-2">
+          <ul className="stagger-cards space-y-2">
             {dunning.map((d) => (
               <li key={d.companyId} data-dunning-row={d.companyId} className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2 last:border-0 last:pb-0">
                 <div className="min-w-0">
-                  <Link href={`/operador/faturamento/${d.companyId}`} className="text-sm font-medium text-ink hover:text-brand">{d.name}</Link>
+                  <Link href={`/operador/faturamento/${d.companyId}`} className="link text-sm font-medium">{d.name}</Link>
                   <div className="text-xs text-faint">{d.plan ? PLANS[d.plan].name : "—"} · {brl(d.netCents)}/mês · {dunningLabel(d.dunningStage)} · desde {fmtDate(d.pastDueSince)}</div>
                 </div>
                 <div className="flex shrink-0 gap-1.5">
@@ -72,10 +72,10 @@ export default async function FaturamentoPage() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[560px] text-sm">
               <thead><tr className="text-left text-xs text-muted"><th className="p-2 font-medium">Clínica</th><th className="p-2 font-medium">Referência</th><th className="p-2 font-medium">Valor</th><th className="p-2 font-medium">Situação</th><th className="p-2 font-medium">Emitida</th></tr></thead>
-              <tbody>
+              <tbody className="stagger-cards">
                 {recent.map((i) => (
                   <tr key={i.id} className="border-t border-line">
-                    <td className="p-2"><Link href={`/operador/faturamento/${i.companyId}`} className="text-ink hover:text-brand">{i.companyName}</Link></td>
+                    <td className="p-2"><Link href={`/operador/faturamento/${i.companyId}`} className="link">{i.companyName}</Link></td>
                     <td className="p-2 text-muted">{i.reference}</td>
                     <td className="p-2 text-muted">{brl(i.amountCents)}</td>
                     <td className="p-2"><span className={`badge ${INVOICE_BADGE[i.status] ?? "badge-muted"}`}>{INVOICE_LABEL[i.status] ?? i.status}</span></td>

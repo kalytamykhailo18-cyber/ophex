@@ -111,28 +111,28 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
   const checklistOpen = checklist.length - checklistDone;
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="mx-auto max-w-5xl stagger">
       <PageHeader backHref="/tarefas" backLabel="Voltar" title={t.title} subtitle={`${taskTypeLabel[t.type]} · criada por ${row.creatorName ?? t.sourceLabel ?? taskSourceLabel[t.source]}`}>
       </PageHeader>
 
       {/* Banner de estado */}
       {overdue ? (
-        <div className="mb-4 rounded-xl border border-danger-50 bg-danger-50 px-4 py-3 text-sm text-danger">
+        <div className="anim-field mb-4 rounded-xl border border-danger/30 bg-danger-50 px-4 py-3 text-sm text-danger">
           Esta tarefa está atrasada ({dueLabel(t.dueAt, now)}). Nada vence em silêncio: conclua, reprograme ou adie com um motivo.
         </div>
       ) : done ? (
-        <div className="mb-4 rounded-xl border border-success-50 bg-success-50 px-4 py-3 text-sm text-success">
+        <div className="anim-field mb-4 rounded-xl border border-success/30 bg-success-50 px-4 py-3 text-sm text-success">
           Concluída em {fmtDateTime(t.completedAt)}.{t.recurrence !== "none" ? " A próxima ocorrência foi gerada automaticamente." : ""}
         </div>
       ) : snoozed ? (
-        <div className="mb-4 rounded-xl border border-line bg-surface-2 px-4 py-3 text-sm text-muted">
+        <div className="anim-field mb-4 rounded-xl border border-line bg-surface-2 px-4 py-3 text-sm text-muted">
           Adiada (soneca) até {fmtDateTime(t.snoozedUntil)}. O prazo não mudou; ela volta às visões de hoje na data da soneca.
         </div>
       ) : null}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* Coluna principal */}
-        <div className="space-y-5 lg:col-span-2">
+        <div className="stagger-cards space-y-5 lg:col-span-2">
           {/* Ações de estado */}
           <div className="card card-pad flex flex-wrap items-center gap-2">
             <span className={`badge ${taskStatusBadge[t.status]}`}>{taskStatusLabel[t.status]}</span>
@@ -202,12 +202,12 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
                   <li key={c.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
                     <form action={toggleChecklistItem} className="flex items-center gap-2">
                       <input type="hidden" name="itemId" value={c.id} />
-                      <button className={`flex h-5 w-5 items-center justify-center rounded border ${c.done ? "border-brand bg-brand-600 text-white" : "border-line"}`} aria-label="Alternar item">
+                      <button className={`flex h-5 w-5 items-center justify-center rounded border transition-colors ${c.done ? "border-brand bg-brand text-white" : "border-line-strong hover:border-brand"}`} aria-label="Alternar item">
                         {c.done ? <IconCheck className="h-3 w-3" /> : null}
                       </button>
                       <span className={c.done ? "text-sm text-faint line-through" : "text-sm text-ink"}>{c.label}</span>
                     </form>
-                    <form action={deleteChecklistItem}><input type="hidden" name="itemId" value={c.id} /><SubmitButton className="text-faint hover:text-danger" pendingLabel="" aria-label="Remover item"><IconX className="h-4 w-4" /></SubmitButton></form>
+                    <form action={deleteChecklistItem}><input type="hidden" name="itemId" value={c.id} /><SubmitButton className="rounded text-muted transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger" pendingLabel="" aria-label="Remover item"><IconX className="h-4 w-4" /></SubmitButton></form>
                   </li>
                 ))}
               </ul>
@@ -241,7 +241,7 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
         </div>
 
         {/* Barra lateral */}
-        <div className="space-y-5">
+        <div className="stagger-cards space-y-5">
           {/* Prioridade */}
           <form action={setTaskPriority} className="card card-pad space-y-2">
             <label className="label">Prioridade</label>
@@ -302,11 +302,11 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
           <div className="card card-pad space-y-2">
             <label className="label">Vinculada a</label>
             {row.contactName ? (
-              <Link href={`/pacientes/${t.linkContactId}`} className="text-sm text-brand hover:underline">{row.contactName}</Link>
+              <Link href={`/pacientes/${t.linkContactId}`} className="link text-sm">{row.contactName}</Link>
             ) : t.linkAppointmentId ? (
               <span className="text-sm text-muted">Uma consulta da agenda</span>
             ) : t.linkPaymentId ? (
-              <Link href={`/financeiro/${t.linkPaymentId}`} className="text-sm text-brand hover:underline">Uma cobrança</Link>
+              <Link href={`/financeiro/${t.linkPaymentId}`} className="link text-sm">Uma cobrança</Link>
             ) : (
               <p className="text-sm text-faint">Sem registro vinculado.</p>
             )}

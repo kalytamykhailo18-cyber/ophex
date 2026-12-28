@@ -36,7 +36,7 @@ export function FieldHint({ label, children }: { label?: string; children: React
         aria-expanded={open}
         aria-controls={id}
         aria-label={label ? `Ajuda: ${label}` : "Ajuda deste campo"}
-        className="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full text-faint transition-colors hover:text-brand"
+        className="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full text-faint transition-colors hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1"
       >
         <IconHelp className="h-4 w-4" />
       </button>

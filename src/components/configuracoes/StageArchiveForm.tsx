@@ -38,9 +38,9 @@ export default function StageArchiveForm({
 
   return (
     <>
-      <form ref={formRef} action={archiveStage} className="mt-2 flex flex-wrap items-center gap-2 border-t border-black/5 pt-2 text-xs">
+      <form ref={formRef} action={archiveStage} className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2 text-xs">
         <input type="hidden" name="id" value={stageId} />
-        <span className="opacity-60">Arquivar e mover os {count} contato(s) para</span>
+        <span className="text-muted">Arquivar e mover os {count} contato(s) para</span>
         <select
           name="reassignTo"
           value={reassignTo}

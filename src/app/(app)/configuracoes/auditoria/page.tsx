@@ -116,7 +116,7 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
   };
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader
         title="Auditoria"
         subtitle="Registro de toda ação sensível, incluindo cada ação da IA. Filtre por categoria, período ou texto para revisar."
@@ -175,12 +175,12 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                          denied ? "bg-danger-50 text-danger" : ai ? "bg-amber-50 text-amber-700" : "bg-brand-50 text-brand"
+                          denied ? "bg-danger-50 text-danger" : ai ? "bg-warn-50 text-warn" : "bg-brand-50 text-brand"
                         }`}
                       >
                         {actionLabel(e.action)}
                       </span>
-                      {ai && <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800" data-ai-badge>IA</span>}
+                      {ai && <span className="rounded-md bg-warn-50 px-1.5 py-0.5 text-[10px] font-semibold text-warn" data-ai-badge>IA</span>}
                       <span className="text-sm font-medium text-ink">{e.actorName}</span>
                     </div>
                     <p className="mt-1 text-sm text-muted">{e.detail}</p>
@@ -197,13 +197,13 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
                 {page > 1 ? (
                   <Link href={`/configuracoes/auditoria${qs({ pg: page - 1 === 1 ? "" : String(page - 1) })}`} className="btn btn-sm btn-outline" data-page-prev>Anterior<LinkPending /></Link>
                 ) : (
-                  <span className="btn btn-sm btn-outline pointer-events-none opacity-50">Anterior</span>
+                  <span className="btn btn-sm btn-outline pointer-events-none text-faint">Anterior</span>
                 )}
                 <span className="text-faint">Página {page} de {pageCount}</span>
                 {page < pageCount ? (
                   <Link href={`/configuracoes/auditoria${qs({ pg: String(page + 1) })}`} className="btn btn-sm btn-outline" data-page-next>Próxima<LinkPending /></Link>
                 ) : (
-                  <span className="btn btn-sm btn-outline pointer-events-none opacity-50">Próxima</span>
+                  <span className="btn btn-sm btn-outline pointer-events-none text-faint">Próxima</span>
                 )}
               </div>
             </nav>

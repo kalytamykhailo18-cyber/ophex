@@ -50,7 +50,7 @@ export default function AiAssistPanel({
 
       {/* Consentimento primeiro (spec 8.9) */}
       {!consentCaptured ? (
-        <div className="rounded-xl border border-warn-50 bg-warn-50 p-3">
+        <div className="rounded-xl border border-warn/30 bg-warn-50 p-3">
           <p className="text-sm text-warn">
             Gravar ou transcrever a consulta exige o consentimento do paciente. Registre o consentimento para habilitar a transcrição.
             O conteúdo segue a LGPD (retenção, acesso e exclusão).
@@ -100,7 +100,7 @@ export default function AiAssistPanel({
           </div>
         </div>
       ) : status === "accepted" ? (
-        <div className="rounded-lg border border-success-50 bg-success-50 px-3 py-2 text-sm text-success">
+        <div className="rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-sm text-success">
           Rascunho de IA aceito no atendimento abaixo. Edite o que precisar e assine — o registro é atribuído a você.
           <form action={discardAiDraft} className="mt-2">
             <input type="hidden" name="encounterId" value={encounterId} />
@@ -116,7 +116,7 @@ export default function AiAssistPanel({
             <textarea name="transcript" rows={4} className="textarea" placeholder="Ex.: Paciente refere dor lombar há 3 semanas. Ao exame, PA 130x85, marcha preservada. Hipótese de lombalgia mecânica. Conduta: analgesia e retorno em 15 dias." />
             <p className="mt-0.5 text-[11px] text-faint">Anexar/gravar áudio entra com o microfone e a chave de IA; a transcrição por texto já funciona.</p>
           </div>
-          {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+          {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
           <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Gerando..." : "Gerar rascunho com IA"}</button>
         </form>
       )}

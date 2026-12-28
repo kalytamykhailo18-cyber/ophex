@@ -155,13 +155,13 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
 
       {/* Período + clínica + profissional */}
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-        <span className="opacity-50">Período:</span>
+        <span className="text-faint">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
           <FilterLink key={k} href={`/relatorios/clinico${qs({ range: k })}`} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
         {!user.clinicId && clinicList.length > 0 && (
           <>
-            <span className="ml-2 opacity-50">Clínica:</span>
+            <span className="ml-2 text-faint">Clínica:</span>
             <FilterLink href={`/relatorios/clinico${qs({ clinic: undefined })}`} active={!clinicFilter}>Todas</FilterLink>
             {clinicList.map((c) => (
               <FilterLink key={c.id} href={`/relatorios/clinico${qs({ clinic: c.id })}`} active={clinicFilter === c.id}>{c.name}</FilterLink>
@@ -170,7 +170,7 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
         )}
         {!isDoctor && professionals.length > 0 && (
           <>
-            <span className="ml-2 opacity-50">Profissional:</span>
+            <span className="ml-2 text-faint">Profissional:</span>
             <FilterLink href={`/relatorios/clinico${qs({ prof: undefined })}`} active={!profFilter}>Todos</FilterLink>
             {professionals.map((p) => (
               <FilterLink key={p.id} href={`/relatorios/clinico${qs({ prof: p.id })}`} active={profFilter === p.id}>{p.name}</FilterLink>
@@ -179,10 +179,10 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
         )}
       </div>
 
-      <p className="mb-4 text-xs opacity-60">
+      <p className="mb-4 text-xs text-faint">
         {rangeLabel(range)} · fuso de Brasília · só contagens e taxas; nenhum texto clínico aparece aqui.
         {!clinical && <span className="ml-1 rounded bg-zinc-100 px-1.5 py-0.5 text-zinc-700">células pequenas aparecem como &lt; {MIN_CELL} para proteger a identificação do paciente</span>}
-        {partial && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">período em curso (parcial)</span>}
+        {partial && <span className="ml-1 rounded badge badge-warn">período em curso (parcial)</span>}
       </p>
 
       {/* Destaques */}
@@ -198,14 +198,14 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
         <div className="card p-5">
           <h2 className="text-sm font-medium">Finalização das notas</h2>
           <p className="mt-2 text-sm">Tempo médio para assinar a nota: <span className="font-semibold">{finN > 0 ? fmtDur(avgFinalizeH) : "—"}</span></p>
-          <p className="mt-1 text-xs opacity-60">Da criação do atendimento até a assinatura, nos atendimentos assinados no período. {pendingSignature > 0 && <>Há {cell(pendingSignature)} aguardando assinatura agora.</>}</p>
+          <p className="mt-1 text-xs text-faint">Da criação do atendimento até a assinatura, nos atendimentos assinados no período. {pendingSignature > 0 && <>Há {cell(pendingSignature)} aguardando assinatura agora.</>}</p>
         </div>
         <div className="card p-5">
           <h2 className="text-sm font-medium">Exames</h2>
           <ul className="mt-2 space-y-1 text-sm">
             <li className="flex items-center justify-between"><span>Solicitados no período</span><span className="tabular-nums font-semibold">{cell(examRequested)}</span></li>
             <li className="flex items-center justify-between"><span>Revisados no período</span><span className="tabular-nums font-semibold">{cell(examReviewed)}</span></li>
-            <li className="flex items-center justify-between"><span>Resultado aguardando revisão</span><span className={`tabular-nums font-semibold ${examAwaitingReview > 0 ? "text-amber-700" : ""}`}>{cell(examAwaitingReview)}</span></li>
+            <li className="flex items-center justify-between"><span>Resultado aguardando revisão</span><span className={`tabular-nums font-semibold ${examAwaitingReview > 0 ? "text-warn" : ""}`}>{cell(examAwaitingReview)}</span></li>
           </ul>
         </div>
       </div>
@@ -216,7 +216,7 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
           <h2 className="text-sm font-medium">Procedimentos por tipo</h2>
           <ul className="mt-2 space-y-1 text-sm">
             {procNameRows.map(([name, n]) => (
-              <li key={name} className="flex items-center justify-between"><span>{name}</span><span className="tabular-nums opacity-70">{cell(n)}</span></li>
+              <li key={name} className="flex items-center justify-between"><span>{name}</span><span className="tabular-nums text-muted">{cell(n)}</span></li>
             ))}
           </ul>
         </div>
@@ -228,11 +228,11 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
           <h2 className="text-sm font-medium">Consumo de materiais</h2>
           <ul className="mt-2 space-y-1 text-sm">
             {matRowsAgg.map(([name, q]) => (
-              <li key={name} className="flex items-center justify-between"><span>{name}</span><span className="tabular-nums opacity-70">{cell(q)}</span></li>
+              <li key={name} className="flex items-center justify-between"><span>{name}</span><span className="tabular-nums text-muted">{cell(q)}</span></li>
             ))}
           </ul>
-          {shortfalls > 0 && <p className="mt-2 text-xs text-amber-700">{shortfalls} baixa(s) de material acima do disponível no estoque no período (divergência a revisar).</p>}
-          <p className="mt-1 text-xs opacity-50">Consumo pelos materiais lançados em procedimentos com data no período.</p>
+          {shortfalls > 0 && <p className="mt-2 text-xs text-warn">{shortfalls} baixa(s) de material acima do disponível no estoque no período (divergência a revisar).</p>}
+          <p className="mt-1 text-xs text-faint">Consumo pelos materiais lançados em procedimentos com data no período.</p>
         </div>
       )}
 
@@ -240,9 +240,10 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
       {!isDoctor && profRows.length > 0 && (
         <div className="card mt-4 p-5">
           <h2 className="text-sm font-medium">Por profissional</h2>
-          <table className="mt-3 w-full text-sm">
+          <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[28rem] text-sm">
             <thead>
-              <tr className="text-left text-xs opacity-60">
+              <tr className="text-left text-xs text-faint">
                 <th className="pb-1 font-medium">Profissional</th>
                 <th className="pb-1 text-right font-medium">Atendimentos assinados</th>
                 <th className="pb-1 text-right font-medium">Procedimentos</th>
@@ -250,7 +251,7 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
             </thead>
             <tbody className="stagger">
               {profRows.map((d) => (
-                <tr key={d.id} className="border-t border-black/5">
+                <tr key={d.id} className="border-t border-line">
                   <td className="py-1.5">{d.name}</td>
                   <td className="py-1.5 text-right tabular-nums">{cell(d.enc)}</td>
                   <td className="py-1.5 text-right tabular-nums">{cell(d.proc)}</td>
@@ -258,17 +259,18 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
       {/* Notas de honestidade e privacidade */}
-      <div className="card mt-4 border-dashed p-5 text-xs opacity-70">
+      <div className="card mt-4 border-dashed p-5 text-xs text-muted">
         <p>Este relatório mostra apenas contagens e taxas. O conteúdo das notas, diagnósticos e resultados nunca aparece aqui, nem para quem tem acesso clínico.</p>
         <p className="mt-2">A exportação do detalhe clínico é um acesso à parte e auditado: fica disponível para papéis com acesso clínico (médico, administrador, dono), não para a gestão não-clínica.</p>
       </div>
 
       {clinical && (
-        <Link href="/pacientes" className="mt-4 inline-flex items-center gap-1 text-sm text-brand hover:underline">Ver pacientes <IconArrowRight className="h-4 w-4" /></Link>
+        <Link href="/pacientes" className="mt-4 inline-flex items-center gap-1 text-sm link">Ver pacientes <IconArrowRight className="h-4 w-4" /></Link>
       )}
     </div>
   );
@@ -283,8 +285,8 @@ function fmtDur(hours: number): string {
 function Stat({ label, value, tone }: { label: string; value: number | string; tone?: "warn" }) {
   return (
     <div className="card p-4">
-      <p className="text-xs opacity-60">{label}</p>
-      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "warn" ? "text-amber-700" : ""}`}>{value}</p>
+      <p className="text-xs text-faint">{label}</p>
+      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "warn" ? "text-warn" : ""}`}>{value}</p>
     </div>
   );
 }

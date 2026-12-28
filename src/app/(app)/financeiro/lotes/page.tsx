@@ -60,12 +60,12 @@ export default async function LotesPage({ searchParams }: { searchParams: Promis
   const errMsg = err === "vazio" ? "Não há guias emitidas sem lote para essa operadora." : err === "operadora" ? "Escolha uma operadora válida." : null;
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader Icon={IconWallet} iconColor="#0369a1" title="Lotes de convênio" subtitle="Agrupe as guias emitidas por operadora e concilie o pagamento.">
         <Link href="/financeiro/guias" className="btn btn-outline">Ver guias</Link>
       </PageHeader>
 
-      {errMsg ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
+      {errMsg ? <p className="mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
 
       {isManagement ? (
         <div className="card card-pad mb-5" data-batch-produce>
@@ -113,7 +113,7 @@ export default async function LotesPage({ searchParams }: { searchParams: Promis
               {rows.map((r) => (
                 <tr key={r.id} className="group border-b border-line transition-colors last:border-0 hover:bg-brand-50" data-batch-row data-batch-status={r.status}>
                   <td className="px-4 py-3">
-                    <Link href={`/financeiro/lotes/${r.id}`} className="font-semibold text-brand underline decoration-brand/30 decoration-1 underline-offset-2 transition-colors group-hover:decoration-brand">{r.number}</Link>
+                    <Link href={`/financeiro/lotes/${r.id}`} className="link font-semibold group-hover:decoration-brand">{r.number}</Link>
                   </td>
                   <td className="px-4 py-3 text-ink">{r.insurerName ?? "—"}</td>
                   <td className="px-4 py-3 text-muted">{r.guideCount}</td>

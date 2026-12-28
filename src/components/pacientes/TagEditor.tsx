@@ -86,7 +86,7 @@ export default function TagEditor({
             aria-busy={removingId === t.id || undefined}
             data-pending={removingId === t.id ? "" : undefined}
             aria-label={`Remover etiqueta ${t.name}`}
-            className="ml-0.5 rounded-full px-1 leading-none hover:bg-black/20 disabled:opacity-50"
+            className="ml-0.5 rounded-full px-1 leading-none transition-colors hover:bg-black/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70 disabled:opacity-50"
           >
             ×
           </button>

@@ -45,7 +45,7 @@ export default function DashboardBuilder({
       <input type="hidden" name="tiles" value={order.join(",")} />
 
       <div>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-60">Blocos no painel</h3>
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-faint">Blocos no painel</h3>
         {order.length === 0 ? (
           <p className="rounded-lg border border-dashed border-line p-4 text-sm text-faint">Nenhum bloco. Adicione abaixo.</p>
         ) : (
@@ -65,13 +65,13 @@ export default function DashboardBuilder({
       </div>
 
       <div>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-60">Disponíveis</h3>
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-faint">Disponíveis</h3>
         {notSelected.length === 0 ? (
           <p className="text-xs text-faint">Todos os blocos disponíveis já estão no painel.</p>
         ) : (
           <ul className="space-y-2">
             {notSelected.map((t) => (
-              <li key={t.key} data-available={t.key} className="anim-field flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2 opacity-80">
+              <li key={t.key} data-available={t.key} className="anim-field flex items-center justify-between gap-2 rounded-lg border border-line bg-surface-2/50 px-3 py-2">
                 <span>
                   <span className="block text-sm font-medium text-ink">{t.title}</span>
                   <span className="block text-xs text-faint">{t.desc}</span>

@@ -31,7 +31,7 @@ export default function AddendumForm({ encounterId }: { encounterId: string }) {
       <input type="hidden" name="id" value={encounterId} />
       <label className="label">Adendo / correção</label>
       <textarea name="text" rows={3} required placeholder="Acréscimo ao atendimento assinado" className="textarea" />
-      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
           {pending ? "Salvando..." : "Salvar adendo"}

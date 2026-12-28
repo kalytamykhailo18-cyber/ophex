@@ -497,7 +497,7 @@ export default function ConversationView({
             <button
               type="button"
               onClick={() => { setSearch(""); setShowSearch(false); }}
-              className="shrink-0 rounded px-2 py-0.5 text-[11px] font-medium text-muted hover:bg-surface-2"
+              className="shrink-0 rounded px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
             >
               Fechar
             </button>
@@ -507,7 +507,7 @@ export default function ConversationView({
             type="button"
             onClick={() => setShowSearch(true)}
             data-thread-search-toggle
-            className="ml-auto flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-muted hover:bg-surface-2"
+            className="ml-auto flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
           >
             Buscar na conversa
           </button>
@@ -554,7 +554,7 @@ export default function ConversationView({
                     type="button"
                     data-retry={m.id}
                     onClick={() => retry(m.id)}
-                    className="rounded-full bg-white/20 px-2 py-0.5 font-semibold hover:bg-white/30"
+                    className="rounded-full bg-white/20 px-2 py-0.5 font-semibold transition-colors hover:bg-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
                   >
                     Reenviar
                   </button>
@@ -569,13 +569,13 @@ export default function ConversationView({
         {/* Mensagens agendadas pendentes (§2b): visível mesmo fora da janela,
             para o operador poder cancelar antes de disparar. */}
         {scheduled.length > 0 ? (
-          <div data-scheduled-list className="border-b border-line bg-amber-50/70 px-4 py-2 text-xs text-amber-900">
+          <div data-scheduled-list className="border-b border-line bg-warn-50 px-4 py-2 text-xs text-warn">
             <p className="mb-1 font-semibold">Mensagens agendadas</p>
             <ul className="space-y-1">
               {scheduled.map((s) => (
                 <li key={s.id} data-scheduled={s.id}>
                   {editingId === s.id ? (
-                    <form action={editScheduledMessage} data-edit-scheduled-form={s.id} className="flex flex-col gap-1 rounded-lg border border-amber-300 bg-surface p-2">
+                    <form action={editScheduledMessage} data-edit-scheduled-form={s.id} className="anim-field flex flex-col gap-1 rounded-lg border border-warn/30 bg-surface p-2">
                       <input type="hidden" name="id" value={s.id} />
                       <input type="hidden" name="conversationId" value={conversationId} />
                       <textarea
@@ -598,7 +598,7 @@ export default function ConversationView({
                         className="w-full rounded-lg border border-line-strong bg-surface px-2 py-1 text-xs text-ink outline-none focus:border-brand"
                       />
                       <div className="flex justify-end gap-2">
-                        <button type="button" onClick={() => setEditingId(null)} className="rounded px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-100">Cancelar</button>
+                        <button type="button" onClick={() => setEditingId(null)} className="rounded px-2 py-0.5 font-medium text-warn transition-colors hover:bg-warn-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-warn">Cancelar</button>
                         <SubmitButton className="btn btn-xs btn-wa" pendingLabel="Salvando..." data-edit-scheduled-save={s.id}>Salvar</SubmitButton>
                       </div>
                     </form>
@@ -613,14 +613,14 @@ export default function ConversationView({
                           type="button"
                           data-edit-scheduled={s.id}
                           onClick={() => { setEditingId(s.id); setEditBody(s.body); setEditAt(toLocalInput(new Date(s.runAt))); }}
-                          className="rounded px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-100"
+                          className="rounded px-2 py-0.5 font-medium text-warn transition-colors hover:bg-warn-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-warn"
                         >
                           Editar
                         </button>
                         <form action={cancelScheduledMessage}>
                           <input type="hidden" name="id" value={s.id} />
                           <input type="hidden" name="conversationId" value={conversationId} />
-                          <SubmitButton className="rounded px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-100" pendingLabel="..." data-cancel-scheduled={s.id}>Cancelar</SubmitButton>
+                          <SubmitButton className="rounded px-2 py-0.5 font-medium text-warn transition-colors hover:bg-warn-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-warn" pendingLabel="..." data-cancel-scheduled={s.id}>Cancelar</SubmitButton>
                         </form>
                       </div>
                     </div>
@@ -643,7 +643,7 @@ export default function ConversationView({
             {templates.length === 0 ? (
               <p className="text-xs">
                 Nenhum modelo aprovado.{" "}
-                <a href="/configuracoes/whatsapp/modelos" className="font-semibold underline">Criar um modelo</a>.
+                <a href="/configuracoes/whatsapp/modelos" className="link font-semibold">Criar um modelo</a>.
               </p>
             ) : (
               <form action={handleTemplate} className="flex flex-wrap items-center gap-2">
@@ -694,7 +694,7 @@ export default function ConversationView({
                 <ul className="space-y-1">
                   {qrFiltered.map((r) => (
                     <li key={r.id}>
-                      <button type="button" data-qr={r.shortcut} onClick={() => insertReply(r.text)} className="block w-full rounded-lg px-2 py-1.5 text-left hover:bg-surface-2">
+                      <button type="button" data-qr={r.shortcut} onClick={() => insertReply(r.text)} className="block w-full rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                         <span className="text-xs font-semibold text-ink">/{r.shortcut}</span>
                         {r.title ? <span className="ml-1 text-[11px] text-faint">{r.title}</span> : null}
                         <span className="block truncate text-[11px] text-muted">{r.text}</span>
@@ -755,7 +755,7 @@ export default function ConversationView({
             aria-busy={aiPending || undefined}
             data-pending={aiPending ? "" : undefined}
             title="Sugerir resposta com IA"
-            className="flex shrink-0 items-center gap-1 rounded-full border border-accent/40 px-3 py-2 text-xs font-semibold text-accent hover:bg-accent-50 disabled:opacity-60"
+            className="flex shrink-0 items-center gap-1 rounded-full border border-accent/40 px-3 py-2 text-xs font-semibold text-accent transition-colors hover:bg-accent-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-60"
           >
             <IconSparkles className="h-3.5 w-3.5" /> {aiPending ? "..." : "IA"}
           </button>
@@ -768,7 +768,7 @@ export default function ConversationView({
               aria-haspopup="true"
               aria-expanded={showQR}
               aria-controls={showQR ? qrPanelId : undefined}
-              className="flex shrink-0 items-center gap-1 rounded-full border border-line-strong px-3 py-2 text-xs font-semibold text-muted hover:bg-surface-2"
+              className="flex shrink-0 items-center gap-1 rounded-full border border-line-strong px-3 py-2 text-xs font-semibold text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
             >
               Respostas
             </button>
@@ -781,7 +781,7 @@ export default function ConversationView({
             aria-haspopup="true"
             aria-expanded={showAttach}
             aria-controls={showAttach ? attachPanelId : undefined}
-            className="flex shrink-0 items-center gap-1 rounded-full border border-line-strong px-3 py-2 text-xs font-semibold text-muted hover:bg-surface-2"
+            className="flex shrink-0 items-center gap-1 rounded-full border border-line-strong px-3 py-2 text-xs font-semibold text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
           >
             Anexar
           </button>
@@ -793,7 +793,7 @@ export default function ConversationView({
             aria-haspopup="true"
             aria-expanded={showSchedule}
             aria-controls={showSchedule ? schedPanelId : undefined}
-            className="flex shrink-0 items-center gap-1 rounded-full border border-line-strong px-3 py-2 text-xs font-semibold text-muted hover:bg-surface-2"
+            className="flex shrink-0 items-center gap-1 rounded-full border border-line-strong px-3 py-2 text-xs font-semibold text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
           >
             Agendar
           </button>

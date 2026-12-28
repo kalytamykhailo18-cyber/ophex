@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { WELCOME_TOUR } from "@/lib/tour-content";
 import { IconX } from "@/components/icons";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
+import { useDelayedUnmount } from "@/components/ui/useDelayedUnmount";
 
 // Event other components dispatch to relaunch the tour (e.g. the Help panel).
 export const TOUR_OPEN_EVENT = "ophex:tour:open";
@@ -29,6 +30,7 @@ export default function Tour({
   const panelRef = useRef<HTMLDivElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
+  const { mounted, leaving } = useDelayedUnmount(open);
 
   // Auto-open once for a brand-new user landing on the dashboard.
   useEffect(() => {
@@ -93,18 +95,25 @@ export default function Tour({
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
-  if (!open || typeof document === "undefined") return null;
+  if ((!open && !mounted) || typeof document === "undefined") return null;
   const current = WELCOME_TOUR[step];
 
   return createPortal(
-    <div className="anim-backdrop fixed inset-0 z-[85] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4">
+    <div
+      className={`fixed inset-0 z-[85] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4 ${
+        leaving ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"
+      }`}
+    >
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="tour-title"
+        aria-hidden={leaving || undefined}
         data-tour
-        className="anim-dialog w-full max-w-md rounded-t-2xl border border-line bg-surface p-5 shadow-2xl sm:rounded-2xl"
+        className={`w-full max-w-md rounded-t-2xl border border-line bg-surface p-5 shadow-2xl sm:rounded-2xl ${
+          leaving ? "anim-dialog-out" : "anim-dialog"
+        }`}
       >
         <div className="flex items-start justify-between gap-3">
           <span className="text-[11px] font-semibold uppercase tracking-wide text-brand">
@@ -114,7 +123,7 @@ export default function Tour({
             type="button"
             onClick={close}
             aria-label="Fechar tour"
-            className="-mr-1 -mt-1 flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2"
+            className="-mr-1 -mt-1 flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
           >
             <IconX className="h-4 w-4" />
           </button>

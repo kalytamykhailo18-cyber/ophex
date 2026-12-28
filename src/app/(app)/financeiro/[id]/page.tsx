@@ -119,13 +119,13 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
   else if (c.sentResult === "failed" && isOpen) banner = { tone: "warn", text: "A última tentativa de envio do link falhou. Corrija o contato ou use outro canal." };
 
   const bannerClass: Record<string, string> = {
-    danger: "border-danger-50 bg-danger-50 text-danger",
-    warn: "border-warn-50 bg-warn-50 text-warn",
+    danger: "border-danger/30 bg-danger-50 text-danger",
+    warn: "border-warn/30 bg-warn-50 text-warn",
     muted: "border-line bg-surface-2 text-muted",
   };
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/financeiro" backLabel="Voltar ao financeiro" title={c.description} subtitle={`${brl(c.amountCents)} · ${paymentMethodLabel[c.method]}`}>
       </PageHeader>
 

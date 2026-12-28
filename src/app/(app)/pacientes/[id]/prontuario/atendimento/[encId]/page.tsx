@@ -76,7 +76,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
   const canViewClinical = user.role === "doctor" || user.role === "admin" || user.role === "owner";
 
   const backLink = (
-    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="link inline-flex items-center gap-1 text-sm font-medium" />
   );
 
   // Papéis não-clínicos não abrem o editor de atendimento (spec 8.2).
@@ -138,7 +138,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
       : null;
 
   const rightRail = (
-    <div className="space-y-4">
+    <div className="stagger-cards space-y-4">
       <div className="card card-pad">
         <h2 className="text-sm font-semibold text-ink">Problemas ativos</h2>
         {activeProblems.length === 0 ? (
@@ -199,7 +199,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
   );
 
   return (
-    <div>
+    <div className="stagger">
       {backLink}
       {/* Cabeçalho só da impressão (§467): contexto da nota na folha. */}
       <div className="print-only mb-4">
@@ -222,13 +222,13 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
       </div>
 
       {apptUnsettled ? (
-        <div className="mb-4 rounded-xl border border-warn-100 bg-warn-50 px-4 py-2.5 text-sm text-warn">
+        <div className="anim-field mb-4 rounded-xl border border-warn/30 bg-warn-50 px-4 py-2.5 text-sm text-warn">
           Este atendimento está ligado a uma consulta ainda não confirmada/paga. O registro clínico é independente do faturamento e pode ser assinado assim mesmo.
         </div>
       ) : null}
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-4">
+        <div className="stagger-cards lg:col-span-2 space-y-4">
           {enc.status === "draft" && isAuthor ? (
             <>
               <AiAssistPanel
@@ -278,7 +278,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
           ) : (
             <>
               {enc.status === "draft" ? (
-                <div className="rounded-xl border border-warn-100 bg-warn-50 px-4 py-2.5 text-sm text-warn">
+                <div className="anim-field rounded-xl border border-warn/30 bg-warn-50 px-4 py-2.5 text-sm text-warn">
                   Rascunho em edição por {authorName}. Apenas o autor edita este atendimento.
                 </div>
               ) : (

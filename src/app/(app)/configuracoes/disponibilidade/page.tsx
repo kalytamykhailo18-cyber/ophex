@@ -139,7 +139,7 @@ export default async function DisponibilidadePage({
   );
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader title="Disponibilidade" subtitle="Defina quando e onde cada profissional atende.">
         <Link href="/agenda" className="btn btn-outline">Voltar à agenda</Link>
       </PageHeader>
@@ -172,7 +172,7 @@ export default async function DisponibilidadePage({
       )}
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-5">
+        <div className="stagger-cards lg:col-span-2 space-y-5">
           {/* Weekly working hours */}
           <div className="card card-pad">
             <h2 className="section-title mb-3">Horários semanais</h2>
@@ -221,7 +221,7 @@ export default async function DisponibilidadePage({
                     ) : (
                       <form action={deleteTimeBlock} className="inline">
                         <input type="hidden" name="id" value={bk.id} />
-                        <SubmitButton aria-label="Remover bloqueio" className="text-faint hover:text-danger" pendingLabel="×">×</SubmitButton>
+                        <SubmitButton aria-label="Remover bloqueio" className="rounded px-1 leading-none text-faint transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger" pendingLabel="×">×</SubmitButton>
                       </form>
                     )}
                   </li>
@@ -265,7 +265,7 @@ export default async function DisponibilidadePage({
 
       {/* Holidays + rooms */}
       {clinicId ? (
-        <div className="mt-5 grid gap-5 lg:grid-cols-2">
+        <div className="stagger-cards mt-5 grid gap-5 lg:grid-cols-2">
           <div className="card card-pad">
             <h2 className="section-title mb-3">Feriados da clínica</h2>
             {futureHolidays.length === 0 ? (
@@ -277,7 +277,7 @@ export default async function DisponibilidadePage({
                     <span className="text-sm text-ink">{h.date.split("-").reverse().join("/")} · {h.name}</span>
                     <form action={deleteHoliday} className="inline">
                       <input type="hidden" name="id" value={h.id} />
-                      <SubmitButton aria-label="Remover feriado" className="text-faint hover:text-danger" pendingLabel="×">×</SubmitButton>
+                      <SubmitButton aria-label="Remover feriado" className="rounded px-1 leading-none text-faint transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger" pendingLabel="×">×</SubmitButton>
                     </form>
                   </li>
                 ))}
@@ -306,7 +306,7 @@ export default async function DisponibilidadePage({
                       action={deleteRoom}
                       fields={{ id: rm.id }}
                       triggerLabel="×"
-                      triggerClassName="text-faint hover:text-danger"
+                      triggerClassName="rounded px-1 leading-none text-faint transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger"
                       triggerProps={{ "aria-label": `Remover sala ${rm.name}` }}
                       title="Remover esta sala?"
                       description={

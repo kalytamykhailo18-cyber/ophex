@@ -28,13 +28,13 @@ export default async function ConveniosPage({ searchParams }: { searchParams: Pr
     <div>
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Convênios" subtitle="Operadoras de saúde e planos aceitos pela clínica." />
 
-      {sp.err ? <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{ERR[sp.err] ?? "Não foi possível salvar."}</div> : null}
-      {sp.ok ? <div className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Salvo.</div> : null}
+      {sp.err ? <div className="mb-4 rounded-lg bg-danger-50 p-3 text-sm text-danger">{ERR[sp.err] ?? "Não foi possível salvar."}</div> : null}
+      {sp.ok ? <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Salvo.</div> : null}
 
       <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
         {/* Nova operadora */}
         <form action={createInsurer} className="card h-fit space-y-3 p-4">
-          <p className="text-xs font-medium opacity-60">Nova operadora</p>
+          <p className="text-xs font-medium text-faint">Nova operadora</p>
           <label className="block text-xs">Nome
             <input name="name" required maxLength={120} placeholder="Ex.: Unimed" className="input input-sm w-full" />
           </label>
@@ -52,7 +52,7 @@ export default async function ConveniosPage({ searchParams }: { searchParams: Pr
             allInsurers.map((ins) => {
               const used = patientCounts.get(ins.id) ?? 0;
               return (
-              <div key={ins.id} data-insurer={ins.id} data-insurer-name={ins.name} className={`card p-4 ${ins.active ? "" : "opacity-60"}`}>
+              <div key={ins.id} data-insurer={ins.id} data-insurer-name={ins.name} className={`card p-4 ${ins.active ? "" : "text-faint"}`}>
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <span className="text-sm font-semibold text-ink">{ins.name}</span>

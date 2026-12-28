@@ -81,7 +81,7 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
   };
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader
         Icon={IconFunnel}
         iconColor="#c026d3"
@@ -122,10 +122,10 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
               key={t.id}
               href={qp({ tag: t.id })}
               aria-current={activeTag === t.id ? "true" : undefined}
-              className="group inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[13px] font-medium shadow-[0_1px_1px_rgba(16,29,54,0.04)] transition-all duration-150 ease-out hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+              className="group inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] font-medium shadow-[0_1px_1px_rgba(16,29,54,0.04)] transition-all duration-150 ease-out hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
               style={
                 activeTag === t.id
-                  ? { backgroundColor: t.color, color: "#fff", borderColor: t.color }
+                  ? { backgroundColor: t.color, color: "#fff", borderColor: t.color, borderWidth: 1.5, fontWeight: 600, boxShadow: `0 1px 2px ${t.color}40` }
                   : { backgroundColor: `${t.color}14`, color: t.color, borderColor: `${t.color}55` }
               }
             >
@@ -136,7 +136,7 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
       )}
 
       {stages.length === 0 ? (
-        <div className="card p-6 text-sm opacity-70">Este funil ainda não tem etapas. Configure em Administração, Funis e etapas.</div>
+        <div className="card p-6 text-sm text-muted">Este funil ainda não tem etapas. Configure em Administração, Funis e etapas.</div>
       ) : (
         <>
           {/* Filtro que esconde tudo: sem isto um funil vazio POR FILTRO fica igual

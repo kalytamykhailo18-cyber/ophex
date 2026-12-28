@@ -25,7 +25,7 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
     return (
       <div>
         <PageHeader backHref="/configuracoes" backLabel="Administração" title="Perfil da clínica" subtitle="Identidade da clínica no app, nas mensagens e nas páginas públicas." />
-        <div className="card p-6 text-sm opacity-70">Nenhuma clínica no seu acesso.</div>
+        <div className="card p-6 text-sm text-muted">Nenhuma clínica no seu acesso.</div>
       </div>
     );
   }
@@ -36,13 +36,13 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
   const brand = clinic.brandColor || "#2563eb";
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="stagger mx-auto max-w-5xl">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Perfil da clínica" subtitle="A identidade da clínica no app, nas mensagens, nos documentos e nas páginas públicas." />
 
       {/* Seletor de clínica (empresa multi-clínica) */}
       {!user.clinicId && clinicList.length > 1 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
-          <span className="opacity-50">Clínica:</span>
+          <span className="text-faint">Clínica:</span>
           {clinicList.map((c) => (
             <FilterLink key={c.id} href={`/configuracoes/clinica?clinic=${c.id}`} active={selectedId === c.id}>{c.name}</FilterLink>
           ))}
@@ -50,41 +50,41 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
       )}
 
       <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
-        <div className="space-y-5">
+        <div className="stagger-cards space-y-5">
           {/* Identidade, contato e idioma */}
           <ToastForm action={updateClinicProfile} className="card space-y-4 p-5">
             <input type="hidden" name="clinicId" value={selectedId} />
             <h2 className="text-sm font-semibold">Identidade e marca</h2>
-            <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">Nome da clínica</span>
+            <label className="block text-sm"><span className="mb-1 block text-xs font-medium text-faint">Nome da clínica</span>
               <input name="name" required maxLength={160} defaultValue={clinic.name} className="input input-sm w-full" /></label>
             <div className="grid grid-cols-2 gap-3">
-              <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">Cor da marca</span>
-                <input name="brandColor" type="color" defaultValue={brand} className="h-9 w-full rounded border border-black/10" /></label>
-              <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">Logotipo (URL de imagem)</span>
+              <label className="block text-sm"><span className="mb-1 block text-xs font-medium text-faint">Cor da marca</span>
+                <input name="brandColor" type="color" defaultValue={brand} className="h-9 w-full rounded border border-line" /></label>
+              <label className="block text-sm"><span className="mb-1 block text-xs font-medium text-faint">Logotipo (URL de imagem)</span>
                 <input name="logoUrl" defaultValue={clinic.logoUrl ?? ""} placeholder="https://.../logo.png" className="input input-sm w-full" /></label>
             </div>
-            <p className="text-[11px] opacity-50">O envio de arquivo com recorte chega junto do armazenamento de imagens; por ora, informe a URL pública do logotipo.</p>
+            <p className="text-[11px] text-faint">O envio de arquivo com recorte chega junto do armazenamento de imagens; por ora, informe a URL pública do logotipo.</p>
 
             <h2 className="pt-2 text-sm font-semibold">Contato e endereço</h2>
             <div className="grid grid-cols-2 gap-3">
-              <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">Telefone</span>
+              <label className="block text-sm"><span className="mb-1 block text-xs font-medium text-faint">Telefone</span>
                 <input name="phone" defaultValue={clinic.phone ?? ""} className="input input-sm w-full" /></label>
-              <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">E-mail</span>
+              <label className="block text-sm"><span className="mb-1 block text-xs font-medium text-faint">E-mail</span>
                 <input name="email" type="email" defaultValue={clinic.email ?? ""} className="input input-sm w-full" /></label>
             </div>
-            <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">Site</span>
+            <label className="block text-sm"><span className="mb-1 block text-xs font-medium text-faint">Site</span>
               <input name="website" defaultValue={clinic.website ?? ""} placeholder="https://..." className="input input-sm w-full" /></label>
-            <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">Endereço</span>
+            <label className="block text-sm"><span className="mb-1 block text-xs font-medium text-faint">Endereço</span>
               <input name="addressText" defaultValue={clinic.addressText ?? ""} placeholder="Rua, número, bairro, cidade" className="input input-sm w-full" /></label>
 
             <h2 className="pt-2 text-sm font-semibold">Fuso e idioma</h2>
             <div className="grid grid-cols-2 gap-3">
-              <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">Fuso horário</span>
+              <label className="block text-sm"><span className="mb-1 block text-xs font-medium text-faint">Fuso horário</span>
                 <select name="timezone" defaultValue={clinic.timezone} className="input input-sm w-full">{TIMEZONES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></label>
-              <label className="block text-sm"><span className="mb-1 block text-xs font-medium opacity-60">Idioma</span>
+              <label className="block text-sm"><span className="mb-1 block text-xs font-medium text-faint">Idioma</span>
                 <select name="language" defaultValue={clinic.language} className="input input-sm w-full">{LANGUAGES.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}</select></label>
             </div>
-            <p className="text-[11px] opacity-50">Mudar o fuso altera como os horários aparecem e quando os lembretes disparam.</p>
+            <p className="text-[11px] text-faint">Mudar o fuso altera como os horários aparecem e quando os lembretes disparam.</p>
             <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar perfil</SubmitButton>
           </ToastForm>
 
@@ -92,19 +92,19 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
           <ToastForm action={saveBusinessHours} className="card space-y-3 p-5">
             <input type="hidden" name="clinicId" value={selectedId} />
             <h2 className="text-sm font-semibold">Horário de funcionamento</h2>
-            <p className="text-xs opacity-60">O horário que a clínica mostra aos pacientes. A janela de agendamento, os buffers e os feriados ficam em <Link href="/configuracoes/disponibilidade" className="text-brand hover:underline">Disponibilidade</Link>.</p>
+            <p className="text-xs text-faint">O horário que a clínica mostra aos pacientes. A janela de agendamento, os buffers e os feriados ficam em <Link href="/configuracoes/disponibilidade" className="link">Disponibilidade</Link>.</p>
             <div className="space-y-2">
               {WEEKDAYS.map((d) => {
                 const dh = dayHours(hours, d.key);
                 return (
                   <div key={d.key} className="grid grid-cols-[90px_auto_1fr] items-center gap-2 text-sm">
-                    <span className="opacity-70">{d.label}</span>
+                    <span className="text-muted">{d.label}</span>
                     <label className="flex items-center gap-1 text-xs"><input type="checkbox" name={`d${d.key}_closed`} defaultChecked={dh.closed} /> Fechado</label>
                     <span className="flex flex-wrap items-center gap-1">
                       <input type="time" name={`d${d.key}_open`} defaultValue={dh.open} className="input input-xs w-24" />
-                      <span className="opacity-40">até</span>
+                      <span className="text-faint">até</span>
                       <input type="time" name={`d${d.key}_close`} defaultValue={dh.close} className="input input-xs w-24" />
-                      <span className="ml-1 opacity-40">intervalo</span>
+                      <span className="ml-1 text-faint">intervalo</span>
                       <input type="time" name={`d${d.key}_breakStart`} defaultValue={dh.breakStart ?? ""} className="input input-xs w-24" />
                       <input type="time" name={`d${d.key}_breakEnd`} defaultValue={dh.breakEnd ?? ""} className="input input-xs w-24" />
                     </span>
@@ -121,8 +121,8 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
             <PublicToggle clinicId={selectedId} field="booking" on={clinic.publicBooking} title="Agendamento online" desc="Deixe o paciente marcar sozinho pelos horários disponíveis." />
             {clinic.publicBooking && clinic.publicSlug ? (
               <div className="rounded-lg bg-surface-2 p-3 text-xs">
-                <p className="mb-1 font-medium opacity-70">Link público da clínica</p>
-                <code className="block break-all rounded bg-black/5 px-2 py-1 text-[11px]">/agendar/{clinic.publicSlug}</code>
+                <p className="mb-1 font-medium text-muted">Link público da clínica</p>
+                <code className="block break-all rounded bg-surface-2 px-2 py-1 text-[11px]">/agendar/{clinic.publicSlug}</code>
                 <div className="mt-2">
                   <PublicToggle
                     clinicId={selectedId}
@@ -135,7 +135,7 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
               </div>
             ) : null}
             <PublicToggle clinicId={selectedId} field="payment" on={clinic.publicPayment} title="Página de pagamento" desc="Uma página pública para o paciente pagar uma cobrança." />
-            <p className="text-[11px] opacity-50">O funcionamento real do agendamento online depende das regras em Disponibilidade; o pagamento depende do provedor conectado em Canais e integrações.</p>
+            <p className="text-[11px] text-faint">O funcionamento real do agendamento online depende das regras em Disponibilidade; o pagamento depende do provedor conectado em Canais e integrações.</p>
           </div>
         </div>
 
@@ -150,24 +150,24 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
                 ) : (
                   <span className="flex h-10 w-10 items-center justify-center rounded bg-white/20 text-sm font-bold">{clinic.name.slice(0, 2).toUpperCase()}</span>
                 )}
-                <div><p className="text-sm font-semibold leading-tight">{clinic.name}</p><p className="text-xs opacity-80">{tzLabel(clinic.timezone)}</p></div>
+                <div><p className="text-sm font-semibold leading-tight">{clinic.name}</p><p className="text-xs text-muted">{tzLabel(clinic.timezone)}</p></div>
               </div>
             </div>
             <div className="space-y-1 p-4 text-xs">
-              <p className="font-medium opacity-70">Como o paciente vê</p>
-              {clinic.addressText && <p className="opacity-70">{clinic.addressText} · <a className="text-brand hover:underline" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clinic.addressText)}`} target="_blank" rel="noreferrer">mapa</a></p>}
-              {clinic.phone && <p className="opacity-70">Telefone: {clinic.phone}</p>}
-              {clinic.email && <p className="opacity-70">E-mail: {clinic.email}</p>}
+              <p className="font-medium text-muted">Como o paciente vê</p>
+              {clinic.addressText && <p className="text-muted">{clinic.addressText} · <a className="link" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clinic.addressText)}`} target="_blank" rel="noreferrer">mapa</a></p>}
+              {clinic.phone && <p className="text-muted">Telefone: {clinic.phone}</p>}
+              {clinic.email && <p className="text-muted">E-mail: {clinic.email}</p>}
             </div>
-            <div className="border-t border-black/5 p-4">
-              <p className="mb-1 text-xs font-medium opacity-70">Horário</p>
-              <ul className="space-y-0.5 text-xs opacity-70">
+            <div className="border-t border-line p-4">
+              <p className="mb-1 text-xs font-medium text-muted">Horário</p>
+              <ul className="space-y-0.5 text-xs text-muted">
                 {WEEKDAYS.map((d) => <li key={d.key} className="flex justify-between"><span>{d.short}</span><span className="tabular-nums">{dayHoursSummary(dayHours(hours, d.key))}</span></li>)}
               </ul>
-              {holidays.length > 0 && <p className="mt-2 text-[11px] opacity-50">{holidays.length} feriado(s) cadastrado(s) em Disponibilidade.</p>}
+              {holidays.length > 0 && <p className="mt-2 text-[11px] text-faint">{holidays.length} feriado(s) cadastrado(s) em Disponibilidade.</p>}
             </div>
           </div>
-          <p className="text-[11px] opacity-50">Esta prévia reflete o que foi salvo. Edite à esquerda e salve para atualizar.</p>
+          <p className="text-[11px] text-faint">Esta prévia reflete o que foi salvo. Edite à esquerda e salve para atualizar.</p>
         </div>
       </div>
     </div>
@@ -179,7 +179,7 @@ function PublicToggle({ clinicId, field, on, title, desc }: { clinicId: string; 
     <ToastForm action={togglePublicPage} className="flex items-center justify-between gap-3">
       <input type="hidden" name="clinicId" value={clinicId} />
       <input type="hidden" name="field" value={field} />
-      <div><p className="text-sm font-medium">{title} {on ? <span className="badge badge-success ml-1">ativa</span> : <span className="badge badge-muted ml-1">desativada</span>}</p><p className="text-xs opacity-60">{desc}</p></div>
+      <div><p className="text-sm font-medium">{title} {on ? <span className="badge badge-success ml-1">ativa</span> : <span className="badge badge-muted ml-1">desativada</span>}</p><p className="text-xs text-faint">{desc}</p></div>
       <SubmitButton className="btn btn-xs btn-outline shrink-0" pendingLabel={on ? "Desativando..." : "Ativando..."}>{on ? "Desativar" : "Ativar"}</SubmitButton>
     </ToastForm>
   );

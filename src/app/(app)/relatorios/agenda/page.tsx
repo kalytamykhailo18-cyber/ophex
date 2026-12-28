@@ -94,13 +94,13 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
 
       {/* Período + clínica */}
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-        <span className="opacity-50">Período:</span>
+        <span className="text-faint">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
           <FilterLink key={k} href={reportHref("/relatorios/agenda", k, clinicFilter)} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
         {!user.clinicId && clinicList.length > 0 && (
           <>
-            <span className="ml-2 opacity-50">Clínica:</span>
+            <span className="ml-2 text-faint">Clínica:</span>
             <FilterLink href={reportHref("/relatorios/agenda", range, null)} active={!clinicFilter}>Todas</FilterLink>
             {clinicList.map((c) => (
               <FilterLink key={c.id} href={reportHref("/relatorios/agenda", range, c.id)} active={clinicFilter === c.id}>{c.name}</FilterLink>
@@ -109,9 +109,9 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
         )}
       </div>
 
-      <p className="mb-4 text-xs opacity-60">
+      <p className="mb-4 text-xs text-faint">
         {rangeLabel(range)} · fuso de Brasília · consultas com início no período; remarcações contam uma vez.
-        {partial && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">período em curso (parcial)</span>}
+        {partial && <span className="ml-1 rounded badge badge-warn">período em curso (parcial)</span>}
       </p>
 
       {/* Destaques */}
@@ -132,9 +132,9 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
               <li key={st}>
                 <div className="flex items-center justify-between text-sm">
                   <span className={`badge ${apptStatusBadge[st]}`}>{apptStatusLabel[st]}</span>
-                  <span className="tabular-nums"><span className="font-semibold">{n}</span><span className="ml-2 text-xs opacity-60">{pct(n, total)}%</span></span>
+                  <span className="tabular-nums"><span className="font-semibold">{n}</span><span className="ml-2 text-xs text-faint">{pct(n, total)}%</span></span>
                 </div>
-                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-black/5"><div className="h-full rounded-full bg-brand" style={{ width: `${pct(n, total)}%` }} /></div>
+                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand" style={{ width: `${pct(n, total)}%` }} /></div>
               </li>
             );
           })}
@@ -147,7 +147,7 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
           <h2 className="text-sm font-medium">Motivos de cancelamento</h2>
           <ul className="mt-2 space-y-1 text-sm">
             {reasonRows.map(([r, n]) => (
-              <li key={r} className="flex items-center justify-between"><span>{r}</span><span className="tabular-nums opacity-70">{n}</span></li>
+              <li key={r} className="flex items-center justify-between"><span>{r}</span><span className="tabular-nums text-muted">{n}</span></li>
             ))}
           </ul>
         </div>
@@ -157,9 +157,10 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
       {!isDoctor && (
         <div className="card mt-4 p-5">
           <h2 className="text-sm font-medium">Por profissional</h2>
-          <table className="mt-3 w-full text-sm">
+          <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[32rem] text-sm">
             <thead>
-              <tr className="text-left text-xs opacity-60">
+              <tr className="text-left text-xs text-faint">
                 <th className="pb-1 font-medium">Profissional</th>
                 <th className="pb-1 text-right font-medium">Consultas</th>
                 <th className="pb-1 text-right font-medium">Concluídas</th>
@@ -169,24 +170,25 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
             </thead>
             <tbody className="stagger">
               {docRows.map((d) => (
-                <tr key={d.id} className="border-t border-black/5">
+                <tr key={d.id} className="border-t border-line">
                   <td className="py-1.5">{d.name}</td>
                   <td className="py-1.5 text-right tabular-nums">{d.total}</td>
                   <td className="py-1.5 text-right tabular-nums">{d.done}</td>
                   <td className="py-1.5 text-right tabular-nums">{d.noShow}</td>
-                  <td className="py-1.5 text-right tabular-nums opacity-70">{d.hours.toFixed(1)}h</td>
+                  <td className="py-1.5 text-right tabular-nums text-muted">{d.hours.toFixed(1)}h</td>
                 </tr>
               ))}
               {docRows.length === 0 && (
-                <tr><td colSpan={5} className="py-4 text-center text-xs opacity-50">Sem consultas no período.</td></tr>
+                <tr><td colSpan={5} className="py-4 text-center text-xs text-faint">Sem consultas no período.</td></tr>
               )}
             </tbody>
           </table>
-          <p className="mt-2 text-xs opacity-50">Horas em agenda = soma da duração das consultas marcadas. A ocupação contra as horas disponíveis das regras de agenda entra numa próxima evolução deste relatório.</p>
+          </div>
+          <p className="mt-2 text-xs text-faint">Horas em agenda = soma da duração das consultas marcadas. A ocupação contra as horas disponíveis das regras de agenda entra numa próxima evolução deste relatório.</p>
         </div>
       )}
 
-      <Link href="/agenda" className="mt-4 inline-flex items-center gap-1 text-sm text-brand hover:underline">Ver a agenda <IconArrowRight className="h-4 w-4" /></Link>
+      <Link href="/agenda" className="mt-4 inline-flex items-center gap-1 text-sm link">Ver a agenda <IconArrowRight className="h-4 w-4" /></Link>
     </div>
   );
 }
@@ -194,8 +196,8 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
 function Stat({ label, value, tone }: { label: string; value: number | string; tone?: "danger" }) {
   return (
     <div className="card p-4">
-      <p className="text-xs opacity-60">{label}</p>
-      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-red-700" : ""}`}>{value}</p>
+      <p className="text-xs text-faint">{label}</p>
+      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-danger" : ""}`}>{value}</p>
     </div>
   );
 }

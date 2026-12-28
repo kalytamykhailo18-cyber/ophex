@@ -61,20 +61,20 @@ export default async function AssinaturaPage({ searchParams }: { searchParams: P
   const trialDaysLeft = sub.trialEndsAt ? Math.ceil((sub.trialEndsAt.getTime() - now.getTime()) / 86400000) : 0;
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader Icon={IconWallet} iconColor="#b7791f" title="Assinatura Ophex" subtitle="O plano da sua clínica no Ophex (cobrado via Stripe). Separado das cobranças de pacientes.">
         <Link href="/configuracoes" className="btn btn-outline">Administração</Link>
       </PageHeader>
 
       {sp.bloqueado && isFeatureKey(sp.bloqueado) ? (
-        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-feature-blocked={sp.bloqueado}>
+        <div className="mb-4 rounded-xl border border-warn/30 bg-warn-50 px-4 py-3 text-sm text-warn" data-feature-blocked={sp.bloqueado}>
           {FEATURE_LABEL[sp.bloqueado]} faz parte do plano {PLANS[minPlanForFeature(sp.bloqueado)].name}. Faça upgrade abaixo para liberar.
         </div>
       ) : null}
 
       {/* Avisos de estado (spec 9.3) */}
       {sub.status === "past_due" ? (
-        <div className="mb-4 rounded-xl border border-danger-50 bg-danger-50 px-4 py-3 text-sm text-danger">
+        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-50 px-4 py-3 text-sm text-danger">
           Pagamento da assinatura em atraso. Regularize para evitar a suspensão do espaço de trabalho. Enquanto isso, o acesso continua com avisos.
         </div>
       ) : null}
@@ -84,13 +84,13 @@ export default async function AssinaturaPage({ searchParams }: { searchParams: P
         </div>
       ) : null}
       {sub.cancelAtPeriodEnd ? (
-        <div className="mb-4 rounded-xl border border-warn-50 bg-warn-50 px-4 py-3 text-sm text-warn">
+        <div className="mb-4 rounded-xl border border-warn/30 bg-warn-50 px-4 py-3 text-sm text-warn">
           Cancelamento agendado para o fim do período{sub.currentPeriodEnd ? ` (${dt(sub.currentPeriodEnd)})` : ""}. Você mantém o acesso até lá e pode reativar antes disso.
         </div>
       ) : null}
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-5">
+        <div className="stagger-cards lg:col-span-2 space-y-5">
           {/* Plano atual */}
           <div className="card card-pad">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -141,7 +141,7 @@ export default async function AssinaturaPage({ searchParams }: { searchParams: P
                       <span className={over ? "font-semibold text-danger" : approaching ? "font-semibold text-warn" : "text-muted"}>{used} / {limit}</span>
                     </div>
                     <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2">
-                      <div className={`h-full ${barColor}`} style={{ width: `${pct}%` }} />
+                      <div className={`bar-grow h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
                     </div>
                     {over ? (
                       <p className="mt-1 text-[11px] text-danger">No limite: {METER_AT_LIMIT[k]}</p>
@@ -182,7 +182,7 @@ export default async function AssinaturaPage({ searchParams }: { searchParams: P
           </div>
         </div>
 
-        <div className="space-y-5">
+        <div className="stagger-cards space-y-5">
           {/* Meio de pagamento */}
           <div className="card card-pad">
             <h3 className="text-sm font-semibold text-ink">Meio de pagamento</h3>

@@ -42,7 +42,7 @@ export default function CustomFieldsCard({
     <form action={action} className="card card-pad space-y-3">
       <input type="hidden" name={hidden.name} value={hidden.value} />
       <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">{title}</div>
-      {err ? <div className="rounded-lg bg-red-50 p-2 text-sm text-red-800">{err}</div> : null}
+      {err ? <div className="anim-field rounded-lg border border-danger/30 bg-danger-50 p-2 text-sm text-danger">{err}</div> : null}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {defs.map((f) => {
           const name = `cf_${f.key}`;

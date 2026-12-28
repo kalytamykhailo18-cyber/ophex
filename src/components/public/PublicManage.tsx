@@ -92,20 +92,20 @@ export default function PublicManage({
                 <input id="rs-date" type="date" value={date} min={todayISO()} onChange={(e) => setDate(e.target.value)} className="input w-full" />
               </div>
               {loading ? (
-                <p className="rounded-lg bg-surface-2 px-3 py-2 text-sm text-muted">Carregando horários...</p>
+                <p className="anim-field rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-muted">Carregando horários...</p>
               ) : slots.length === 0 ? (
-                <p className="rounded-lg bg-surface-2 px-3 py-2 text-sm text-muted">Sem horários livres neste dia.</p>
+                <p className="anim-field rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-muted">Sem horários livres neste dia.</p>
               ) : (
-                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                <div className="anim-field grid grid-cols-3 gap-2 sm:grid-cols-4">
                   {slots.map((s) => (
                     <button type="button" key={s.iso} onClick={() => setSelected(s.iso)} aria-pressed={selected === s.iso}
-                      className={`rounded-lg border px-2 py-2 text-sm font-medium transition ${selected === s.iso ? "border-brand bg-brand text-white" : "border-line bg-surface text-ink hover:border-brand"}`}>
+                      className={`rounded-lg border px-2 py-2 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 ${selected === s.iso ? "border-[1.5px] border-brand bg-brand text-white shadow-sm" : "border-line bg-surface text-ink shadow-sm hover:border-brand hover:bg-brand-50"}`}>
                       {s.label}
                     </button>
                   ))}
                 </div>
               )}
-              {rescheduleState?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{rescheduleState.error}</p> : null}
+              {rescheduleState?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{rescheduleState.error}</p> : null}
               <button type="submit" disabled={reschedulePending || !selected} className="btn btn-primary w-full">
                 {reschedulePending ? "Remarcando..." : "Confirmar novo horário"}
               </button>
@@ -116,7 +116,7 @@ export default function PublicManage({
 
       {canCancel ? (
         confirmingCancel ? (
-          <div className="anim-pop origin-top space-y-2 rounded-lg border border-danger-100 bg-danger-50 p-3">
+          <div className="anim-pop origin-top space-y-2 rounded-lg border border-danger/30 bg-danger-50 p-3">
             <p className="text-sm text-danger">Deseja mesmo cancelar esta consulta?</p>
             <div className="flex gap-2">
               <form action={publicCancel} className="flex-1">

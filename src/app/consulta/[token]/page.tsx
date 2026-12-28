@@ -41,7 +41,7 @@ export default async function PublicConsultaPage({
   const when = appt.startsAt.toLocaleString("pt-BR", { timeZone: "UTC", weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" });
 
   return (
-    <main className="mx-auto min-h-screen max-w-md p-4 sm:p-6">
+    <main className="stagger mx-auto min-h-screen max-w-md p-4 sm:p-6">
       <header className="mb-5 rounded-2xl p-5 text-white" style={{ backgroundColor: brand }}>
         <div className="flex items-center gap-3">
           {appt.logoUrl ? (
@@ -59,11 +59,11 @@ export default async function PublicConsultaPage({
 
       {novo ? (
         status === "pending_payment" ? (
-          <div className="anim-field mb-4 rounded-lg bg-brand/10 px-3 py-2 text-sm text-ink">
+          <div className="anim-field mb-4 rounded-lg border border-brand/20 bg-brand/10 px-3 py-2 text-sm text-ink">
             Horário reservado! Conclua o pagamento abaixo para confirmar.
           </div>
         ) : (
-          <div className="anim-field mb-4 rounded-lg bg-success-50 px-3 py-2 text-sm text-success">
+          <div className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-sm text-success">
             {status === "confirmed" ? "Consulta agendada e confirmada!" : "Consulta solicitada! A clínica vai confirmar em breve."}
           </div>
         )
@@ -109,7 +109,7 @@ export default async function PublicConsultaPage({
               href={appt.payInvoiceUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
               style={{ backgroundColor: brand }}
               data-pay-now
             >
@@ -123,14 +123,14 @@ export default async function PublicConsultaPage({
 
       <div className="mt-4">
         {status === "canceled" ? (
-          <p className="rounded-lg bg-surface-2 px-3 py-3 text-center text-sm text-muted">Esta consulta foi cancelada.</p>
+          <p className="anim-field rounded-lg border border-line bg-surface-2 px-3 py-3 text-center text-sm text-muted">Esta consulta foi cancelada.</p>
         ) : status === "done" ? (
-          <p className="rounded-lg bg-surface-2 px-3 py-3 text-center text-sm text-muted">Esta consulta já foi realizada.</p>
+          <p className="anim-field rounded-lg border border-line bg-surface-2 px-3 py-3 text-center text-sm text-muted">Esta consulta já foi realizada.</p>
         ) : (
           <>
             <a
               href={`/consulta/${token}/ics`}
-              className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3 py-2.5 text-sm font-medium text-ink transition hover:border-brand"
+              className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3 py-2.5 text-sm font-medium text-ink shadow-sm transition hover:border-brand hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1"
               data-add-calendar
             >
               Adicionar à minha agenda

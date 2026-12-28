@@ -9,7 +9,7 @@ export default async function PermissoesPage() {
   await requireCap(user, "settings.view");
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Matriz de permissões" subtitle="O que cada papel padrão acessa, por módulo. Referência do modelo de acesso da clínica." />
 
       {/* Legenda */}

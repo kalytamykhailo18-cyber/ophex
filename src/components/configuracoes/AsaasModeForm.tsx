@@ -33,7 +33,7 @@ export default function AsaasModeForm({ currentMode }: { currentMode: "sandbox" 
       ref={formRef}
       action={setAsaasMode}
       onSubmit={onSubmit}
-      className="mt-3 flex flex-wrap items-center gap-2 border-t border-black/5 pt-3"
+      className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3"
       data-asaas-mode-form
     >
       <label className="text-xs text-muted">Ambiente</label>

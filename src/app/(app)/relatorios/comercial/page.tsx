@@ -48,7 +48,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
     return (
       <div>
         <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Funil de conversão" subtitle="Como os leads viram pacientes." />
-        <div className="card p-6 text-sm opacity-60">Nenhum funil configurado ainda.</div>
+        <div className="card p-6 text-sm text-faint">Nenhum funil configurado ainda.</div>
       </div>
     );
   }
@@ -92,7 +92,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       {/* Funil (escolhe qual funil medir, quando há mais de um) */}
       {pipes.length > 1 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-          <span className="opacity-50">Funil:</span>
+          <span className="text-faint">Funil:</span>
           {pipes.map((p) => (
             <FilterLink
               key={p.id}
@@ -108,13 +108,13 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
 
       {/* Período + clínica (carregados da home; ajustáveis aqui) */}
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-        <span className="opacity-50">Período:</span>
+        <span className="text-faint">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
           <FilterLink key={k} href={qp({ range: k })} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
         {!user.clinicId && clinicList.length > 0 && (
           <>
-            <span className="ml-2 opacity-50">Clínica:</span>
+            <span className="ml-2 text-faint">Clínica:</span>
             <FilterLink href={qp({ clinic: null })} active={!clinicFilter}>Todas</FilterLink>
             {clinicList.map((c) => (
               <FilterLink key={c.id} href={qp({ clinic: c.id })} active={clinicFilter === c.id}>{c.name}</FilterLink>
@@ -126,7 +126,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       {/* Etiqueta (§6.6): filtra o funil pelos contatos com a etiqueta */}
       {tagCatalog.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-          <span className="opacity-50">Etiqueta:</span>
+          <span className="text-faint">Etiqueta:</span>
           <FilterLink href={qp({ tag: null })} data-tag-filter="" active={!tagFilter}>Todas</FilterLink>
           {tagCatalog.map((t) => (
             <FilterLink key={t.id} href={qp({ tag: t.id })} data-tag-filter={t.id} active={tagFilter === t.id}>{t.name}</FilterLink>
@@ -137,7 +137,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       {/* Campo personalizado (§6.7): quebra o funil por um campo do contato */}
       {cfFields.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
-          <span className="opacity-50">Quebrar por campo:</span>
+          <span className="text-faint">Quebrar por campo:</span>
           <FilterLink href={qp({ cf: null })} data-cf-filter="" active={!cfKey}>Nenhum</FilterLink>
           {cfFields.map((f) => (
             <FilterLink key={f.key} href={qp({ cf: f.key })} data-cf-filter={f.key} active={cfKey === f.key}>{f.label}</FilterLink>
@@ -146,11 +146,11 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       )}
 
       {/* Nota de honestidade: o que conta, de quando até quando */}
-      <p className="mb-4 text-xs opacity-60">
-        Funil <span className="font-medium opacity-100">{selected.name}</span> · {rangeLabel(range)}
-        {tagFilter && <span> · etiqueta <span className="font-medium opacity-100">{tagCatalog.find((t) => t.id === tagFilter)?.name}</span></span>}
+      <p className="mb-4 text-xs text-faint">
+        Funil <span className="font-medium text-ink">{selected.name}</span> · {rangeLabel(range)}
+        {tagFilter && <span> · etiqueta <span className="font-medium text-ink">{tagCatalog.find((t) => t.id === tagFilter)?.name}</span></span>}
         {" · fuso de Brasília · contatos criados no período, pela etapa atual."}
-        {partial && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">período em curso (parcial)</span>}
+        {partial && <span className="ml-1 badge badge-warn">período em curso (parcial)</span>}
       </p>
 
       {/* Destaques */}
@@ -164,25 +164,25 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       {/* Funil por etapa */}
       <div className="card mt-5 p-5">
         <h2 className="text-sm font-medium">Por etapa</h2>
-        <p className="mt-1 text-xs opacity-60">Quantos contatos estão em cada etapa do funil, e a participação no total. Clique para ver os contatos na etapa.</p>
+        <p className="mt-1 text-xs text-faint">Quantos contatos estão em cada etapa do funil, e a participação no total. Clique para ver os contatos na etapa.</p>
         {rows.length === 0 ? (
-          <p className="mt-3 text-xs opacity-60">Este funil ainda não tem etapas ativas.</p>
+          <p className="mt-3 text-xs text-faint">Este funil ainda não tem etapas ativas.</p>
         ) : (
           <ul className="mt-4 space-y-3" data-funnel>
             {rows.map((st) => (
               <li key={st.key} data-stage-key={st.key}>
                 <div className="flex items-center justify-between text-sm">
-                  <Link href={`/pacientes?stage=${st.key}`} className="hover:underline">
-                    {st.label}
-                    {st.kind === "won" && <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800">ganho</span>}
-                    {st.kind === "lost" && <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800">perda</span>}
+                  <Link href={`/pacientes?stage=${st.key}`} className="group inline-flex items-center">
+                    <span className="link group-hover:decoration-brand">{st.label}</span>
+                    {st.kind === "won" && <span className="badge badge-success ml-2">ganho</span>}
+                    {st.kind === "lost" && <span className="badge badge-danger ml-2">perda</span>}
                   </Link>
                   <span className="tabular-nums">
                     <span className="font-semibold" data-stage-count>{st.count}</span>
-                    <span className="ml-2 text-xs opacity-60">{pct(st.count, total)}% do total</span>
+                    <span className="ml-2 text-xs text-faint">{pct(st.count, total)}% do total</span>
                   </span>
                 </div>
-                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-black/5">
+                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2">
                   <div className={`h-full rounded-full ${colorDot(st.color)}`} style={{ width: `${pct(st.count, maxCount)}%` }} />
                 </div>
               </li>
@@ -195,19 +195,19 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       {(won > 0 || lost > 0 || lostByReason.length > 0) && (
         <div className="card mt-4 p-5" data-loss-win>
           <h2 className="text-sm font-medium">Ganhos e perdas</h2>
-          <p className="mt-1 text-xs opacity-60">Contatos fechados no período, pelo tipo da etapa. As perdas aparecem pelo motivo informado quando o contato foi movido para uma etapa de perda.</p>
+          <p className="mt-1 text-xs text-faint">Contatos fechados no período, pelo tipo da etapa. As perdas aparecem pelo motivo informado quando o contato foi movido para uma etapa de perda.</p>
           <div className="mt-3 flex flex-wrap gap-6 text-sm">
-            <span>Ganhos: <span className="font-semibold tabular-nums text-emerald-700">{won}</span></span>
-            <span>Perdas: <span className="font-semibold tabular-nums text-rose-700">{lost}</span></span>
-            <span className="opacity-70">Taxa de ganho sobre fechados: <span className="font-semibold tabular-nums">{pct(won, won + lost)}%</span></span>
+            <span>Ganhos: <span className="font-semibold tabular-nums text-success">{won}</span></span>
+            <span>Perdas: <span className="font-semibold tabular-nums text-danger">{lost}</span></span>
+            <span className="text-muted">Taxa de ganho sobre fechados: <span className="font-semibold tabular-nums">{pct(won, won + lost)}%</span></span>
           </div>
-          <h3 className="mt-4 text-xs font-medium opacity-70">Perdas por motivo</h3>
+          <h3 className="mt-4 text-xs font-medium text-muted">Perdas por motivo</h3>
           {lostByReason.length === 0 ? (
-            <p className="mt-1 text-xs opacity-60">Nenhuma perda registrada no período.</p>
+            <p className="mt-1 text-xs text-faint">Nenhuma perda registrada no período.</p>
           ) : (
             <table className="mt-2 w-full text-sm">
               <thead>
-                <tr className="text-left text-xs opacity-60">
+                <tr className="text-left text-xs text-faint">
                   <th className="pb-1 font-medium">Motivo</th>
                   <th className="pb-1 text-right font-medium">Contatos</th>
                   <th className="pb-1 text-right font-medium">Participação</th>
@@ -215,10 +215,10 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
               </thead>
               <tbody data-loss-reasons className="stagger">
                 {lostByReason.map(([reason, n]) => (
-                  <tr key={reason} className="border-t border-black/5">
+                  <tr key={reason} className="border-t border-line">
                     <td className="py-1.5">{reason}</td>
                     <td className="py-1.5 text-right tabular-nums">{n}</td>
-                    <td className="py-1.5 text-right tabular-nums opacity-70">{pct(n, lost)}%</td>
+                    <td className="py-1.5 text-right tabular-nums text-muted">{pct(n, lost)}%</td>
                   </tr>
                 ))}
               </tbody>
@@ -231,13 +231,13 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       {cfField && (
         <div className="card mt-4 p-5" data-cf-breakdown>
           <h2 className="text-sm font-medium">Contatos por {cfField.label}</h2>
-          <p className="mt-1 text-xs opacity-60">Quebra dos contatos do período pelo valor do campo personalizado.</p>
+          <p className="mt-1 text-xs text-faint">Quebra dos contatos do período pelo valor do campo personalizado.</p>
           {byCustomField.length === 0 ? (
-            <p className="mt-2 text-xs opacity-60">Nenhum contato no período.</p>
+            <p className="mt-2 text-xs text-faint">Nenhum contato no período.</p>
           ) : (
             <table className="mt-3 w-full text-sm">
               <thead>
-                <tr className="text-left text-xs opacity-60">
+                <tr className="text-left text-xs text-faint">
                   <th className="pb-1 font-medium">{cfField.label}</th>
                   <th className="pb-1 text-right font-medium">Contatos</th>
                   <th className="pb-1 text-right font-medium">Participação</th>
@@ -245,10 +245,10 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
               </thead>
               <tbody data-cf-rows className="stagger">
                 {byCustomField.map(([val, n]) => (
-                  <tr key={val} className="border-t border-black/5">
+                  <tr key={val} className="border-t border-line">
                     <td className="py-1.5">{val}</td>
                     <td className="py-1.5 text-right tabular-nums">{n}</td>
-                    <td className="py-1.5 text-right tabular-nums opacity-70">{pct(n, total)}%</td>
+                    <td className="py-1.5 text-right tabular-nums text-muted">{pct(n, total)}%</td>
                   </tr>
                 ))}
               </tbody>
@@ -261,11 +261,11 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       <div className="card mt-4 p-5">
         <h2 className="text-sm font-medium">Leads por origem</h2>
         {bySource.length === 0 ? (
-          <p className="mt-2 text-xs opacity-60">Nenhum contato no período.</p>
+          <p className="mt-2 text-xs text-faint">Nenhum contato no período.</p>
         ) : (
           <table className="mt-3 w-full text-sm">
             <thead>
-              <tr className="text-left text-xs opacity-60">
+              <tr className="text-left text-xs text-faint">
                 <th className="pb-1 font-medium">Origem</th>
                 <th className="pb-1 text-right font-medium">Contatos</th>
                 <th className="pb-1 text-right font-medium">Participação</th>
@@ -273,10 +273,10 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
             </thead>
             <tbody className="stagger">
               {bySource.map(([src, n]) => (
-                <tr key={src} className="border-t border-black/5">
+                <tr key={src} className="border-t border-line">
                   <td className="py-1.5">{src}</td>
                   <td className="py-1.5 text-right tabular-nums">{n}</td>
-                  <td className="py-1.5 text-right tabular-nums opacity-70">{pct(n, total)}%</td>
+                  <td className="py-1.5 text-right tabular-nums text-muted">{pct(n, total)}%</td>
                 </tr>
               ))}
             </tbody>
@@ -284,7 +284,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
         )}
       </div>
 
-      <Link href="/pacientes" className="mt-4 inline-flex items-center gap-1 text-sm text-brand hover:underline">
+      <Link href="/pacientes" className="mt-4 inline-flex items-center gap-1 text-sm link">
         Ver a lista completa de contatos <IconArrowRight className="h-4 w-4" />
       </Link>
     </div>
@@ -294,7 +294,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
 function Stat({ label, value }: { label: string; value: number | string }) {
   return (
     <div className="card p-4">
-      <p className="text-xs opacity-60">{label}</p>
+      <p className="text-xs text-faint">{label}</p>
       <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
     </div>
   );

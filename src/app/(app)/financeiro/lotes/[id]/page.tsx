@@ -61,7 +61,7 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
   const glosa = isSettled ? bt.totalCents - bt.settledCents : 0;
 
   return (
-    <div data-batch-detail data-batch-status={bt.status}>
+    <div data-batch-detail data-batch-status={bt.status} className="stagger">
       <PageHeader backHref="/financeiro/lotes" backLabel="Voltar aos lotes" title={`Lote nº ${bt.number}`} subtitle={`${bt.insurerName ?? ""} · ${bt.guideCount} guia(s)`}>
       </PageHeader>
 
@@ -69,7 +69,7 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
         <span className={`badge ${statusBadge[bt.status] ?? "badge-muted"}`} data-batch-badge><span className="dot" /> {statusLabel[bt.status] ?? bt.status}</span>
       </div>
 
-      <div className="mb-5 grid gap-3 sm:grid-cols-3">
+      <div className="stagger-cards mb-5 grid gap-3 sm:grid-cols-3">
         <div className="card card-pad"><p className="text-xs text-faint">Faturado</p><p className="text-xl font-semibold text-ink" data-batch-billed>{brl(bt.totalCents)}</p></div>
         <div className="card card-pad"><p className="text-xs text-faint">Pago</p><p className="text-xl font-semibold text-ink" data-batch-paid>{isSettled ? brl(bt.settledCents) : "—"}</p></div>
         <div className="card card-pad"><p className="text-xs text-faint">Glosa</p><p className="text-xl font-semibold text-ink" data-batch-glosa>{isSettled ? brl(glosa) : "—"}</p></div>
@@ -79,7 +79,8 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
         <h2 className="section-title mb-3">Guias do lote</h2>
         <form action={settleBatch} data-batch-settle-form>
           <input type="hidden" name="id" value={bt.id} />
-          <table className="w-full text-sm" data-batch-guides>
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[32rem] text-sm" data-batch-guides>
             <thead>
               <tr className="border-b border-line text-left text-xs text-faint">
                 <th className="px-2 py-2">Nº</th>
@@ -91,7 +92,7 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
             <tbody>
               {guides.map((g) => (
                 <tr key={g.id} className="border-b border-line last:border-0" data-batch-guide>
-                  <td className="px-2 py-2"><Link href={`/financeiro/guias/${g.id}`} className="text-brand hover:underline">{g.number}</Link></td>
+                  <td className="px-2 py-2"><Link href={`/financeiro/guias/${g.id}`} className="link">{g.number}</Link></td>
                   <td className="px-2 py-2 text-ink">{g.patientName ?? "—"}</td>
                   <td className="px-2 py-2 text-ink">{brl(g.totalCents)}</td>
                   <td className="px-2 py-2">
@@ -106,6 +107,7 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
               {guides.length === 0 ? <tr><td colSpan={4} className="px-2 py-3 text-muted">Sem guias.</td></tr> : null}
             </tbody>
           </table>
+          </div>
 
           {canSettle ? (
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">

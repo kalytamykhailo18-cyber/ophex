@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useState } from "react";
 import { publicBook } from "@/lib/actions/public-booking";
 import { FieldError } from "@/components/ui/FieldError";
+import { Spinner } from "@/components/ui/SubmitButton";
 import { useInlineValidation, type FieldValidators } from "@/components/ui/useInlineValidation";
 
 type Service = { id: string; name: string; durationMin: number; priceCents: number };
@@ -116,18 +117,18 @@ export default function PublicBookingForm({
       <div>
         <span className="mb-1 block text-sm font-medium text-ink">Horário</span>
         {loading ? (
-          <p className="rounded-lg bg-surface-2 px-3 py-2 text-sm text-muted">Carregando horários...</p>
+          <p className="anim-field rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-muted">Carregando horários...</p>
         ) : slots.length === 0 ? (
-          <p className="rounded-lg bg-surface-2 px-3 py-2 text-sm text-muted">Sem horários livres neste dia. Tente outra data.</p>
+          <p className="anim-field rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-muted">Sem horários livres neste dia. Tente outra data.</p>
         ) : (
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" role="group" aria-label="Horários disponíveis">
+          <div className="anim-field grid grid-cols-3 gap-2 sm:grid-cols-4" role="group" aria-label="Horários disponíveis">
             {slots.map((s) => (
               <button
                 type="button"
                 key={s.iso}
                 onClick={() => setSelected(s.iso)}
                 aria-pressed={selected === s.iso}
-                className={`rounded-lg border px-2 py-2 text-sm font-medium transition ${selected === s.iso ? "border-brand bg-brand text-white" : "border-line bg-surface text-ink hover:border-brand"}`}
+                className={`rounded-lg border px-2 py-2 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 ${selected === s.iso ? "border-[1.5px] border-brand bg-brand text-white shadow-sm" : "border-line bg-surface text-ink shadow-sm hover:border-brand hover:bg-brand-50"}`}
               >
                 {s.label}
               </button>
@@ -154,9 +155,10 @@ export default function PublicBookingForm({
         </div>
       </div>
 
-      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
 
-      <button type="submit" disabled={pending || !selected} className="btn btn-primary w-full py-3 text-base">
+      <button type="submit" disabled={pending || !selected} aria-busy={pending || undefined} className="btn btn-primary w-full py-3 text-base">
+        {pending ? <Spinner className="mr-2" /> : null}
         {pending ? "Agendando..." : selected ? "Confirmar agendamento" : "Escolha um horário"}
       </button>
       <p className="text-center text-xs text-muted">Ao agendar, você concorda em ser contatado pela clínica sobre esta consulta.</p>

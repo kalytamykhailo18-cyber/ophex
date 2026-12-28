@@ -40,8 +40,8 @@ export default async function TenantBillingPage({ params, searchParams }: { para
   const pastDue = t.status === "past_due";
 
   return (
-    <div className="mx-auto max-w-2xl">
-      <BackButton fallbackHref="/operador/faturamento" label="Faturamento" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+    <div className="stagger mx-auto max-w-2xl">
+      <BackButton fallbackHref="/operador/faturamento" label="Faturamento" className="link inline-flex items-center gap-1 text-sm font-medium" />
 
       <div className="mt-3 flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -51,11 +51,11 @@ export default async function TenantBillingPage({ params, searchParams }: { para
         <span className={`badge ${subStatusBadge[t.status] ?? "badge-muted"}`} data-status={t.status}>{subStatusLabel[t.status] ?? t.status}</span>
       </div>
 
-      {sp.saved && SAVED[sp.saved] && <div className="mt-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">{SAVED[sp.saved]}</div>}
-      {sp.err && ERR[sp.err] && <div className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{ERR[sp.err]}</div>}
+      {sp.saved && SAVED[sp.saved] && <div className="anim-field mt-4 rounded-lg border border-success/30 bg-success-50 p-3 text-sm text-success">{SAVED[sp.saved]}</div>}
+      {sp.err && ERR[sp.err] && <div className="anim-field mt-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">{ERR[sp.err]}</div>}
 
       {pastDue && (
-        <div className="mt-4 rounded-lg border border-danger-100 bg-danger-50/50 p-3 text-sm text-danger" data-dunning-state>
+        <div className="anim-field mt-4 rounded-lg border border-danger/30 bg-danger-50/50 p-3 text-sm text-danger" data-dunning-state>
           Em atraso: {dunningLabel(t.dunningStage)}. O próximo passo {t.dunningStage >= 3 ? "suspende a conta" : "avança o aviso de cobrança"}.
         </div>
       )}
@@ -90,7 +90,7 @@ export default async function TenantBillingPage({ params, searchParams }: { para
         {t.invoices.length === 0 ? (
           <p className="text-sm text-muted">Nenhuma fatura ainda.</p>
         ) : (
-          <ul className="space-y-2">
+          <ul className="stagger-cards space-y-2">
             {t.invoices.map((i) => (
               <li key={i.id} data-invoice={i.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2 last:border-0 last:pb-0">
                 <div className="min-w-0">

@@ -34,7 +34,7 @@ export default function TemplateBodyField() {
             : `${check.vars.length} ${check.vars.length === 1 ? "variável" : "variáveis"}: ${check.vars.map((v) => `{{${v}}}`).join(", ")} — preenchidas no envio (nome, data etc.).`}
         </p>
       ) : (
-        <p className="anim-field mt-1 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-800" data-vars-warn>
+        <p className="anim-field mt-1 rounded bg-warn-50 px-2 py-1 text-[11px] text-warn" data-vars-warn>
           {check.message}
         </p>
       )}

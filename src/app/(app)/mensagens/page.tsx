@@ -205,13 +205,13 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
     <div>
       <InboxLive />
 
-      {saved === "responsavel" && <div className="mb-3 rounded-lg bg-green-50 p-2 text-sm text-green-800" data-saved>Responsável atualizado.</div>}
-      {saved === "lead" && <div className="mb-3 rounded-lg bg-green-50 p-2 text-sm text-green-800" data-saved>Novo contato registrado e distribuído.</div>}
-      {saved === "existente" && <div className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-800" data-saved>Já havia uma conversa com este número. Abrimos a existente em vez de criar outra.</div>}
-      {err === "responsavel" && <div className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Responsável inválido.</div>}
-      {saved === "agendada" && <div className="mb-3 rounded-lg bg-green-50 p-2 text-sm text-green-800" data-saved>Mensagem agendada.</div>}
-      {saved === "reagendada" && <div className="mb-3 rounded-lg bg-green-50 p-2 text-sm text-green-800" data-saved>Agendamento atualizado.</div>}
-      {err === "agendar" && <div className="mb-3 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">Escolha uma data e hora futuras (até 60 dias) e escreva a mensagem.</div>}
+      {saved === "responsavel" && <div className="anim-field mb-3 rounded-lg border border-success/30 bg-success-50 p-2 text-sm text-success" data-saved>Responsável atualizado.</div>}
+      {saved === "lead" && <div className="anim-field mb-3 rounded-lg border border-success/30 bg-success-50 p-2 text-sm text-success" data-saved>Novo contato registrado e distribuído.</div>}
+      {saved === "existente" && <div className="anim-field mb-3 rounded-lg border border-warn/30 bg-warn-50 p-2 text-sm text-warn" data-saved>Já havia uma conversa com este número. Abrimos a existente em vez de criar outra.</div>}
+      {err === "responsavel" && <div className="anim-field mb-3 rounded-lg border border-warn/30 bg-warn-50 p-2 text-sm text-warn">Responsável inválido.</div>}
+      {saved === "agendada" && <div className="anim-field mb-3 rounded-lg border border-success/30 bg-success-50 p-2 text-sm text-success" data-saved>Mensagem agendada.</div>}
+      {saved === "reagendada" && <div className="anim-field mb-3 rounded-lg border border-success/30 bg-success-50 p-2 text-sm text-success" data-saved>Agendamento atualizado.</div>}
+      {err === "agendar" && <div className="anim-field mb-3 rounded-lg border border-warn/30 bg-warn-50 p-2 text-sm text-warn">Escolha uma data e hora futuras (até 60 dias) e escreva a mensagem.</div>}
 
       <div className="hidden lg:block">
         <PageHeader Icon={IconMessage} iconColor="#0284c7" title="Mensagens" subtitle="Inbox de WhatsApp da clínica.">
@@ -282,7 +282,7 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
               return (
                 <li key={cv.id} className="flex items-stretch">
                   <span className="flex items-center pl-3"><RowCheckbox id={cv.id} /></span>
-                  <Link href={convHref(cv.id)} data-conv={cv.id} className={`flex min-w-0 flex-1 items-center gap-3 border-l-2 py-3.5 pl-2 pr-4 transition-colors lg:py-3 ${activeCls}`}>
+                  <Link href={convHref(cv.id)} data-conv={cv.id} className={`flex min-w-0 flex-1 items-center gap-3 border-l-2 py-3.5 pl-2 pr-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand lg:py-3 ${activeCls}`}>
                     <span className="avatar">{initials(cv.contactName)}</span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
@@ -313,7 +313,7 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                 {q || tagId || filter !== "all" ? (
                   <>
                     <p className="text-sm text-muted">Nenhuma conversa encontrada com esses filtros.</p>
-                    <Link href="/mensagens" className="mt-2 inline-block text-xs font-medium text-brand hover:underline" data-clear-inbox-filters>Limpar filtros e busca</Link>
+                    <Link href="/mensagens" className="mt-2 inline-block text-xs link font-medium" data-clear-inbox-filters>Limpar filtros e busca</Link>
                   </>
                 ) : (
                   <p className="text-sm text-muted">Nenhuma conversa ainda. As mensagens recebidas aparecem aqui.</p>
@@ -335,7 +335,7 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
           {selected ? (
             <>
               {conflict ? (
-                <div className="flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 lg:px-5" data-assign-conflict>
+                <div className="anim-field flex flex-wrap items-center gap-2 border-b border-warn/30 bg-warn-50 px-3 py-2 text-sm text-warn lg:px-5" data-assign-conflict>
                   <span>
                     Esta conversa foi assumida por <span className="font-semibold">{conflict}</span> enquanto você a via. Reatribuir assim mesmo?
                   </span>
@@ -345,12 +345,12 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                     <input type="hidden" name="force" value="1" />
                     <SubmitButton className="btn btn-xs btn-danger" pendingLabel="Reatribuindo..." data-assign-conflict-confirm>Reatribuir assim mesmo</SubmitButton>
                   </form>
-                  <Link href={`/mensagens?c=${selected.id}`} className="rounded px-2 py-0.5 text-xs font-medium text-amber-900 hover:bg-amber-100">Manter como está</Link>
+                  <Link href={`/mensagens?c=${selected.id}`} className="rounded px-2 py-0.5 text-xs font-medium text-warn transition-colors hover:bg-warn-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warn">Manter como está</Link>
                 </div>
               ) : null}
               <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2.5 lg:px-5 lg:py-3">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <Link href="/mensagens" aria-label="Voltar para conversas" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 lg:hidden">
+                  <Link href="/mensagens" aria-label="Voltar para conversas" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand lg:hidden">
                     <IconChevron className="h-5 w-5 rotate-180" />
                   </Link>
                   <span className="avatar shrink-0">{initials(selected.contactName)}</span>
@@ -417,19 +417,19 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                       <form action={untagConversation} className="inline">
                         <input type="hidden" name="conversationId" value={selected.id} />
                         <input type="hidden" name="tagId" value={t.id} />
-                        <button type="submit" aria-label={`Remover ${t.name}`} className="opacity-70 hover:opacity-100">×</button>
+                        <button type="submit" aria-label={`Remover ${t.name}`} className="rounded text-muted transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger">×</button>
                       </form>
                     </span>
                   ))}
                   {availableTags.length > 0 ? (
                     <details className="relative inline-block">
-                      <summary className="cursor-pointer list-none rounded border border-line-strong px-1.5 py-0.5 text-[10px] text-muted hover:bg-surface" data-add-tag>+ etiqueta</summary>
+                      <summary className="cursor-pointer list-none rounded border border-line-strong px-1.5 py-0.5 text-[10px] text-muted transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand" data-add-tag>+ etiqueta</summary>
                       <div className="anim-pop origin-top-left absolute left-0 top-full z-20 mt-1 w-44 rounded-lg border border-line bg-surface p-1 shadow-[var(--shadow-lift)]">
                         {availableTags.map((t) => (
                           <form key={t.id} action={tagConversation}>
                             <input type="hidden" name="conversationId" value={selected.id} />
                             <input type="hidden" name="tagId" value={t.id} />
-                            <button type="submit" data-apply-tag={t.id} className="block w-full rounded px-2 py-1 text-left text-[11px] hover:bg-surface-2" style={{ color: t.color }}>{t.name}</button>
+                            <button type="submit" data-apply-tag={t.id} className="block w-full rounded px-2 py-1 text-left text-[11px] transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand" style={{ color: t.color }}>{t.name}</button>
                           </form>
                         ))}
                       </div>
@@ -437,7 +437,7 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                   ) : null}
                 </div>
                 <details className="ml-auto">
-                  <summary className="cursor-pointer list-none rounded border border-line-strong px-2 py-0.5 text-[11px] font-medium text-muted hover:bg-surface" data-notes-toggle>
+                  <summary className="cursor-pointer list-none rounded border border-line-strong px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand" data-notes-toggle>
                     Notas internas{notes.length ? ` (${notes.length})` : ""}
                   </summary>
                   <div className="mt-2 w-full space-y-2" data-notes-panel>

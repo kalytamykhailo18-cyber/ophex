@@ -43,7 +43,7 @@ export default function DiagnosisPicker({ encounterId }: { encounterId: string }
                   setPicked(r);
                   setQuery("");
                 }}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-surface-2"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
               >
                 <span className="badge badge-muted">{r.code}</span>
                 <span className="text-ink">{r.label}</span>
@@ -67,7 +67,7 @@ export default function DiagnosisPicker({ encounterId }: { encounterId: string }
         </form>
       ) : null}
 
-      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
     </div>
   );
 }

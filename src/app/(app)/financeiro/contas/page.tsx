@@ -93,7 +93,7 @@ export default async function ContasPage({ searchParams }: { searchParams: Promi
   );
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader Icon={IconWallet} iconColor="#0d9488" title="Contas e conciliação" subtitle="Contas a receber, a pagar e conciliação com o provedor (base caixa).">
         <Link href="/financeiro" className="btn btn-outline">Cobranças</Link>
       </PageHeader>
@@ -126,7 +126,7 @@ function ReceivablesTab({ rows, clinicSelect, overdueOnly }: { rows: { id: strin
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="stagger-cards grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {(Object.keys(buckets) as AgingBucket[]).map((b) => (
           <div key={b} className="card card-pad min-w-0">
             <div className="whitespace-nowrap text-xs text-faint">{AGING_LABEL[b]}</div>
@@ -209,7 +209,7 @@ function PayablesTab({ rows, clinicSelect, overdueOnly }: { rows: (typeof payabl
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
       <div className="lg:col-span-2 space-y-4">
-        <div className="grid grid-cols-2 gap-3">
+        <div className="stagger-cards grid grid-cols-2 gap-3">
           <div className="card card-pad"><div className="text-xs text-faint">Em aberto</div><div className="font-display text-xl font-bold text-warn">{brl(openTotal)}</div></div>
           <div className="card card-pad"><div className="text-xs text-faint">Vencidas</div><div className="font-display text-xl font-bold text-danger">{brl(overdueTotal)}</div></div>
         </div>
@@ -298,18 +298,18 @@ function ReconcileTab({ settleRows, paidRows, clinicSelect }: { settleRows: (typ
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
       <div className="lg:col-span-2 space-y-4">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <div className="stagger-cards grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div className="card card-pad"><div className="text-xs text-faint">Confirmado no app</div><div className="font-display text-lg font-bold text-ink">{brl(confirmedInApp)}</div></div>
           <div className="card card-pad"><div className="text-xs text-faint">Repassado (provedor)</div><div className="font-display text-lg font-bold text-ink">{brl(settledTotal)}</div></div>
           <div className="card card-pad"><div className="text-xs text-faint">A conciliar</div><div className={`font-display text-lg font-bold ${gap > 0 ? "text-warn" : "text-success"}`}>{brl(gap)}</div></div>
         </div>
 
         {unmatched.length > 0 ? (
-          <div className="rounded-xl border border-warn-50 bg-warn-50 px-4 py-3 text-sm text-warn">
+          <div className="rounded-xl border border-warn/30 bg-warn-50 px-4 py-3 text-sm text-warn">
             {unmatched.length} pagamento(s) confirmado(s) no app ainda sem repasse conciliado. Nada é escondido: concilie abaixo quando o repasse chegar.
           </div>
         ) : (
-          <div className="rounded-xl border border-success-50 bg-success-50 px-4 py-3 text-sm text-success">Todos os pagamentos confirmados estão conciliados a um repasse.</div>
+          <div className="rounded-xl border border-success/30 bg-success-50 px-4 py-3 text-sm text-success">Todos os pagamentos confirmados estão conciliados a um repasse.</div>
         )}
 
         <div>

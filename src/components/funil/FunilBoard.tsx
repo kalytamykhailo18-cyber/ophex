@@ -398,7 +398,7 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
                             data-pending={busyId === p.id ? "" : undefined}
                             title={`Mover para ${labelOf(prev)}`}
                             aria-label={`Mover ${p.name} para ${labelOf(prev)}`}
-                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint hover:border-brand-100 hover:bg-brand-50 hover:text-brand disabled:opacity-50"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint transition-colors hover:border-brand-100 hover:bg-brand-50 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand disabled:opacity-50"
                           >
                             <IconChevron className="h-4 w-4 rotate-180" />
                           </button>
@@ -414,7 +414,7 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
                             data-pending={busyId === p.id ? "" : undefined}
                             title={`Mover para ${labelOf(next)}`}
                             aria-label={`Mover ${p.name} para ${labelOf(next)}`}
-                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint hover:border-brand-100 hover:bg-brand-50 hover:text-brand disabled:opacity-50"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint transition-colors hover:border-brand-100 hover:bg-brand-50 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand disabled:opacity-50"
                           >
                             <IconChevron className="h-4 w-4" />
                           </button>

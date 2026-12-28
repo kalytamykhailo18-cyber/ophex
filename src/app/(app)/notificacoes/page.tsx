@@ -22,7 +22,7 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
   ]);
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader title="Avisos" subtitle="O que precisa da sua atenção: tarefas atribuídas a você e prazos vencendo. Nada se perde no meio do dia.">
         {unread > 0 ? <MarkAllReadButton /> : null}
       </PageHeader>
@@ -30,7 +30,7 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs" data-notif-filters>
         <FilterLink href="/notificacoes" active={!unreadOnly} data-notif-filter="all">Todos</FilterLink>
         <FilterLink href="/notificacoes?filter=unread" active={unreadOnly} data-notif-filter="unread">
-          Não lidos <span className="tabular-nums opacity-70">{unread}</span>
+          Não lidos <span className="tabular-nums text-muted">{unread}</span>
         </FilterLink>
       </div>
 
@@ -39,7 +39,7 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
           <div className="empty" data-notif-empty-unread>
             <IconCheck className="mx-auto h-8 w-8 text-faint" />
             <p className="mt-2 text-sm font-medium text-ink">Nenhum aviso não lido</p>
-            <p className="text-xs text-faint">Você está em dia. <Link href="/notificacoes" className="text-brand hover:underline">Ver todos os avisos</Link>.</p>
+            <p className="text-xs text-faint">Você está em dia. <Link href="/notificacoes" className="link">Ver todos os avisos</Link>.</p>
           </div>
         ) : (
         <div className="empty">
@@ -49,7 +49,7 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
         </div>
         )
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2 stagger-cards">
           {items.map((n) => {
             const label = notifEvent(n.event)?.label ?? "Aviso";
             const unreadRow = !n.readAt;
@@ -70,10 +70,10 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
                           <form action={openNotification} className="contents">
                             <input type="hidden" name="id" value={n.id} />
                             <input type="hidden" name="href" value={n.href} />
-                            <SubmitButton className="text-brand hover:underline" pendingLabel="Abrindo..." data-open-notification>Abrir</SubmitButton>
+                            <SubmitButton className="link" pendingLabel="Abrindo..." data-open-notification>Abrir</SubmitButton>
                           </form>
                         ) : (
-                          <Link href={n.href} className="text-brand hover:underline">Abrir</Link>
+                          <Link href={n.href} className="link">Abrir</Link>
                         )
                       ) : null}
                     </div>

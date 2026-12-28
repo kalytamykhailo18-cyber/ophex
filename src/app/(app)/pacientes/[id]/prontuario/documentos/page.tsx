@@ -60,7 +60,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
   const docs = await db.select().from(documents).where(and(...where)).orderBy(desc(documents.createdAt));
 
   const backLink = (
-    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="link inline-flex items-center gap-1 text-sm font-medium" />
   );
 
   return (

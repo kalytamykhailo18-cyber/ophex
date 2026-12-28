@@ -155,7 +155,7 @@ export default async function ProntuarioPage({
   );
 
   const backLink = (
-    <BackButton fallbackHref={`/pacientes/${patient.id}`} label="Voltar ao contato" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+    <BackButton fallbackHref={`/pacientes/${patient.id}`} label="Voltar ao contato" className="link inline-flex items-center gap-1 text-sm font-medium" />
   );
 
   // ---- Subconjunto administrativo (papéis não-clínicos) --------------------
@@ -171,7 +171,7 @@ export default async function ProntuarioPage({
             O seu perfil enxerga apenas os alertas de segurança do paciente (alergias e risco), nunca as notas clínicas.
             O acesso ao prontuário completo depende de uma liberação clínica e fica registrado.
           </p>
-          <Link href={`/pacientes/${id}/prontuario/documentos`} className="mt-3 text-xs font-medium text-brand underline decoration-brand/30 decoration-1 underline-offset-2 transition-colors hover:decoration-brand">
+          <Link href={`/pacientes/${id}/prontuario/documentos`} className="mt-3 text-xs link">
             Documentos administrativos
           </Link>
         </div>
@@ -508,7 +508,7 @@ export default async function ProntuarioPage({
                   </div>
                   <div className="mt-1 flex items-center gap-2">
                     {e.href ? (
-                      <Link href={e.href} className="text-sm font-semibold text-brand underline decoration-brand/30 decoration-1 underline-offset-2 transition-colors hover:decoration-brand">{e.title}</Link>
+                      <Link href={e.href} className="text-sm link font-semibold">{e.title}</Link>
                     ) : (
                       <span className="text-sm font-semibold text-ink">{e.title}</span>
                     )}
@@ -619,7 +619,7 @@ export default async function ProntuarioPage({
               <ul className="mt-2 space-y-1.5">
                 {rxRows.slice(0, 8).map((r) => (
                   <li key={r.id}>
-                    <Link href={`/pacientes/${id}/prontuario/receita/${r.id}`} className="group -mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-brand-50">
+                    <Link href={`/pacientes/${id}/prontuario/receita/${r.id}`} className="group -mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                       <span className="text-ink transition-colors group-hover:text-brand">
                         {r.createdAt.toLocaleDateString("pt-BR")}
                         {r.controlled ? <span className="ml-1 text-[11px] text-danger">controlada</span> : null}
@@ -647,7 +647,7 @@ export default async function ProntuarioPage({
               <ul className="mt-2 space-y-1.5">
                 {examRows.slice(0, 8).map((e) => (
                   <li key={e.id}>
-                    <Link href={`/pacientes/${id}/prontuario/exame/${e.id}`} className="group -mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-brand-50">
+                    <Link href={`/pacientes/${id}/prontuario/exame/${e.id}`} className="group -mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                       <span className="text-ink transition-colors group-hover:text-brand">
                         {e.createdAt.toLocaleDateString("pt-BR")}
                         {e.critical ? <span className="ml-1 text-[11px] text-danger">crítico</span> : e.abnormal ? <span className="ml-1 text-[11px] text-warn">alterado</span> : null}
@@ -675,7 +675,7 @@ export default async function ProntuarioPage({
               <ul className="mt-2 space-y-1.5">
                 {procRows.slice(0, 8).map((p) => (
                   <li key={p.id}>
-                    <Link href={`/pacientes/${id}/prontuario/procedimento/${p.id}`} className="group -mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-brand-50">
+                    <Link href={`/pacientes/${id}/prontuario/procedimento/${p.id}`} className="group -mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                       <span className="text-ink transition-colors group-hover:text-brand">
                         {p.name}
                         {p.requiresConsent && !p.consentAttached ? <span className="ml-1 text-[11px] text-warn">sem termo</span> : null}
@@ -709,19 +709,19 @@ export default async function ProntuarioPage({
                 ))}
               </ul>
             )}
-            <Link href={`/pacientes/${id}/prontuario/documentos`} className="mt-3 inline-block text-xs text-brand underline decoration-brand/30 decoration-1 underline-offset-2 transition-colors hover:decoration-brand">Abrir galeria de documentos</Link>
+            <Link href={`/pacientes/${id}/prontuario/documentos`} className="mt-3 inline-block text-xs link">Abrir galeria de documentos</Link>
           </div>
 
           <div className="card card-pad" data-odontograma-card>
             <h2 className="text-sm font-semibold text-ink">Odontograma</h2>
             <p className="mt-2 text-xs text-muted">Mapa dentário com a condição e a evolução de cada dente.</p>
-            <Link href={`/pacientes/${id}/prontuario/odontograma`} className="mt-3 inline-block text-xs text-brand underline decoration-brand/30 decoration-1 underline-offset-2 transition-colors hover:decoration-brand" data-odontograma-link>Abrir odontograma</Link>
+            <Link href={`/pacientes/${id}/prontuario/odontograma`} className="mt-3 inline-block text-xs link" data-odontograma-link>Abrir odontograma</Link>
           </div>
 
           <div className="card card-pad" data-clinical-docs-card>
             <h2 className="text-sm font-semibold text-ink">Documentos clínicos</h2>
             <p className="mt-2 text-xs text-muted">Atestados, declarações e relatórios a partir de modelos, impressos ou assinados.</p>
-            <Link href={`/pacientes/${id}/prontuario/documentos-clinicos`} className="mt-3 inline-block text-xs text-brand underline decoration-brand/30 decoration-1 underline-offset-2 transition-colors hover:decoration-brand" data-clinical-docs-link>Abrir documentos clínicos</Link>
+            <Link href={`/pacientes/${id}/prontuario/documentos-clinicos`} className="mt-3 inline-block text-xs link" data-clinical-docs-link>Abrir documentos clínicos</Link>
           </div>
 
           <div className="card card-pad">
@@ -735,7 +735,7 @@ export default async function ProntuarioPage({
               <ul className="mt-2 space-y-1.5">
                 {referralRows.slice(0, 8).map((r) => (
                   <li key={r.id}>
-                    <Link href={`/pacientes/${id}/prontuario/encaminhamento/${r.id}`} className="group -mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-brand-50">
+                    <Link href={`/pacientes/${id}/prontuario/encaminhamento/${r.id}`} className="group -mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                       <span className="truncate text-ink transition-colors group-hover:text-brand">
                         {r.type === "internal" ? (r.toDoctorName ?? "Profissional da clínica") : (r.toExternalName ?? "Externo")}
                         <span className="ml-1 text-[11px] text-faint">· {referralTypeLabel(r.type).toLowerCase()}</span>

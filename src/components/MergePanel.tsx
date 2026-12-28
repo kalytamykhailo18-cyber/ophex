@@ -77,7 +77,7 @@ export default function MergePanel({
       ) : null}
 
       {dupId && confirming ? (
-        <div className="rounded-lg border border-danger-100 bg-danger-50 p-3">
+        <div className="anim-field rounded-lg border border-danger/30 bg-danger-50 p-3">
           <p className="text-sm text-ink">
             Mesclar <strong>{dupName}</strong> em <strong>{survivorName}</strong>? Todo o histórico de {dupName} passa
             para este contato e o registro de {dupName} é removido. Esta ação não pode ser desfeita.

@@ -12,7 +12,7 @@ export default async function IaPage() {
   const canConfigCost = hasCap(user.capabilities, "settings.view");
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="stagger mx-auto max-w-4xl">
       <PageHeader Icon={IconSparkles} iconColor="#7c3aed" title="Inteligência Artificial" subtitle="Recursos de IA do Ophex e estado da conexão." />
 
       <div className="card card-pad">
@@ -36,61 +36,61 @@ export default async function IaPage() {
         </p>
       </div>
 
-      <Link href="/ia/agentes" className="card card-pad mt-5 flex items-center justify-between gap-3 transition hover:border-brand-100">
+      <Link href="/ia/agentes" className="group card card-hover card-pad mt-5 flex items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconSparkles className="h-4 w-4 text-[#7c3aed]" /> Agentes de IA</h2>
           <p className="mt-1 text-sm text-muted">Crie, teste e publique agentes que atendem no WhatsApp e demais canais, em linguagem simples e com ações confirmadas pelo sistema (nunca inventadas).</p>
         </div>
-        <span className="btn btn-sm btn-primary shrink-0">Gerenciar agentes <IconArrowRight className="h-4 w-4" /></span>
+        <span className="btn btn-sm btn-primary shrink-0">Gerenciar agentes <IconArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" /></span>
       </Link>
 
-      <Link href="/ia/conhecimento" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+      <Link href="/ia/conhecimento" className="group card card-hover card-pad mt-4 flex items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconActivity className="h-4 w-4 text-[#0891b2]" /> Base de conhecimento</h2>
           <p className="mt-1 text-sm text-muted">Cadastre serviços, preços, horários e FAQs em coleções. A IA responde com base nelas, sem inventar, e você atualiza sem programador.</p>
         </div>
-        <span className="btn btn-sm btn-outline shrink-0">Gerenciar conhecimento <IconArrowRight className="h-4 w-4" /></span>
+        <span className="btn btn-sm btn-outline shrink-0">Gerenciar conhecimento <IconArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" /></span>
       </Link>
 
-      <Link href="/ia/chatbot" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+      <Link href="/ia/chatbot" className="group card card-hover card-pad mt-4 flex items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconMessage className="h-4 w-4 text-[#2563eb]" /> Chatbot de menu</h2>
           <p className="mt-1 text-sm text-muted">A alternativa estruturada sem IA: menus e respostas fixas com ações confirmadas pelo sistema. Útil sozinho ou junto de um agente de IA.</p>
         </div>
-        <span className="btn btn-sm btn-outline shrink-0">Abrir chatbot <IconArrowRight className="h-4 w-4" /></span>
+        <span className="btn btn-sm btn-outline shrink-0">Abrir chatbot <IconArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" /></span>
       </Link>
 
-      <Link href="/ia/canais" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+      <Link href="/ia/canais" className="group card card-hover card-pad mt-4 flex items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconMessage className="h-4 w-4 text-[#0d9488]" /> Canais e cobertura</h2>
           <p className="mt-1 text-sm text-muted">Defina quem atende cada canal (WhatsApp, Instagram, e-mail) em horário comercial e fora dele — agente de IA, chatbot de menu ou humano. Conflitos e lacunas ficam à vista.</p>
         </div>
-        <span className="btn btn-sm btn-outline shrink-0">Definir canais <IconArrowRight className="h-4 w-4" /></span>
+        <span className="btn btn-sm btn-outline shrink-0">Definir canais <IconArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" /></span>
       </Link>
 
-      <Link href="/ia/conversas" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+      <Link href="/ia/conversas" className="group card card-hover card-pad mt-4 flex items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconActivity className="h-4 w-4 text-[#e11d48]" /> Conversas de IA</h2>
           <p className="mt-1 text-sm text-muted">Acompanhe o que a IA atendeu em produção: o desfecho de cada conversa, o transcrito anotado com o que causou cada resposta, e as perguntas sem resposta para melhorar a base de conhecimento.</p>
         </div>
-        <span className="btn btn-sm btn-outline shrink-0">Ver conversas <IconArrowRight className="h-4 w-4" /></span>
+        <span className="btn btn-sm btn-outline shrink-0">Ver conversas <IconArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" /></span>
       </Link>
 
-      <Link href="/ia/uso" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+      <Link href="/ia/uso" className="group card card-hover card-pad mt-4 flex items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconChart className="h-4 w-4 text-[#15935f]" /> Uso e custo de IA</h2>
           <p className="mt-1 text-sm text-muted">Acompanhe quanto a IA está atendendo e custando no mês, o roteamento por nível de modelo e quanto resta do limite do plano, com alerta antes de chegar ao teto.</p>
         </div>
-        <span className="btn btn-sm btn-outline shrink-0">Ver uso e custo <IconArrowRight className="h-4 w-4" /></span>
+        <span className="btn btn-sm btn-outline shrink-0">Ver uso e custo <IconArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" /></span>
       </Link>
 
       {canConfigCost && (
-        <Link href="/ia/roteamento" className="card card-pad mt-4 flex items-center justify-between gap-3 transition hover:border-brand-100">
+        <Link href="/ia/roteamento" className="group card card-hover card-pad mt-4 flex items-center justify-between gap-3">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconSparkles className="h-4 w-4 text-[#d97706]" /> Roteamento e custo</h2>
             <p className="mt-1 text-sm text-muted">Os botões por trás da escolha de modelo: favorecer custo ou qualidade, nível por tarefa, cache e recuperação de conhecimento — sempre dentro do que o plano permite.</p>
           </div>
-          <span className="btn btn-sm btn-outline shrink-0">Ajustar roteamento <IconArrowRight className="h-4 w-4" /></span>
+          <span className="btn btn-sm btn-outline shrink-0">Ajustar roteamento <IconArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" /></span>
         </Link>
       )}
 

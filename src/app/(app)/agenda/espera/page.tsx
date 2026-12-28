@@ -67,7 +67,7 @@ export default async function WaitlistPage() {
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Link href={`/pacientes/${e.patientId}`} className="font-semibold text-ink hover:underline">{e.patientName}</Link>
+                        <Link href={`/pacientes/${e.patientId}`} className="link font-semibold">{e.patientName}</Link>
                         {e.patientPhone ? <span className="text-xs text-faint">{formatPhone(e.patientPhone)}</span> : null}
                       </div>
                       <div className="mt-0.5 text-sm text-muted">
@@ -78,9 +78,9 @@ export default async function WaitlistPage() {
                       {e.note ? <div className="mt-0.5 text-xs text-faint">{e.note}</div> : null}
                       <div className="mt-0.5 text-[11px] text-faint">Na fila desde {dateFmt(e.createdAt)}</div>
                       {e.upcomingApptAt ? (
-                        <div className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-900" data-waitlist-booked={e.id}>
+                        <div className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-warn-50 px-2 py-1 text-[11px] text-warn" data-waitlist-booked={e.id}>
                           Já tem consulta em {dateTimeFmt(e.upcomingApptAt)}.
-                          <Link href={`/agenda/${e.upcomingApptId}`} className="font-medium underline">ver</Link>
+                          <Link href={`/agenda/${e.upcomingApptId}`} className="link-inherit">ver</Link>
                         </div>
                       ) : null}
                     </div>

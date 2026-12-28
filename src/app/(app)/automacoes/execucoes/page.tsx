@@ -98,12 +98,12 @@ export default async function ExecucoesPage({ searchParams }: { searchParams: Pr
 
       {/* Surto de falhas */}
       {surge.alert && (
-        <div className="mb-4 flex items-start gap-3 rounded-lg border border-red-300 bg-red-50 p-4">
-          <IconActivity className="mt-0.5 h-5 w-5 shrink-0 text-red-700" />
-          <div className="text-sm text-red-800">
+        <div className="mb-4 flex items-start gap-3 rounded-lg border border-danger/30 bg-danger-50 p-4">
+          <IconActivity className="mt-0.5 h-5 w-5 shrink-0 text-danger" />
+          <div className="text-sm text-danger">
             <p className="font-semibold">Surto de falhas nas últimas 24h: {surge.count} execução(ões) falharam.</p>
             {surge.topCode && <p className="mt-1">Principal motivo: {failCodeLabel(surge.topCode)}. {failCodeFix(surge.topCode)}</p>}
-            <Link href={qs({ status: "failed", range: "24h" })} className="mt-1 inline-block underline">Ver as falhas</Link>
+            <Link href={qs({ status: "failed", range: "24h" })} className="mt-1 inline-block link-inherit">Ver as falhas</Link>
           </div>
         </div>
       )}
@@ -128,24 +128,24 @@ export default async function ExecucoesPage({ searchParams }: { searchParams: Pr
       {/* Lista */}
       <div className="stagger-cards mt-4 space-y-2">
         {runs.length === 0 ? (
-          <div className="card p-8 text-center text-sm opacity-60">Nenhuma execução neste filtro.</div>
+          <div className="card p-8 text-center text-sm text-faint">Nenhuma execução neste filtro.</div>
         ) : (
           runs.map((r) => (
-            <Link key={r.id} href={`/automacoes/execucoes/${r.id}`} className="card flex items-center justify-between gap-3 p-3 hover:bg-black/[0.02]">
+            <Link key={r.id} href={`/automacoes/execucoes/${r.id}`} className="card card-hover flex items-center justify-between gap-3 p-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{r.contactLabel}</span>
                   <span className={`rounded-full px-2 py-0.5 text-xs ${runStatusBadge[r.status]}`}>{runStatusLabel[r.status]}</span>
-                  {r.escalated && <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs text-red-800">escalado</span>}
+                  {r.escalated && <span className="badge badge-danger">escalado</span>}
                 </div>
-                <p className="mt-1 text-xs opacity-70">
+                <p className="mt-1 text-xs text-muted">
                   {r.automationName}
                   {r.trigger ? ` · ${triggerLabel[r.trigger]}` : ""}
                   {r.status === "running" && r.position ? ` · ${r.position}` : ""}
                 </p>
-                {r.status === "failed" && <p className="mt-0.5 text-xs text-red-700">{r.failCode ? failCodeLabel(r.failCode) : r.reason}</p>}
+                {r.status === "failed" && <p className="mt-0.5 text-xs text-danger">{r.failCode ? failCodeLabel(r.failCode) : r.reason}</p>}
               </div>
-              <div className="flex shrink-0 items-center gap-3 text-xs opacity-60">
+              <div className="flex shrink-0 items-center gap-3 text-xs text-faint">
                 <span className="flex items-center gap-1"><IconClock className="h-3.5 w-3.5" /> {fmtWhen(r.createdAt)}</span>
                 <IconArrowRight className="h-4 w-4" />
               </div>

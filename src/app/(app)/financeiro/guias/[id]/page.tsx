@@ -63,7 +63,7 @@ export default async function GuiaDetailPage({ params, searchParams }: { params:
   const hasItems = items.length > 0;
 
   return (
-    <div data-guide-detail data-guide-status={g.status}>
+    <div data-guide-detail data-guide-status={g.status} className="stagger">
       <PageHeader backHref="/financeiro/guias" backLabel="Voltar às guias" title={`Guia TISS nº ${g.number}`} subtitle={`${typeLabel[g.guideType] ?? g.guideType} · ${g.patientName ?? ""}`}>
       </PageHeader>
 
@@ -73,7 +73,7 @@ export default async function GuiaDetailPage({ params, searchParams }: { params:
       </div>
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-5">
+        <div className="stagger-cards lg:col-span-2 space-y-5">
           <div className="card card-pad">
             <h2 className="section-title mb-3">Beneficiário e convênio</h2>
             <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-sm" data-guide-head>
@@ -95,7 +95,7 @@ export default async function GuiaDetailPage({ params, searchParams }: { params:
             {isDraft && isManagement ? (
               <details className="mt-4 border-t border-line pt-4" data-guide-head-edit>
                 <summary className="link w-fit cursor-pointer text-sm">Editar identificação (autorização, carteirinha, titular)</summary>
-                <form action={updateGuideHead} className="mt-3 grid gap-3 sm:grid-cols-2">
+                <form action={updateGuideHead} className="anim-field mt-3 grid gap-3 sm:grid-cols-2">
                   <input type="hidden" name="id" value={g.id} />
                   <label className="block text-sm">
                     <span className="mb-1 block text-xs text-faint">Autorização / senha</span>
@@ -120,7 +120,8 @@ export default async function GuiaDetailPage({ params, searchParams }: { params:
 
           <div className="card card-pad">
             <h2 className="section-title mb-3">Procedimentos</h2>
-            <table className="w-full text-sm" data-guide-items>
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[34rem] text-sm" data-guide-items>
               <thead>
                 <tr className="border-b border-line text-left text-xs text-faint">
                   <th className="px-2 py-2">TUSS</th>
@@ -160,6 +161,7 @@ export default async function GuiaDetailPage({ params, searchParams }: { params:
                 </tr>
               </tfoot>
             </table>
+            </div>
 
             {isDraft ? (
               <form action={addGuideItem} className="mt-4 grid gap-2 border-t border-line pt-4 sm:grid-cols-5" data-guide-additem>
@@ -176,7 +178,7 @@ export default async function GuiaDetailPage({ params, searchParams }: { params:
           </div>
         </div>
 
-        <div className="space-y-5">
+        <div className="stagger-cards space-y-5">
           <div className="card card-pad">
             <h2 className="section-title mb-3">Ações</h2>
             {!isManagement ? (
@@ -184,7 +186,7 @@ export default async function GuiaDetailPage({ params, searchParams }: { params:
             ) : g.status === "draft" ? (
               <div className="space-y-2">
                 {err === "sem-itens" ? (
-                  <p className="rounded-lg bg-danger-50 px-3 py-2 text-xs text-danger" data-guide-issue-error>
+                  <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-xs text-danger" data-guide-issue-error>
                     Adicione ao menos um procedimento antes de emitir a guia.
                   </p>
                 ) : null}
@@ -218,7 +220,7 @@ export default async function GuiaDetailPage({ params, searchParams }: { params:
               <div className="space-y-2">
                 <p className="text-xs text-muted">Guia emitida. Entra no próximo lote de faturamento ao convênio.</p>
                 {err === "lote-conciliado" ? (
-                  <p className="rounded-lg bg-danger-50 px-3 py-2 text-xs text-danger" data-guide-cancel-error>
+                  <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-xs text-danger" data-guide-cancel-error>
                     Esta guia está em um lote já conciliado. Cancele o lote antes de cancelar a guia.
                   </p>
                 ) : null}

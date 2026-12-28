@@ -38,13 +38,22 @@ function AlertRow({ a }: { a: ClinicalAlert }) {
         </div>
         <p className="mt-0.5 text-sm text-muted">{a.detail}</p>
       </div>
-      {a.href ? <span className="shrink-0 text-xs font-medium text-brand">{a.actionLabel ?? "Abrir"} →</span> : null}
+      {a.href ? (
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-brand">
+          {a.actionLabel ?? "Abrir"} <span className="transition-transform duration-150 group-hover:translate-x-0.5">&rarr;</span>
+        </span>
+      ) : null}
     </div>
   );
   return (
     <li className="py-3">
       {a.href ? (
-        <Link href={a.href} className="block rounded-lg px-1 hover:bg-surface-2">{body}</Link>
+        <Link
+          href={a.href}
+          className="group -mx-1 block rounded-lg px-2 py-0.5 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 focus-visible:ring-offset-canvas"
+        >
+          {body}
+        </Link>
       ) : (
         <div className="px-1">{body}</div>
       )}
@@ -63,7 +72,7 @@ export default async function AlertasPage() {
   const infos = alerts.filter((a) => a.severity === "info");
 
   return (
-    <div>
+    <div className="stagger">
       <div className="page-title flex items-center gap-2">
         <IconActivity className="h-6 w-6 text-[#dc2626]" /> Alertas clínicos
       </div>
@@ -71,7 +80,7 @@ export default async function AlertasPage() {
         Sinais clínicos vivos do seu escopo: atendimentos a assinar, assinaturas de receita, resultados alterados/críticos, arquivos recebidos do paciente e acessos fora do time clínico. Nada é entregue ao paciente automaticamente.
       </p>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="stagger-cards mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div className="card card-pad text-center">
           <div className="text-2xl font-bold text-ink">{counts.total}</div>
           <div className="text-xs text-faint">Alertas</div>

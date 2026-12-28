@@ -33,7 +33,7 @@ export default async function PlanosPage({ searchParams }: { searchParams: Promi
   const plans = await listPlans();
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="stagger mx-auto max-w-4xl">
       <div className="mb-5 flex items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-ink">Planos e preços</h1>
@@ -41,10 +41,10 @@ export default async function PlanosPage({ searchParams }: { searchParams: Promi
         </div>
       </div>
 
-      {sp.saved && SAVED[sp.saved] && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">{SAVED[sp.saved]}</div>}
-      {sp.err && ERR[sp.err] && <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{ERR[sp.err]}</div>}
+      {sp.saved && SAVED[sp.saved] && <div className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 p-3 text-sm text-success">{SAVED[sp.saved]}</div>}
+      {sp.err && ERR[sp.err] && <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">{ERR[sp.err]}</div>}
 
-      <div className="space-y-3">
+      <div className="stagger-cards space-y-3">
         {plans.map((p) => (
           <div key={p.key} className={`card card-pad ${p.retiredAt ? "opacity-70" : ""}`} data-plan={p.key}>
             <div className="flex flex-wrap items-start justify-between gap-3">

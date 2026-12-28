@@ -94,9 +94,8 @@ export default function ContactTimeline({
           type="button"
           onClick={() => setActive("all")}
           aria-pressed={active === "all"}
-          className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-            active === "all" ? "bg-ink text-surface" : "bg-surface-2 text-muted hover:text-ink"
-          }`}
+          data-active={active === "all" ? "" : undefined}
+          className="chip"
         >
           Tudo
         </button>
@@ -106,9 +105,8 @@ export default function ContactTimeline({
             type="button"
             onClick={() => setActive(c)}
             aria-pressed={active === c}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              active === c ? "bg-ink text-surface" : "bg-surface-2 text-muted hover:text-ink"
-            }`}
+            data-active={active === c ? "" : undefined}
+            className="chip"
           >
             {META[c].label}
           </button>

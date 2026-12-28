@@ -43,27 +43,27 @@ export default async function ExecucaoDetailPage({ params }: { params: Promise<{
   const running = r.status === "running";
 
   return (
-    <div className="mx-auto max-w-2xl">
+    <div className="mx-auto max-w-2xl stagger">
       <PageHeader backHref={`/automacoes/execucoes?automation=${row.automationId}`} backLabel="Voltar ao log" title={r.contactLabel} subtitle={`Execução de "${row.automationName}"`} />
 
       {/* Resumo */}
       <div className="card p-5">
         <div className="flex flex-wrap items-center gap-2">
           <span className={`rounded-full px-2 py-0.5 text-xs ${runStatusBadge[r.status]}`}>{runStatusLabel[r.status]}</span>
-          {r.escalated && <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs text-red-800">escalado para a equipe</span>}
+          {r.escalated && <span className="badge badge-danger">escalado para a equipe</span>}
         </div>
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-          <dt className="opacity-60">Automação</dt>
-          <dd><Link href={`/automacoes/${row.automationId}`} className="text-brand hover:underline">{row.automationName}</Link></dd>
-          <dt className="opacity-60">Gatilho</dt>
+          <dt className="text-faint">Automação</dt>
+          <dd><Link href={`/automacoes/${row.automationId}`} className="link">{row.automationName}</Link></dd>
+          <dt className="text-faint">Gatilho</dt>
           <dd>{r.trigger ? triggerLabel[r.trigger] : "—"}</dd>
-          <dt className="opacity-60">Quando</dt>
-          <dd className="flex items-center gap-1"><IconClock className="h-3.5 w-3.5 opacity-60" /> {fmtWhen(r.createdAt)}</dd>
-          <dt className="opacity-60">Duração</dt>
+          <dt className="text-faint">Quando</dt>
+          <dd className="flex items-center gap-1"><IconClock className="h-3.5 w-3.5 text-faint" /> {fmtWhen(r.createdAt)}</dd>
+          <dt className="text-faint">Duração</dt>
           <dd>{fmtDuration(r.durationMs)}</dd>
           {running && (
             <>
-              <dt className="opacity-60">Posição</dt>
+              <dt className="text-faint">Posição</dt>
               <dd>{r.position ?? "em andamento"}</dd>
             </>
           )}
@@ -72,13 +72,13 @@ export default async function ExecucaoDetailPage({ params }: { params: Promise<{
 
       {/* Falha: motivo (mesmo texto da caixa de entrada) + correção + retry */}
       {failed && (
-        <div className="card mt-4 border-red-200 bg-red-50/40 p-5">
-          <h2 className="text-sm font-semibold text-red-800">Por que falhou</h2>
-          <p className="mt-1 text-sm text-red-800">{failCodeLabel(r.failCode)}{r.reason ? ` — ${r.reason}` : ""}</p>
+        <div className="anim-field card mt-4 border-danger/30 bg-danger-50/40 p-5">
+          <h2 className="text-sm font-semibold text-danger">Por que falhou</h2>
+          <p className="mt-1 text-sm text-danger">{failCodeLabel(r.failCode)}{r.reason ? ` — ${r.reason}` : ""}</p>
           {failCodeFix(r.failCode) && (
             <p className="mt-2 text-sm"><span className="font-medium">Como corrigir:</span> {failCodeFix(r.failCode)}</p>
           )}
-          <p className="mt-2 text-xs opacity-70">{retryGuidance(r)}</p>
+          <p className="mt-2 text-xs text-muted">{retryGuidance(r)}</p>
           <div className="mt-3 flex items-center gap-2">
             {canRetryRun(r) ? (
               <form action={retryRunStep}>
@@ -86,7 +86,7 @@ export default async function ExecucaoDetailPage({ params }: { params: Promise<{
                 <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Reprocessando...">Reprocessar o passo</SubmitButton>
               </form>
             ) : (
-              <button type="button" disabled className="btn btn-sm btn-outline opacity-50">Reprocessar o passo</button>
+              <button type="button" disabled className="btn btn-sm btn-outline text-faint">Reprocessar o passo</button>
             )}
           </div>
         </div>
@@ -96,22 +96,22 @@ export default async function ExecucaoDetailPage({ params }: { params: Promise<{
       <div className="card mt-4 p-5">
         <h2 className="text-sm font-medium">Passo a passo</h2>
         {(!r.steps || r.steps.length === 0) ? (
-          <p className="mt-2 text-xs opacity-60">Sem passos registrados.</p>
+          <p className="mt-2 text-xs text-faint">Sem passos registrados.</p>
         ) : (
-          <ol className="mt-3 space-y-3">
+          <ol className="stagger-cards mt-3 space-y-3">
             {r.steps.map((s, i) => {
               const meta = RUN_STEP_RESULT[s.result];
               return (
                 <li key={i} className="flex items-start gap-3">
-                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black/5 text-[11px]">{i + 1}</span>
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[11px]">{i + 1}</span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium">{s.label}</span>
                       <span className={`rounded-full px-2 py-0.5 text-xs ${meta.badge}`}>{meta.label}</span>
-                      {s.at && <span className="text-xs opacity-50">{fmtWhen(s.at)}</span>}
+                      {s.at && <span className="text-xs text-faint">{fmtWhen(s.at)}</span>}
                     </div>
-                    {s.reason && <p className="mt-0.5 text-xs opacity-70">{s.reason}</p>}
-                    {s.failCode && <p className="mt-0.5 text-xs text-red-700">{failCodeFix(s.failCode)}</p>}
+                    {s.reason && <p className="mt-0.5 text-xs text-muted">{s.reason}</p>}
+                    {s.failCode && <p className="mt-0.5 text-xs text-danger">{failCodeFix(s.failCode)}</p>}
                   </div>
                 </li>
               );
@@ -125,7 +125,7 @@ export default async function ExecucaoDetailPage({ params }: { params: Promise<{
         <div className="card mt-4 flex flex-wrap items-center justify-between gap-3 p-5">
           <div>
             <h2 className="text-sm font-medium">Remover da sequência</h2>
-            <p className="mt-1 text-xs opacity-70">Encerra a inscrição deste contato. Os próximos passos não acontecem.</p>
+            <p className="mt-1 text-xs text-muted">Encerra a inscrição deste contato. Os próximos passos não acontecem.</p>
           </div>
           <ConfirmSubmitButton
             action={removeFromSequence}

@@ -45,7 +45,7 @@ export function RxItemForm({ rxId }: { rxId: string }) {
         <div><label className="label">Quantidade</label><input name="quantity" placeholder="1 caixa" className="input" /></div>
       </div>
       <div><label className="label">Orientações</label><input name="instructions" placeholder="Tomar após as refeições" className="input" /></div>
-      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
         <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Adicionando..." : "Adicionar"}</button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Fechar</button>
@@ -63,7 +63,7 @@ export function RxSignPanel({ rxId }: { rxId: string }) {
     <form action={action} className="space-y-2">
       <input type="hidden" name="id" value={rxId} />
       {needAck ? (
-        <div className="space-y-2 rounded-xl border border-danger-50 bg-danger-50 p-3">
+        <div className="space-y-2 rounded-xl border border-danger/30 bg-danger-50 p-3">
           <div className="text-sm font-bold text-danger">Conflito clínico detectado</div>
           <ul className="list-disc space-y-1 pl-5 text-sm text-danger">
             {state?.conflicts?.map((c, i) => <li key={i}>{c}</li>)}
@@ -78,7 +78,7 @@ export function RxSignPanel({ rxId }: { rxId: string }) {
         </div>
       ) : (
         <>
-          {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+          {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
           <button type="submit" disabled={pending} className="btn btn-primary">
             {pending ? "Enviando..." : "Enviar para assinatura"}
           </button>
@@ -112,7 +112,7 @@ export function SaveTemplateForm({ rxId }: { rxId: string }) {
       </div>
       <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Salvando..." : "Salvar"}</button>
       <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>
-      {state?.error ? <p className="w-full rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="w-full rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
     </form>
   );
 }

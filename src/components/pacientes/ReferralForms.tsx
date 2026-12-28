@@ -109,7 +109,7 @@ export function SendExternalForm({ referralId }: { referralId: string }) {
   return (
     <form action={action} className="space-y-2">
       <input type="hidden" name="referralId" value={referralId} />
-      {state?.error ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
+      {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       {state?.ok ? <p className="anim-field rounded-lg bg-success-50 px-3 py-2 text-sm text-success">{state.info}</p> : null}
       <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
         {pending ? "Liberando..." : "Confirmar consentimento e liberar documento"}

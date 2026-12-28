@@ -32,7 +32,7 @@ export default function StockMovementForm({
   const preview = amountValid ? computeMovement(kind, currentQty, amount!) : null;
 
   return (
-    <form action={recordStockMovement} data-stock-move className="mt-3 border-t border-black/5 pt-3">
+    <form action={recordStockMovement} data-stock-move className="mt-3 border-t border-line pt-3">
       <input type="hidden" name="stockItemId" value={itemId} />
       <div className="flex flex-wrap items-end gap-2">
         <label className="text-xs">
@@ -85,7 +85,7 @@ export default function StockMovementForm({
       {preview && (
         <p
           data-move-preview
-          className={`anim-field mt-1 text-[11px] ${preview.resulting < 0 ? "text-amber-700" : "text-muted"}`}
+          className={`anim-field mt-1 text-[11px] ${preview.resulting < 0 ? "text-warn" : "text-muted"}`}
         >
           Saldo ficará{" "}
           <b className="tabular-nums">{preview.resulting}{u}</b>{" "}

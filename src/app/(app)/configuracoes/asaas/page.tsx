@@ -51,7 +51,7 @@ export default async function AsaasPage({ searchParams }: { searchParams: Promis
   const webhookUrl = connected && row?.webhookToken && host ? `${proto}://${host}/api/webhooks/asaas/${row.webhookToken}` : null;
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader
         backHref="/configuracoes"
         backLabel="Administração"
@@ -59,10 +59,10 @@ export default async function AsaasPage({ searchParams }: { searchParams: Promis
         subtitle="Conecte a conta Asaas da clínica para cobrar pacientes por Pix, boleto e cartão. Teste tudo em sandbox antes de ir para produção."
       />
 
-      {sp.err === "nokey" ? <p className="mb-3 text-sm text-danger">Informe a chave de API para o modo produção (live).</p> : null}
-      {sp.ok === "connect" ? <p className="mb-3 text-sm text-success">Conta Asaas conectada.</p> : null}
-      {sp.tested === "ok" ? <p className="mb-3 text-sm text-success">Conexão testada com sucesso.</p> : null}
-      {sp.err === "test" ? <p className="mb-3 text-sm text-danger">O teste de conexão falhou. Veja o detalhe no status.</p> : null}
+      {sp.err === "nokey" ? <p className="anim-field mb-3 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">Informe a chave de API para o modo produção (live).</p> : null}
+      {sp.ok === "connect" ? <p className="anim-field mb-3 rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-sm text-success">Conta Asaas conectada.</p> : null}
+      {sp.tested === "ok" ? <p className="anim-field mb-3 rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-sm text-success">Conexão testada com sucesso.</p> : null}
+      {sp.err === "test" ? <p className="anim-field mb-3 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">O teste de conexão falhou. Veja o detalhe no status.</p> : null}
 
       <div className="card p-4" data-asaas>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -105,10 +105,10 @@ export default async function AsaasPage({ searchParams }: { searchParams: Promis
         ) : null}
 
         {webhookUrl ? (
-          <div className="mt-3 border-t border-black/5 pt-3" data-asaas-webhook>
+          <div className="mt-3 border-t border-line pt-3" data-asaas-webhook>
             <label className="text-xs font-medium text-muted">URL do webhook (registre no painel do Asaas)</label>
             <div className="mt-1 flex items-start gap-2">
-              <p className="min-w-0 flex-1 break-all rounded bg-black/5 px-2 py-1 font-mono text-[11px] text-ink" data-asaas-webhook-url>{webhookUrl}</p>
+              <p className="min-w-0 flex-1 break-all rounded bg-surface-2 px-2 py-1 font-mono text-[11px] text-ink" data-asaas-webhook-url>{webhookUrl}</p>
               <CopyLinkButton value={webhookUrl} label="Copiar" copiedLabel="Copiado!" className="btn btn-xs btn-outline shrink-0" />
             </div>
             <p className="mt-1 text-[11px] text-faint">O Asaas chama esta URL quando uma cobrança é paga, estornada ou vence. É o pagamento confirmado aqui que libera a consulta — nunca um clique antecipado.</p>

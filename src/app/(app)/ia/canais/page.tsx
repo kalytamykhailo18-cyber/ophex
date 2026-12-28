@@ -62,7 +62,7 @@ export default async function CanaisPage() {
   const conflicts = detectConflicts(assignments, agents, flows, agentChannelClaims);
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="mx-auto max-w-4xl stagger">
       <PageHeader
         backHref="/ia"
         backLabel="Inteligência"
@@ -78,7 +78,7 @@ export default async function CanaisPage() {
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="text-left opacity-60">
+              <tr className="text-left text-faint">
                 <th className="py-2 pr-3 font-medium">Canal</th>
                 {WINDOWS.map((w) => (
                   <th key={w.key} className="py-2 pr-3 font-medium">{w.label}</th>
@@ -87,12 +87,12 @@ export default async function CanaisPage() {
             </thead>
             <tbody>
               {assignments.map((a) => (
-                <tr key={a.channel} className="border-t border-black/5">
+                <tr key={a.channel} className="border-t border-line">
                   <td className="py-2 pr-3 font-medium">{channelLabel[a.channel]}</td>
                   {(["business", "after"] as const).map((w) => (
                     <td key={w} className="py-2 pr-3">
                       <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${modeBadge[a[w].mode]}`}>{modeLabel(a[w].mode)}</span>
-                      <span className="ml-2 opacity-70">{cellSummaryDetail(a[w], agents, flows)}</span>
+                      <span className="ml-2 text-muted">{cellSummaryDetail(a[w], agents, flows)}</span>
                     </td>
                   ))}
                 </tr>
@@ -106,9 +106,9 @@ export default async function CanaisPage() {
       {(conflicts.length > 0 || gaps.length > 0) && (
         <div className="mt-5 space-y-3">
           {conflicts.length > 0 && (
-            <div className="rounded-lg border border-red-300 bg-red-50 p-4">
-              <h2 className="text-sm font-semibold text-red-800">Conflitos a resolver</h2>
-              <ul className="mt-2 space-y-1 text-sm text-red-800">
+            <div className="anim-field rounded-lg border border-danger/30 bg-danger-50 p-4">
+              <h2 className="text-sm font-semibold text-danger">Conflitos a resolver</h2>
+              <ul className="mt-2 space-y-1 text-sm text-danger">
                 {conflicts.map((c, i) => (
                   <li key={i}>• {c.message}</li>
                 ))}
@@ -116,27 +116,27 @@ export default async function CanaisPage() {
             </div>
           )}
           {gaps.length > 0 && (
-            <div className="rounded-lg border border-amber-300 bg-amber-50 p-4">
-              <h2 className="text-sm font-semibold text-amber-800">Lacunas (caem para a fila humana)</h2>
-              <ul className="mt-2 space-y-1 text-sm text-amber-800">
+            <div className="anim-field rounded-lg border border-warn/30 bg-warn-50 p-4">
+              <h2 className="text-sm font-semibold text-warn">Lacunas (caem para a fila humana)</h2>
+              <ul className="mt-2 space-y-1 text-sm text-warn">
                 {gaps.map((g, i) => (
                   <li key={i}>• {g.message}</li>
                 ))}
               </ul>
-              <p className="mt-2 text-xs text-amber-700">Um canal sem definição nunca fica em silêncio — cai para a fila de atendimento humano.</p>
+              <p className="mt-2 text-xs text-warn">Um canal sem definição nunca fica em silêncio — cai para a fila de atendimento humano.</p>
             </div>
           )}
         </div>
       )}
       {conflicts.length === 0 && gaps.length === 0 && (
-        <div className="mt-5 rounded-lg border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-800">
+        <div className="anim-field mt-5 rounded-lg border border-success/30 bg-success-50 p-4 text-sm text-success">
           Todos os canais têm um comportamento definido em ambas as janelas, sem conflitos.
         </div>
       )}
 
       {/* Edição por canal */}
-      <div className="mt-6 space-y-4">
-        <h2 className="flex items-center gap-2 font-medium"><IconActivity className="h-4 w-4 opacity-70" /> Definir cobertura</h2>
+      <div className="stagger-cards mt-6 space-y-4">
+        <h2 className="flex items-center gap-2 font-medium"><IconActivity className="h-4 w-4 text-muted" /> Definir cobertura</h2>
         {assignments.map((a) => (
           <ChannelRow
             key={a.channel}

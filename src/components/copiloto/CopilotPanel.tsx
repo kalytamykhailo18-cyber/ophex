@@ -77,7 +77,7 @@ export default function CopilotPanel({ canClinical = true }: { canClinical?: boo
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-2">
+    <div className="stagger-cards grid gap-6 lg:grid-cols-2">
       <section data-copilot="search" className="card p-4">
         <form onSubmit={runSearch} className="flex gap-2">
           <input
@@ -99,7 +99,7 @@ export default function CopilotPanel({ canClinical = true }: { canClinical?: boo
         ) : null}
         {searchErr ? <p role="alert" className="anim-field mt-2 text-sm text-danger">{searchErr}</p> : null}
 
-        <div className="mt-4 space-y-2" data-copilot-results aria-live="polite">
+        <div className="stagger-cards mt-4 space-y-2" data-copilot-results aria-live="polite">
           {matches === null ? (
             <p className="text-sm text-muted">Descreva quem você procura em linguagem natural.</p>
           ) : matches.length === 0 ? (
@@ -111,7 +111,7 @@ export default function CopilotPanel({ canClinical = true }: { canClinical?: boo
                 type="button"
                 onClick={() => select(m)}
                 data-copilot-match={m.patientId}
-                className={`block w-full rounded-lg border p-3 text-left ${selected?.patientId === m.patientId ? "border-brand" : "border-transparent hover:border-line"}`}
+                className={`block w-full rounded-lg border p-3 text-left shadow-[0_1px_1px_rgba(16,29,54,0.04)] transition-all duration-150 ease-out hover:-translate-y-px hover:shadow-[var(--shadow-card)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 focus-visible:ring-offset-canvas ${selected?.patientId === m.patientId ? "border-[1.5px] border-brand bg-brand-50" : "border-line bg-surface hover:border-brand hover:bg-brand-50/40"}`}
               >
                 <span className="font-medium">{m.name}</span>
                 <span className="ml-2 text-xs text-muted">({m.reason})</span>
@@ -133,7 +133,7 @@ export default function CopilotPanel({ canClinical = true }: { canClinical?: boo
           <div className="space-y-4" aria-live="polite">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold">{selected.name}</h2>
-              <Link href={`/pacientes/${selected.patientId}`} className="text-sm text-brand underline" data-copilot-open>
+              <Link href={`/pacientes/${selected.patientId}`} className="link text-sm" data-copilot-open>
                 Abrir ficha
               </Link>
             </div>

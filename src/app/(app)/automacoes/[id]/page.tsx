@@ -70,7 +70,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
   const hasMoneyStep = a.actions.some((s) => STEP_KINDS[s.kind]?.risk === "money");
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="mx-auto max-w-5xl stagger">
       <PageHeader backHref="/automacoes" backLabel="Voltar" title={a.name} subtitle={`${triggerLabel[a.trigger]} · ${a.enrolledCount} contato(s) em andamento`}>
       </PageHeader>
 
@@ -81,9 +81,9 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <div className="space-y-5 lg:col-span-2">
+        <div className="stagger-cards space-y-5 lg:col-span-2">
           {/* Validação */}
-          <div className={`card p-4 ${issues.length ? "border-amber-300" : "border-emerald-300"}`}>
+          <div className={`card p-4 ${issues.length ? "border-warn/40 bg-warn-50/50" : "border-success/40 bg-success-50/50"}`}>
             <h2 className="text-sm font-medium">{issues.length ? "Ajustes antes de ativar" : "Pronto para ativar"}</h2>
             {issues.length ? (
               <ul className="mt-2 space-y-1 text-sm text-warn">{issues.map((i) => <li key={i.code}>• {i.message}</li>)}</ul>
@@ -297,7 +297,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
             {versions.length === 0 ? (
               <p className="mt-1 text-xs text-faint">Nenhuma versão ativada ainda.</p>
             ) : (
-              <ul className="mt-2 divide-y divide-black/5">
+              <ul className="mt-2 divide-y divide-line">
                 {versions.map((v) => {
                   const vIssues = validateAutomation({ actions: v.snapshot.actions, exitOn: v.snapshot.exitOn, reEnroll: v.snapshot.reEnroll }, plan);
                   return (
@@ -329,7 +329,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
         </div>
 
         {/* Lateral: teste + resumo + execuções */}
-        <div className="space-y-5">
+        <div className="stagger-cards space-y-5">
           <AutomationTester id={a.id} />
 
           <div className="card p-4">
@@ -347,10 +347,10 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
             {runs.length === 0 ? (
               <p className="mt-2 text-xs text-faint">Ainda não houve execuções.</p>
             ) : (
-              <ul className="mt-2 divide-y divide-black/5">
+              <ul className="mt-2 divide-y divide-line">
                 {runs.map((r) => (
                   <li key={r.id} className="py-2 text-xs">
-                    <Link href={`/automacoes/execucoes/${r.id}`} className="flex items-center justify-between gap-2 rounded-lg px-1 transition-colors hover:bg-surface-2">
+                    <Link href={`/automacoes/execucoes/${r.id}`} className="flex items-center justify-between gap-2 rounded-lg px-1 py-0.5 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                       <span className="min-w-0">
                         <span className="font-medium">{r.contactLabel}</span>
                         {r.reason && <span className="block text-danger">{r.reason}</span>}

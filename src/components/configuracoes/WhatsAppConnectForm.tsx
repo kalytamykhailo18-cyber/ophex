@@ -52,7 +52,7 @@ export default function WhatsAppConnectForm({
       </div>
 
       {live ? (
-        <div className="anim-field rounded-lg border border-warn-50 bg-warn-50 p-3 text-xs" data-live-credentials>
+        <div className="anim-field rounded-lg border border-warn/30 bg-warn-50 p-3 text-xs" data-live-credentials>
           <p className="mb-2 font-medium text-warn">Credenciais do número real (Meta Cloud API) — obrigatórias para conectar um número live.</p>
           <div className="grid gap-3 sm:grid-cols-3">
             <label>phone_number_id<input name="phoneNumberId" required className="input input-sm mt-1 w-full" /></label>

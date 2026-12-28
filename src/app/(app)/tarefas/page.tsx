@@ -196,7 +196,7 @@ export default async function TarefasPage({
   };
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader Icon={IconCheck} iconColor="#059669" title="Tarefas" subtitle="A rede de segurança do trabalho da clínica: nada combinado se perde, nada vence em silêncio.">
         <Link href={qs({ layout: layout === "board" ? "list" : "board" })} className="btn btn-outline">
           {layout === "board" ? "Ver em lista" : "Ver em quadro"}
@@ -318,7 +318,7 @@ function TaskCard({ r, checklist, comments, now, compact }: { r: Row; checklist?
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <Link href={`/tarefas/${r.id}`} className={done ? "font-medium text-faint line-through transition-colors hover:text-muted" : "font-semibold text-brand underline decoration-brand/25 decoration-1 underline-offset-2 transition-colors hover:decoration-brand"}>{r.title}</Link>
+            <Link href={`/tarefas/${r.id}`} className={done ? "rounded font-medium text-faint line-through transition-colors hover:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand" : "link font-semibold"}>{r.title}</Link>
             {r.priority !== "normal" && r.priority !== "low" ? <span className={`badge ${taskPriorityBadge[r.priority]}`}>{taskPriorityLabel[r.priority]}</span> : null}
             {r.source !== "user" ? <span className={`badge ${taskSourceBadge[r.source] || "badge-muted"}`}>{taskSourceLabel[r.source]}</span> : null}
           </div>

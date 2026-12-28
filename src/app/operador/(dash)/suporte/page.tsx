@@ -48,14 +48,14 @@ export default async function SuportePage({ searchParams }: { searchParams: Prom
   const tenant = sp.tenant ? await getTenantSupportView(sp.tenant) : null;
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="stagger mx-auto max-w-5xl">
       <div className="mb-5">
         <h1 className="text-lg font-semibold text-ink">Suporte e operação</h1>
         <p className="text-sm text-muted">Console de apoio aos inquilinos e saúde da plataforma. Trabalha com metadados; qualquer acesso ao espaço de um inquilino exige motivo e fica auditado.</p>
       </div>
 
-      {sp.saved && SAVED_MSG[sp.saved] && <div className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-800">{SAVED_MSG[sp.saved]}</div>}
-      {sp.err && ERR_MSG[sp.err] && <div className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{ERR_MSG[sp.err]}</div>}
+      {sp.saved && SAVED_MSG[sp.saved] && <div className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 p-3 text-sm text-success">{SAVED_MSG[sp.saved]}</div>}
+      {sp.err && ERR_MSG[sp.err] && <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">{ERR_MSG[sp.err]}</div>}
 
       {/* Saúde da plataforma */}
       <section className="card card-pad" data-ops-status>
@@ -65,7 +65,7 @@ export default async function SuportePage({ searchParams }: { searchParams: Prom
             {status.healthy ? "Operacional" : "Atenção"}
           </span>
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <div className="stagger-cards mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
           <Metric label="Integrações com erro" value={status.counts.integrationErrors} />
           <Metric label="Pagamentos falhos" value={status.counts.failedInvoices} />
           <Metric label="Em atraso" value={status.counts.pastDue} />
@@ -82,7 +82,7 @@ export default async function SuportePage({ searchParams }: { searchParams: Prom
               <li key={i} className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2 last:border-0 last:pb-0" data-incident={inc.kind}>
                 <span className="flex items-center gap-2">
                   <span className={`badge ${INCIDENT_BADGE[inc.kind]}`}>{inc.label}</span>
-                  <Link href={`/operador/suporte?tenant=${inc.companyId}`} className="font-medium text-ink hover:text-brand">{inc.companyName}</Link>
+                  <Link href={`/operador/suporte?tenant=${inc.companyId}`} className="link font-medium">{inc.companyName}</Link>
                   <span className="text-muted">{inc.detail}</span>
                 </span>
                 <span className="text-faint">{fmtDateTime(inc.at)}</span>
@@ -104,10 +104,10 @@ export default async function SuportePage({ searchParams }: { searchParams: Prom
           results.length === 0 ? (
             <p className="mt-3 text-sm text-muted" data-no-results>Nenhum inquilino encontrado para “{q}”.</p>
           ) : (
-            <ul className="mt-3 divide-y divide-line text-sm" data-results>
+            <ul className="anim-field mt-3 divide-y divide-line text-sm" data-results>
               {results.map((r) => (
                 <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2" data-result={r.id}>
-                  <Link href={`/operador/suporte?tenant=${r.id}`} className="font-medium text-ink hover:text-brand">{r.name}</Link>
+                  <Link href={`/operador/suporte?tenant=${r.id}`} className="link font-medium">{r.name}</Link>
                   <span className="flex items-center gap-2 text-xs">
                     <span className="text-muted">{r.plan ? PLANS[r.plan].name : "Sem plano"}</span>
                     <span className={`badge ${subStatusBadge[r.status] ?? "badge-muted"}`}>{subStatusLabel[r.status] ?? r.status}</span>
@@ -121,7 +121,7 @@ export default async function SuportePage({ searchParams }: { searchParams: Prom
 
       {/* Inquilino selecionado */}
       {tenant && (
-        <section className="card card-pad mt-5" data-tenant-view>
+        <section className="anim-field card card-pad mt-5" data-tenant-view>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold text-ink" data-tenant-name>{tenant.name}</h2>

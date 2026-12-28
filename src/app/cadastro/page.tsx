@@ -4,6 +4,7 @@ import { useActionState, useState } from "react";
 import Link from "next/link";
 import { signupAction } from "@/lib/actions/signup";
 import { IconActivity, IconCheck } from "@/components/icons";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 function strength(pw: string): { score: number; label: string; cls: string } {
   let s = 0;
@@ -14,8 +15,8 @@ function strength(pw: string): { score: number; label: string; cls: string } {
   if (/[^A-Za-z0-9]/.test(pw)) s++;
   if (pw.length === 0) return { score: 0, label: "", cls: "" };
   if (s <= 2) return { score: 1, label: "Senha fraca", cls: "bg-danger" };
-  if (s === 3) return { score: 2, label: "Senha razoável", cls: "bg-amber-500" };
-  return { score: 3, label: "Senha forte", cls: "bg-emerald-500" };
+  if (s === 3) return { score: 2, label: "Senha razoável", cls: "bg-warn" };
+  return { score: 3, label: "Senha forte", cls: "bg-success" };
 }
 
 export default function SignupPage() {
@@ -63,7 +64,7 @@ export default function SignupPage() {
       </div>
 
       <div className="flex items-center justify-center bg-canvas px-6 py-12">
-        <div className="w-full max-w-sm">
+        <div className="stagger w-full max-w-sm">
           <div className="mb-8 lg:hidden">
             <div className="flex items-center gap-2.5">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white">
@@ -119,17 +120,18 @@ export default function SignupPage() {
             </div>
 
             {state?.error ? (
-              <p className="rounded-lg bg-danger-50 px-3 py-2 text-sm font-medium text-danger">{state.error}</p>
+              <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm font-medium text-danger">{state.error}</p>
             ) : null}
 
-            <button type="submit" disabled={pending || tooShort} className="btn btn-primary w-full">
+            <button type="submit" disabled={pending || tooShort} aria-busy={pending || undefined} className="btn btn-primary w-full">
+              {pending ? <Spinner className="mr-2" /> : null}
               {pending ? "Criando conta..." : "Criar conta"}
             </button>
           </form>
 
           <p className="mt-6 text-center text-sm text-muted">
             Já tem conta?{" "}
-            <Link href="/login" className="font-medium text-brand hover:underline">
+            <Link href="/login" className="link font-medium">
               Entrar
             </Link>
           </p>

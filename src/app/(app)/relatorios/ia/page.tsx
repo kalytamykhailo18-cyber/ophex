@@ -97,7 +97,7 @@ export default async function IaReportPage({ searchParams }: { searchParams: Pro
   const convDrill = (outcome: string) => `/ia/conversas?outcome=${outcome}${channelF ? `&channel=${channelF}` : ""}`;
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/relatorios" backLabel="Relatórios" title="Desempenho da IA" subtitle="A IA está valendo o custo: resolução, agendamentos, repasses e custo por resultado.">
         <div className="flex items-center gap-2">
           <a href={`/relatorios/ia/export${exportQs({ range, clinic: clinicFilter, channel: channelF, agent: agentF })}`} className="btn btn-sm btn-outline">Exportar CSV</a>
@@ -107,19 +107,19 @@ export default async function IaReportPage({ searchParams }: { searchParams: Pro
 
       {/* Período */}
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-        <span className="opacity-50">Período:</span>
+        <span className="text-faint">Período:</span>
         {["7d", "30d", "90d", "mtd", "ytd", "all"].map((k) => (
           <FilterLink key={k} href={qs({ range: k })} active={range === k}>{rangeLabel(k)}</FilterLink>
         ))}
       </div>
       {/* Canal + agente */}
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-        <span className="opacity-50">Canal:</span>
+        <span className="text-faint">Canal:</span>
         <FilterLink href={qs({ channel: undefined })} active={!channelF}>Todos</FilterLink>
         {CHANNELS.map((c) => <FilterLink key={c} href={qs({ channel: c })} active={channelF === c}>{usageChannelLabel[c]}</FilterLink>)}
         {agents.length > 0 && (
           <>
-            <span className="ml-2 opacity-50">Agente:</span>
+            <span className="ml-2 text-faint">Agente:</span>
             <FilterLink href={qs({ agent: undefined })} active={!agentF}>Todos</FilterLink>
             {agents.map((a) => <FilterLink key={a} href={qs({ agent: a })} active={agentF === a}>{a}</FilterLink>)}
           </>
@@ -128,25 +128,25 @@ export default async function IaReportPage({ searchParams }: { searchParams: Pro
       {/* Clínica */}
       {!user.clinicId && clinicList.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-          <span className="opacity-50">Clínica:</span>
+          <span className="text-faint">Clínica:</span>
           <FilterLink href={qs({ clinic: undefined })} active={!clinicFilter}>Todas</FilterLink>
           {clinicList.map((c) => <FilterLink key={c.id} href={qs({ clinic: c.id })} active={clinicFilter === c.id}>{c.name}</FilterLink>)}
         </div>
       )}
 
-      <p className="mb-4 text-xs opacity-60">
+      <p className="mb-4 text-xs text-faint">
         {rangeLabel(range)} · fuso de Brasília · conversas iniciadas no período; custo reconcilia com Inteligência › Uso.
-        {partial && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">período em curso (parcial)</span>}
+        {partial && <span className="ml-1 rounded badge badge-warn">período em curso (parcial)</span>}
       </p>
 
       {/* Destaques */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="stagger-cards grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Conversas de IA" value={total} />
         <Stat label="Resolvidas pela IA" value={`${pct(resolvedByAi, total)}%`} />
         <Stat label="Taxa de repasse a humano" value={`${handRate}%`} tone={handRate >= 40 ? "danger" : undefined} />
         <Stat label="Custo por agendamento" value={booked > 0 ? formatBRL(costPerBooked) : "—"} />
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="stagger-cards mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Agendamentos pela IA" value={booked} />
         <Stat label="Pagamentos pela IA" value={paid} />
         <Stat label="Custo total" value={formatBRL(costTotal)} />
@@ -156,15 +156,15 @@ export default async function IaReportPage({ searchParams }: { searchParams: Pro
       {/* Desfechos */}
       <div className="card mt-5 p-5">
         <h2 className="text-sm font-medium">Desfecho das conversas</h2>
-        <p className="mt-1 text-xs opacity-60">Clique para abrir essas conversas (respeitando as permissões da caixa).</p>
+        <p className="mt-1 text-xs text-faint">Clique para abrir essas conversas (respeitando as permissões da caixa).</p>
         <ul className="mt-3 space-y-3">
           {counts.map((c) => (
             <li key={c.outcome}>
               <div className="flex items-center justify-between text-sm">
-                <Link href={convDrill(c.outcome)} className="hover:underline"><span className={`badge ${outcomeBadge[c.outcome]}`}>{outcomeLabel[c.outcome]}</span></Link>
-                <span className="tabular-nums"><span className="font-semibold">{c.count}</span><span className="ml-2 text-xs opacity-60">{c.pct}%</span></span>
+                <Link href={convDrill(c.outcome)} className="inline-flex rounded-full transition-transform hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 focus-visible:ring-offset-canvas" title="Ver conversas deste desfecho"><span className={`badge ${outcomeBadge[c.outcome]}`}>{outcomeLabel[c.outcome]}</span></Link>
+                <span className="tabular-nums"><span className="font-semibold">{c.count}</span><span className="ml-2 text-xs text-faint">{c.pct}%</span></span>
               </div>
-              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-black/5"><div className="h-full rounded-full bg-brand" style={{ width: `${c.pct}%` }} /></div>
+              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="bar-grow h-full rounded-full bg-brand" style={{ width: `${c.pct}%` }} /></div>
             </li>
           ))}
         </ul>
@@ -173,20 +173,20 @@ export default async function IaReportPage({ searchParams }: { searchParams: Pro
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="card p-5">
           <h2 className="text-sm font-medium">Principais motivos de repasse</h2>
-          {reasons.length === 0 ? <p className="mt-2 text-xs opacity-60">Nenhum repasse no período.</p> : (
-            <ul className="mt-2 space-y-1 text-sm">{reasons.map((r) => <li key={r.label} className="flex justify-between"><span>{r.label}</span><span className="tabular-nums opacity-70">{r.count}</span></li>)}</ul>
+          {reasons.length === 0 ? <p className="mt-2 text-xs text-faint">Nenhum repasse no período.</p> : (
+            <ul className="mt-2 space-y-1 text-sm">{reasons.map((r) => <li key={r.label} className="flex justify-between"><span>{r.label}</span><span className="tabular-nums text-muted">{r.count}</span></li>)}</ul>
           )}
         </div>
         <div className="card p-5">
           <h2 className="text-sm font-medium">Perguntas sem resposta</h2>
-          {unanswered.length === 0 ? <p className="mt-2 text-xs opacity-60">Nada pendente de conhecimento.</p> : (
-            <ul className="mt-2 space-y-1 text-sm">{unanswered.map((r) => <li key={r.label} className="flex justify-between gap-3"><span className="min-w-0">{r.label}</span><span className="tabular-nums opacity-70">{r.count}</span></li>)}</ul>
+          {unanswered.length === 0 ? <p className="mt-2 text-xs text-faint">Nada pendente de conhecimento.</p> : (
+            <ul className="mt-2 space-y-1 text-sm">{unanswered.map((r) => <li key={r.label} className="flex justify-between gap-3"><span className="min-w-0">{r.label}</span><span className="tabular-nums text-muted">{r.count}</span></li>)}</ul>
           )}
         </div>
       </div>
 
-      <Link href="/ia/conversas" className="mt-4 inline-flex items-center gap-1 text-sm text-brand hover:underline">Ver as conversas <IconArrowRight className="h-4 w-4" /></Link>
-      <p className="mt-2 text-xs opacity-50">O tempo médio de resposta entra numa próxima evolução (depende do horário de cada turno da conversa).</p>
+      <Link href="/ia/conversas" className="mt-4 inline-flex items-center gap-1 text-sm link">Ver as conversas <IconArrowRight className="h-4 w-4" /></Link>
+      <p className="mt-2 text-xs text-faint">O tempo médio de resposta entra numa próxima evolução (depende do horário de cada turno da conversa).</p>
     </div>
   );
 }
@@ -194,8 +194,8 @@ export default async function IaReportPage({ searchParams }: { searchParams: Pro
 function Stat({ label, value, tone }: { label: string; value: number | string; tone?: "danger" }) {
   return (
     <div className="card p-4">
-      <p className="text-xs opacity-60">{label}</p>
-      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-red-700" : ""}`}>{value}</p>
+      <p className="text-xs text-faint">{label}</p>
+      <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-danger" : ""}`}>{value}</p>
     </div>
   );
 }

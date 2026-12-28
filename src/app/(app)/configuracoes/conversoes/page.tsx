@@ -60,28 +60,28 @@ export default async function ConversoesPage() {
     .limit(100);
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Conversões enviadas à Meta" subtitle="Eventos de atribuição de anúncios (Conversions API)." />
 
       <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted" data-capi-connected={connected ? "yes" : "no"}>
         {connected
           ? "A Meta Conversions API está conectada. Lead, Agendamento e Pagamento são enviados conforme acontecem, respeitando o consentimento do contato (contatos que retiraram o consentimento não são enviados)."
           : "A Meta Conversions API ainda não está conectada. Conecte em Canais e integrações para começar a enviar eventos de conversão."}
-        <Link href="/configuracoes/integracoes#meta_capi" className="ml-2 underline">Ir para integrações</Link>
+        <Link href="/configuracoes/integracoes#meta_capi" className="ml-2 link-inherit">Ir para integrações</Link>
       </div>
 
       {failedCount > 0 && (
-        <div className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800" data-capi-failed-alert>
+        <div className="mb-4 rounded-lg border border-danger/30 bg-danger-50 p-3 text-sm text-danger" data-capi-failed-alert>
           <strong>{failedCount} evento{failedCount === 1 ? "" : "s"} não {failedCount === 1 ? "chegou" : "chegaram"} à Meta.</strong>{" "}
           A atribuição desses eventos foi perdida, o que pode prejudicar a otimização dos seus anúncios. Verifique a conexão em{" "}
-          <Link href="/configuracoes/integracoes#meta_capi" className="underline">integrações</Link>; eventos novos voltam a ser enviados quando a conexão estiver saudável.
+          <Link href="/configuracoes/integracoes#meta_capi" className="link-inherit">integrações</Link>; eventos novos voltam a ser enviados quando a conexão estiver saudável.
         </div>
       )}
 
       {hasEvents && (
-        <div className="mb-4 grid gap-3 sm:grid-cols-4" data-capi-summary>
+        <div className="stagger-cards mb-4 grid gap-3 sm:grid-cols-4" data-capi-summary>
           <div className="card card-pad"><p className="text-xs text-faint">Enviados</p><p className="text-xl font-semibold text-ink" data-capi-sum-sent>{sentCount}</p></div>
-          <div className="card card-pad"><p className="text-xs text-faint">Falhas</p><p className={`text-xl font-semibold ${failedCount > 0 ? "text-red-700" : "text-ink"}`} data-capi-sum-failed>{failedCount}</p></div>
+          <div className="card card-pad"><p className="text-xs text-faint">Falhas</p><p className={`text-xl font-semibold ${failedCount > 0 ? "text-danger" : "text-ink"}`} data-capi-sum-failed>{failedCount}</p></div>
           <div className="card card-pad"><p className="text-xs text-faint">Não enviados</p><p className="text-xl font-semibold text-ink" data-capi-sum-skipped>{skippedCount}</p></div>
           <div className="card card-pad"><p className="text-xs text-faint">Valor atribuído</p><p className="text-xl font-semibold text-ink" data-capi-sum-value>{brl(purchaseValue)}</p></div>
         </div>

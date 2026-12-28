@@ -21,19 +21,19 @@ export default async function CustosPage() {
   const marginRatio = c.totalRevenueCents > 0 ? c.totalMarginCents / c.totalRevenueCents : 0;
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="stagger mx-auto max-w-5xl">
       <div className="mb-5">
         <h1 className="text-lg font-semibold text-ink">Uso e custo</h1>
         <p className="text-sm text-muted">O que cada clínica custa (IA, WhatsApp, armazenamento, infra) contra a receita que paga. Protege a margem e alimenta as decisões de preço e limite.</p>
       </div>
 
       {c.alert && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-alert>
+        <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn" data-alert>
           Atenção: a margem da plataforma está apertada. Revise preços, limites ou os inquilinos que dão prejuízo abaixo.
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" data-summary>
+      <div className="stagger-cards grid grid-cols-2 gap-3 sm:grid-cols-4" data-summary>
         <Tile label="Receita (MRR)" value={brl(c.totalRevenueCents)} />
         <Tile label="Custo estimado" value={brl(c.totalCostCents)} />
         <Tile label="Margem" value={brl(c.totalMarginCents)} />
@@ -57,10 +57,10 @@ export default async function CustosPage() {
                 <th className="p-2 font-medium">Situação</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="stagger-cards">
               {c.tenants.map((t) => (
                 <tr key={t.companyId} data-tenant={t.companyId} className="border-t border-line">
-                  <td className="p-2"><Link href={`/operador/custos/${t.companyId}`} className="font-medium text-ink hover:text-brand">{t.name}</Link></td>
+                  <td className="p-2"><Link href={`/operador/custos/${t.companyId}`} className="link font-medium">{t.name}</Link></td>
                   <td className="p-2 text-muted">{t.plan ? PLANS[t.plan].name : "—"}</td>
                   <td className="p-2 text-muted">{brl(t.revenueCents)}</td>
                   <td className="p-2 text-muted">{brl(t.cost.aiCents)}</td>

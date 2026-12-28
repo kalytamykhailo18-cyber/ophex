@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IconX } from "@/components/icons";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
+import { useDelayedUnmount } from "@/components/ui/useDelayedUnmount";
 import { TOUR_OPEN_EVENT } from "@/components/Tour";
 import { helpAreaForPath, allHelpArticles, HELP_GENERAL, type HelpArticle } from "@/lib/help-content";
 
@@ -24,6 +25,7 @@ export default function HelpDrawer({
   const searchRef = useRef<HTMLInputElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState("");
+  const { mounted, leaving } = useDelayedUnmount(open);
 
   const area = useMemo(() => helpAreaForPath(pathname), [pathname]);
   const q = query.trim().toLowerCase();
@@ -68,13 +70,15 @@ export default function HelpDrawer({
     return () => document.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  if (!open || typeof document === "undefined") return null;
+  if ((!open && !mounted) || typeof document === "undefined") return null;
 
   return createPortal(
     <div
-      className="anim-backdrop fixed inset-0 z-[80] flex justify-end bg-black/40"
+      className={`fixed inset-0 z-[80] flex justify-end bg-black/40 ${
+        leaving ? "anim-backdrop-out pointer-events-none" : "anim-backdrop"
+      }`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !leaving) onClose();
       }}
     >
       <div
@@ -82,8 +86,11 @@ export default function HelpDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="help-drawer-title"
+        aria-hidden={leaving || undefined}
         data-help-drawer
-        className="anim-drawer flex h-full w-full max-w-md flex-col border-l border-line bg-surface shadow-2xl"
+        className={`flex h-full w-full max-w-md flex-col border-l border-line bg-surface shadow-2xl ${
+          leaving ? "anim-drawer-out" : "anim-drawer"
+        }`}
       >
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <div>
@@ -94,7 +101,7 @@ export default function HelpDrawer({
             type="button"
             onClick={onClose}
             aria-label="Fechar ajuda"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
           >
             <IconX className="h-5 w-5" />
           </button>

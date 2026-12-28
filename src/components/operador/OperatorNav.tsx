@@ -18,7 +18,7 @@ export default function OperatorNav({ items }: { items: Item[] }) {
     }
   }
   return (
-    <nav aria-label="Navegação da operação" className="flex items-center gap-4 text-sm">
+    <nav aria-label="Navegação da operação" className="flex items-center gap-1 text-sm">
       {items.map(({ href, label }) => {
         const active = bestLen >= 0 && href === activeHref;
         return (
@@ -26,7 +26,11 @@ export default function OperatorNav({ items }: { items: Item[] }) {
             key={href}
             href={href}
             aria-current={active ? "page" : undefined}
-            className={`font-medium transition-colors ${active ? "text-brand" : "text-muted hover:text-brand"}`}
+            className={`rounded-lg px-3 py-1.5 font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-surface ${
+              active
+                ? "bg-brand text-white shadow-sm"
+                : "text-muted hover:bg-brand-50 hover:text-brand"
+            }`}
           >
             {label}
           </Link>

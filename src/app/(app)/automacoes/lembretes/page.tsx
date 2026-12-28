@@ -54,7 +54,7 @@ export default async function LembretesPage() {
         <Link href="/automacoes" className="btn btn-outline">Voltar</Link>
       </PageHeader>
 
-      <div className="mb-5 rounded-lg border border-black/10 bg-black/[0.02] p-3 text-xs opacity-75">
+      <div className="mb-5 rounded-lg border border-line bg-surface-2 p-3 text-xs text-muted">
         Como funciona: uma consulta cancelada ou remarcada cancela ou move os lembretes pendentes automaticamente. O
         paciente confirma ou cancela com um toque, e isso atualiza a agenda. Envios fora do horário de silêncio são
         segurados até liberar, nunca descartados.
@@ -70,7 +70,7 @@ export default async function LembretesPage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="font-medium">{t.label}</h2>
-                  <p className="mt-1 text-xs opacity-60">{t.hint}</p>
+                  <p className="mt-1 text-xs text-faint">{t.hint}</p>
                 </div>
                 <form action={toggleReminderType}>
                   <input type="hidden" name="id" value={def.id} />
@@ -82,7 +82,7 @@ export default async function LembretesPage() {
                   </SubmitButton>
                 </form>
               </div>
-              <span className={`mt-2 inline-block rounded-full px-2 py-0.5 text-xs ${def.enabled ? "bg-emerald-100 text-emerald-800" : "bg-zinc-100 text-zinc-600"}`}>
+              <span className={`mt-2 inline-block rounded-full px-2 py-0.5 text-xs ${def.enabled ? "bg-success-50 text-success" : "bg-surface-2 text-muted"}`}>
                 {def.enabled ? "Ativo" : "Desativado"} · {offsetsLabel(def.offsetsHours)} · {channelLabel[def.channel]}
               </span>
 
@@ -92,13 +92,13 @@ export default async function LembretesPage() {
                   <Preview rule={def} />
 
                   {/* Overrides por serviço */}
-                  <div className="mt-5 border-t border-black/10 pt-4">
+                  <div className="mt-5 border-t border-line pt-4">
                     <h3 className="text-sm font-medium">Ajustes por serviço</h3>
-                    <p className="mt-1 text-xs opacity-60">Opcional: um horário/modelo diferente para serviços específicos. Sem ajuste, vale para todos.</p>
+                    <p className="mt-1 text-xs text-faint">Opcional: um horário/modelo diferente para serviços específicos. Sem ajuste, vale para todos.</p>
                     {overrides.length > 0 && (
                       <ul className="mt-3 space-y-3">
                         {overrides.map((o) => (
-                          <li key={o.id} className="rounded-lg border border-black/10 p-3">
+                          <li key={o.id} className="rounded-lg border border-line p-3">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-sm font-medium">{o.serviceScope.map(svcName).join(", ") || "sem serviço"}</span>
                               <ConfirmSubmitButton
@@ -113,7 +113,7 @@ export default async function LembretesPage() {
                                 successMessage="Ajuste por serviço removido."
                               />
                             </div>
-                            <p className="mt-1 text-xs opacity-60">{offsetsLabel(o.offsetsHours)} · {channelLabel[o.channel]}</p>
+                            <p className="mt-1 text-xs text-faint">{offsetsLabel(o.offsetsHours)} · {channelLabel[o.channel]}</p>
                             <RuleEditor rule={o} />
                           </li>
                         ))}
@@ -147,12 +147,12 @@ function RuleEditor({ rule }: { rule: Rule }) {
       <div className="flex flex-wrap items-end gap-3">
         {rule.type !== "birthday" && (
           <label className="text-sm">
-            <span className="mb-1 block opacity-70">{rule.type === "return" ? "Dias antes" : "Horas antes"} {t.allowsMultiple ? "(separe por vírgula)" : ""}</span>
+            <span className="mb-1 block text-muted">{rule.type === "return" ? "Dias antes" : "Horas antes"} {t.allowsMultiple ? "(separe por vírgula)" : ""}</span>
             <input name="offsets" defaultValue={offsetsToInput(rule.type as ReminderType, rule.offsetsHours)} placeholder={rule.type === "return" ? "30" : "24, 2"} className="input input-sm w-40" />
           </label>
         )}
         <label className="text-sm">
-          <span className="mb-1 block opacity-70">Canal</span>
+          <span className="mb-1 block text-muted">Canal</span>
           <select name="channel" defaultValue={rule.channel} className="input input-sm w-36">
             {CHANNELS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
           </select>
@@ -164,10 +164,10 @@ function RuleEditor({ rule }: { rule: Rule }) {
         )}
       </div>
       <label className="block text-sm">
-        <span className="mb-1 block opacity-70">Mensagem</span>
+        <span className="mb-1 block text-muted">Mensagem</span>
         <textarea name="template" rows={2} defaultValue={rule.template} className="input w-full text-sm" />
       </label>
-      <p className="text-xs opacity-55">Campos disponíveis: {PLACEHOLDERS.map((p) => `{${p.token}}`).join(" ")}</p>
+      <p className="text-xs text-faint">Campos disponíveis: {PLACEHOLDERS.map((p) => `{${p.token}}`).join(" ")}</p>
       <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar</SubmitButton>
     </form>
   );
@@ -176,7 +176,7 @@ function RuleEditor({ rule }: { rule: Rule }) {
 function Preview({ rule }: { rule: Rule }) {
   return (
     <div className="mt-3 rounded-lg bg-brand-50/60 p-3">
-      <p className="flex items-center gap-1.5 text-xs font-medium opacity-70"><IconClock className="h-3.5 w-3.5" /> Pré-visualização</p>
+      <p className="flex items-center gap-1.5 text-xs font-medium text-muted"><IconClock className="h-3.5 w-3.5" /> Pré-visualização</p>
       <p className="mt-1 text-sm">{renderTemplate(rule.template)}</p>
     </div>
   );

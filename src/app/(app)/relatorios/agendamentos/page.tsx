@@ -34,20 +34,20 @@ export default async function SchedulesPage({ searchParams }: { searchParams: Pr
       </PageHeader>
 
       {errorMsg && (
-        <div data-schedule-error className="anim-field mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+        <div data-schedule-error className="anim-field mb-4 rounded-lg border border-danger/30 bg-danger-50 p-3 text-sm text-danger">
           {errorMsg}
         </div>
       )}
 
       {options.length === 0 ? (
-        <div className="card p-6 text-sm opacity-70">Você ainda não tem relatórios disponíveis para agendar.</div>
+        <div className="card p-6 text-sm text-muted">Você ainda não tem relatórios disponíveis para agendar.</div>
       ) : (
         <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
           {/* Novo agendamento */}
           <form action={createSchedule} className="card space-y-3 p-4">
-            <p className="text-xs font-medium opacity-60">Novo agendamento</p>
+            <p className="text-xs font-medium text-faint">Novo agendamento</p>
             <label className="block text-sm">
-              <span className="mb-1 block text-xs font-medium opacity-60">Relatório</span>
+              <span className="mb-1 block text-xs font-medium text-faint">Relatório</span>
               <select name="report" className="input input-sm w-full" defaultValue={`${options[0].kind}:${options[0].ref}`}>
                 {options.map((o) => (
                   <option key={`${o.kind}:${o.ref}`} value={`${o.kind}:${o.ref}`}>{o.label}{o.sensitive ? " (sensível)" : ""}</option>
@@ -56,13 +56,13 @@ export default async function SchedulesPage({ searchParams }: { searchParams: Pr
             </label>
             <div className="grid grid-cols-2 gap-2">
               <label className="block text-sm">
-                <span className="mb-1 block text-xs font-medium opacity-60">Frequência</span>
+                <span className="mb-1 block text-xs font-medium text-faint">Frequência</span>
                 <select name="frequency" defaultValue="weekly" className="input input-sm w-full">
                   {FREQUENCIES.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
                 </select>
               </label>
               <label className="block text-sm">
-                <span className="mb-1 block text-xs font-medium opacity-60">Formato</span>
+                <span className="mb-1 block text-xs font-medium text-faint">Formato</span>
                 <select name="format" defaultValue="in_app" className="input input-sm w-full">
                   {FORMATS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
                 </select>
@@ -72,8 +72,8 @@ export default async function SchedulesPage({ searchParams }: { searchParams: Pr
             {forOthers ? (
               <>
                 <div className="text-sm">
-                  <span className="mb-1 block text-xs font-medium opacity-60">Destinatários (equipe)</span>
-                  <div className="max-h-32 space-y-1 overflow-auto rounded border border-black/10 p-2">
+                  <span className="mb-1 block text-xs font-medium text-faint">Destinatários (equipe)</span>
+                  <div className="max-h-32 space-y-1 overflow-auto rounded border border-line p-2">
                     {users.map((u) => (
                       <label key={u.id} className="flex items-center gap-2 text-sm">
                         <input type="checkbox" name="recipientUser" value={u.id} defaultChecked={u.id === user.id} />
@@ -83,36 +83,36 @@ export default async function SchedulesPage({ searchParams }: { searchParams: Pr
                   </div>
                 </div>
                 <label className="block text-sm">
-                  <span className="mb-1 block text-xs font-medium opacity-60">E-mail externo (opcional, separado por vírgula)</span>
+                  <span className="mb-1 block text-xs font-medium text-faint">E-mail externo (opcional, separado por vírgula)</span>
                   <input name="externalEmail" placeholder="parceiro@exemplo.com" className="input input-sm w-full" />
                 </label>
-                <label className="flex items-start gap-2 rounded bg-amber-50 p-2 text-xs text-amber-900">
+                <label className="flex items-start gap-2 rounded bg-warn-50 p-2 text-xs text-warn">
                   <input type="checkbox" name="approveSensitive" className="mt-0.5" />
                   <span>Aprovo o envio de dados sensíveis para e-mail externo. Exigido para relatórios sensíveis por e-mail; fica registrado na auditoria.</span>
                 </label>
               </>
             ) : (
-              <p className="rounded bg-black/5 p-2 text-xs opacity-70">O relatório será entregue a você. Enviar para outras pessoas ou e-mails externos é uma função do dono ou administrador.</p>
+              <p className="rounded bg-surface-2 p-2 text-xs text-muted">O relatório será entregue a você. Enviar para outras pessoas ou e-mails externos é uma função do dono ou administrador.</p>
             )}
 
             <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Agendando...">Agendar</SubmitButton>
-            <p className="text-[11px] opacity-50">No app, cada pessoa vê a própria fatia ao abrir. O envio por e-mail roda quando o canal de e-mail estiver conectado.</p>
+            <p className="text-[11px] text-faint">No app, cada pessoa vê a própria fatia ao abrir. O envio por e-mail roda quando o canal de e-mail estiver conectado.</p>
           </form>
 
           {/* Lista de agendamentos */}
           <div className="space-y-3">
             <h2 className="text-sm font-semibold">Agendamentos</h2>
             {schedules.length === 0 ? (
-              <p className="text-sm opacity-60">Nenhum agendamento ainda. Crie um ao lado.</p>
+              <p className="text-sm text-faint">Nenhum agendamento ainda. Crie um ao lado.</p>
             ) : (
               schedules.map((s) => (
                 <div key={s.id} className="card p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-sm font-semibold">{s.label}{!s.enabled && <span className="badge badge-muted ml-2">pausado</span>}</p>
-                      <p className="mt-0.5 text-xs opacity-60">{freqLabel(s.frequency)} · {formatLabel(s.format)} · {s.recipients.length} destinatário(s)</p>
-                      <p className="mt-1 text-xs opacity-50">Próxima: {fmtDateTime(s.nextRunAt)} · <span className={`badge ${STATUS_BADGE[s.lastStatus]}`}>{STATUS_LABEL[s.lastStatus]}</span></p>
-                      {s.requiresApproval && s.approvedByName && <p className="mt-1 text-[11px] text-amber-700">Dado sensível por e-mail externo aprovado por {s.approvedByName}.</p>}
+                      <p className="mt-0.5 text-xs text-faint">{freqLabel(s.frequency)} · {formatLabel(s.format)} · {s.recipients.length} destinatário(s)</p>
+                      <p className="mt-1 text-xs text-faint">Próxima: {fmtDateTime(s.nextRunAt)} · <span className={`badge ${STATUS_BADGE[s.lastStatus]}`}>{STATUS_LABEL[s.lastStatus]}</span></p>
+                      {s.requiresApproval && s.approvedByName && <p className="mt-1 text-[11px] text-warn">Dado sensível por e-mail externo aprovado por {s.approvedByName}.</p>}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       <form action={toggleSchedule}><input type="hidden" name="id" value={s.id} /><SubmitButton className="btn btn-xs btn-ghost" pendingLabel={s.enabled ? "Pausando..." : "Reativando..."}>{s.enabled ? "Pausar" : "Reativar"}</SubmitButton></form>
@@ -120,7 +120,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams: Pr
                         action={deleteSchedule}
                         fields={{ id: s.id }}
                         triggerLabel="Remover"
-                        triggerClassName="btn btn-xs btn-ghost text-red-700"
+                        triggerClassName="btn btn-xs btn-danger-ghost"
                         title="Remover este envio agendado?"
                         description={<>O agendamento <strong>{s.label}</strong> deixa de ser enviado. Esta ação não pode ser desfeita.</>}
                         confirmLabel="Remover agendamento"
@@ -139,17 +139,17 @@ export default async function SchedulesPage({ searchParams }: { searchParams: Pr
       <section className="mt-8">
         <h2 className="mb-2 text-sm font-semibold">Exportações recentes</h2>
         {exportsList.length === 0 ? (
-          <p className="text-sm opacity-60">Nenhuma exportação registrada ainda. Ao exportar um relatório, ele aparece aqui.</p>
+          <p className="text-sm text-faint">Nenhuma exportação registrada ainda. Ao exportar um relatório, ele aparece aqui.</p>
         ) : (
           <div className="card overflow-x-auto">
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs opacity-60"><th className="p-3 font-medium">Exportação</th><th className="p-3 font-medium">Por</th><th className="p-3 font-medium">Quando</th><th className="p-3 text-right font-medium">Status</th></tr></thead>
+              <thead><tr className="text-left text-xs text-faint"><th className="p-3 font-medium">Exportação</th><th className="p-3 font-medium">Por</th><th className="p-3 font-medium">Quando</th><th className="p-3 text-right font-medium">Status</th></tr></thead>
               <tbody className="stagger">
                 {exportsList.map((e) => (
-                  <tr key={e.id} className="border-t border-black/5">
+                  <tr key={e.id} className="border-t border-line">
                     <td className="p-3">{e.targetLabel ?? e.detail}{e.action === "clinical.report.export" && <span className="badge badge-warn ml-2">clínico</span>}</td>
-                    <td className="p-3 opacity-70">{e.actorName}</td>
-                    <td className="p-3 opacity-70">{fmtDateTime(e.createdAt)}</td>
+                    <td className="p-3 text-muted">{e.actorName}</td>
+                    <td className="p-3 text-muted">{fmtDateTime(e.createdAt)}</td>
                     <td className="p-3 text-right"><span className="badge badge-success">Concluída</span></td>
                   </tr>
                 ))}
@@ -157,7 +157,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams: Pr
             </table>
           </div>
         )}
-        <p className="mt-2 text-xs opacity-50">As exportações ficam registradas na auditoria. A exportação de dados clínicos é um acesso à parte e aparece marcada.</p>
+        <p className="mt-2 text-xs text-faint">As exportações ficam registradas na auditoria. A exportação de dados clínicos é um acesso à parte e aparece marcada.</p>
       </section>
     </div>
   );

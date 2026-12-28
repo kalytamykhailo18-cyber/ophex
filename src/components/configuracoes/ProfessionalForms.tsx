@@ -105,7 +105,7 @@ export function ProfessionalDeactivate({ doctorId, futureCount, others }: { doct
       tabIndex={-1}
       role="group"
       aria-label="Desativar profissional: há consultas futuras"
-      className="w-full rounded-lg border border-warn-50 bg-warn-50 p-3 text-sm outline-none"
+      className="w-full rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm outline-none"
     >
       <p className="mb-2 text-warn">Há {futureCount} consulta(s) futura(s). Escolha o que fazer antes de desativar.</p>
       {others.length > 0 ? (
@@ -128,7 +128,7 @@ export function ProfessionalDeactivate({ doctorId, futureCount, others }: { doct
         <input type="hidden" name="doctorId" value={doctorId} />
         <input type="hidden" name="mode" value="cancel" />
         <SubmitButton className="btn btn-sm btn-danger-ghost" pendingLabel="Desativando...">Cancelar consultas e desativar</SubmitButton>
-        <button type="button" onClick={() => setOpen(false)} className="text-xs text-faint hover:text-ink">Voltar</button>
+        <button type="button" onClick={() => setOpen(false)} className="rounded text-xs text-faint underline decoration-line decoration-1 underline-offset-2 transition-colors hover:text-ink hover:decoration-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">Voltar</button>
       </form>
     </div>
   );

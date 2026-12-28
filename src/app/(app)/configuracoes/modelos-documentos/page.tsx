@@ -30,10 +30,10 @@ export default async function ModelosDocumentosPage({ searchParams }: { searchPa
   const editing = edit ? rows.find((r) => r.id === edit) : null;
 
   return (
-    <div data-doc-templates>
+    <div data-doc-templates className="stagger">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Modelos de documentos" subtitle="Atestados, declarações e relatórios a partir de modelos editáveis." />
 
-      {err === "dados" ? <p className="mb-4 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">Informe o título e o corpo do modelo.</p> : null}
+      {err === "dados" ? <p className="anim-field mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">Informe o título e o corpo do modelo.</p> : null}
 
       <div className="card card-pad mb-5">
         <h2 className="section-title mb-3">{editing ? "Editar modelo" : "Novo modelo"}</h2>
@@ -60,7 +60,7 @@ export default async function ModelosDocumentosPage({ searchParams }: { searchPa
       {rows.length === 0 ? (
         <div className="card card-pad text-sm text-muted">Nenhum modelo ainda.</div>
       ) : (
-        <div className="space-y-2" data-template-list>
+        <div className="stagger-cards space-y-2" data-template-list>
           {rows.map((t) => (
             <div key={t.id} className="card card-pad flex items-start justify-between gap-3" data-template-row data-template-active={t.active ? "1" : "0"}>
               <div className="min-w-0">

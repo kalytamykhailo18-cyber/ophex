@@ -69,10 +69,10 @@ export default function LandingPage() {
             </Reveal>
             <Reveal variant="up" delay={240}>
               <div className="mt-8 flex flex-wrap items-center gap-3">
-                <Link href="/login" className="mf-shine inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3.5 text-sm font-bold text-brand shadow-xl transition-transform hover:scale-[1.03]">
+                <Link href="/login" className="mf-shine inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3.5 text-sm font-bold text-brand shadow-xl transition-transform hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/90 focus-visible:ring-offset-2 focus-visible:ring-offset-brand-700">
                   Ver demonstração <IconArrowRight className="h-4 w-4" />
                 </Link>
-                <a href="#recursos" className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/5 px-6 py-3.5 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white/10">
+                <a href="#recursos" className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/5 px-6 py-3.5 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-brand-700">
                   Conhecer recursos
                 </a>
               </div>
@@ -446,7 +446,7 @@ export default function LandingPage() {
                   </ul>
                   <Link
                     href="/login"
-                    className={`mf-shine mt-7 inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold transition-transform hover:scale-[1.02] ${
+                    className={`mf-shine mt-7 inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold transition-transform hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
                       p.featured ? "bg-white text-brand" : "bg-brand text-white"
                     }`}
                   >
@@ -506,10 +506,10 @@ export default function LandingPage() {
                 compromisso.
               </p>
               <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-                <Link href="/login" className="mf-shine inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3.5 text-sm font-bold text-brand shadow-xl transition-transform hover:scale-[1.03]">
+                <Link href="/login" className="mf-shine inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3.5 text-sm font-bold text-brand shadow-xl transition-transform hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/90 focus-visible:ring-offset-2 focus-visible:ring-offset-brand-700">
                   Ver demonstração <IconArrowRight className="h-4 w-4" />
                 </Link>
-                <a href="#precos" className="inline-flex items-center gap-2 rounded-xl border border-white/20 px-6 py-3.5 text-sm font-semibold text-white hover:bg-white/10">
+                <a href="#precos" className="inline-flex items-center gap-2 rounded-xl border border-white/20 px-6 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-brand-700">
                   Ver planos
                 </a>
               </div>
@@ -537,7 +537,7 @@ export default function LandingPage() {
               <ul className="mt-3 space-y-2">
                 {col.links.map((l) => (
                   <li key={l.label}>
-                    <a href={l.href} className="text-sm text-muted transition-colors hover:text-brand">{l.label}</a>
+                    <a href={l.href} className="rounded text-sm text-muted transition-colors hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-canvas">{l.label}</a>
                   </li>
                 ))}
               </ul>

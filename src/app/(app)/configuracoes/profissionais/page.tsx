@@ -63,7 +63,7 @@ export default async function ProfissionaisPage({ searchParams }: { searchParams
   const serviceNameById = new Map(serviceList.map((s) => [s.id, s.name]));
 
   return (
-    <div>
+    <div className="stagger">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Profissionais" subtitle="Quem atende, o que realizam e como aparecem na agenda.">
         <Link href="/configuracoes/usuarios" className="btn btn-outline">Adicionar pela Equipe</Link>
       </PageHeader>
@@ -82,10 +82,10 @@ export default async function ProfissionaisPage({ searchParams }: { searchParams
 
       {doctors.length === 0 ? (
         <p className="card card-pad text-sm text-muted">
-          Nenhum profissional cadastrado. Convide uma pessoa com o cargo &quot;Médico&quot; em <Link href="/configuracoes/usuarios" className="text-brand hover:underline">Equipe</Link>.
+          Nenhum profissional cadastrado. Convide uma pessoa com o cargo &quot;Médico&quot; em <Link href="/configuracoes/usuarios" className="link">Equipe</Link>.
         </p>
       ) : (
-        <div className="space-y-5">
+        <div className="stagger-cards space-y-5">
           {doctors.map((d) => {
             const assigned = servicesByDoctor.get(d.id) ?? [];
             const bookableReasons: string[] = [];

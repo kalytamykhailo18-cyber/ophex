@@ -131,7 +131,7 @@ export default function ImportWizard() {
           const done = step > n;
           const cur = step === n;
           return (
-            <li key={s} aria-current={cur ? "step" : undefined} className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] ${cur ? "bg-brand text-white" : done ? "bg-brand-50 text-brand" : "bg-surface-2 text-faint"}`}>
+            <li key={s} aria-current={cur ? "step" : undefined} className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] transition-colors duration-200 ${cur ? "bg-brand text-white" : done ? "bg-brand-50 text-brand" : "bg-surface-2 text-faint"}`}>
               <span className="flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px]">{n}</span>
               {s}
             </li>
@@ -142,7 +142,7 @@ export default function ImportWizard() {
       <div className="card card-pad">
         {/* ---- Step 1: file ---- */}
         {step === 1 ? (
-          <div className="space-y-4">
+          <div className="anim-field space-y-4">
             <div>
               <label className="label">O que você quer importar?</label>
               <select
@@ -158,7 +158,7 @@ export default function ImportWizard() {
               <input ref={fileRef} type="file" accept=".csv,text/csv" className="block w-full text-sm text-muted file:mr-3 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-sm file:text-brand" onChange={(e) => onFile(e.target.files?.[0])} />
               <p className="mt-1 text-[11px] text-faint">A primeira linha deve ser o cabeçalho com os nomes das colunas.</p>
             </div>
-            {parseError ? <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{parseError}</p> : null}
+            {parseError ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{parseError}</p> : null}
             {fileName && rows.length ? (
               <p className="rounded-lg bg-surface-2 px-3 py-2 text-sm text-ink">
                 <span className="font-medium">{fileName}</span> · {rows.length} {rows.length === 1 ? "linha" : "linhas"} · {headers.length} colunas
@@ -172,7 +172,7 @@ export default function ImportWizard() {
 
         {/* ---- Step 2: mapping ---- */}
         {step === 2 ? (
-          <div className="space-y-4">
+          <div className="anim-field space-y-4">
             <h2 className="text-sm font-semibold text-ink">Relacione as colunas do arquivo</h2>
             <div className="grid gap-3">
               {spec.fields.map((f) => {
@@ -203,7 +203,7 @@ export default function ImportWizard() {
               })}
             </div>
             {requiredMissing.length ? (
-              <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              <p className="anim-field rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-sm text-warn">
                 Relacione os campos obrigatórios: {requiredMissing.map((f) => f.label).join(", ")}.
               </p>
             ) : null}
@@ -216,12 +216,12 @@ export default function ImportWizard() {
 
         {/* ---- Step 3: review ---- */}
         {step === 3 ? (
-          <div className="space-y-4">
+          <div className="anim-field space-y-4">
             <h2 className="text-sm font-semibold text-ink">Confira antes de importar</h2>
             <div className="flex flex-wrap gap-3 text-sm">
               <span className="rounded-lg bg-surface-2 px-3 py-2">Total: <b>{rows.length}</b></span>
-              <span className="rounded-lg bg-emerald-50 px-3 py-2 text-emerald-800">Prontas: <b>{preview.valid}</b></span>
-              {preview.invalid > 0 ? <span className="rounded-lg bg-amber-50 px-3 py-2 text-amber-800">Sem campo obrigatório: <b>{preview.invalid}</b></span> : null}
+              <span className="rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-success">Prontas: <b>{preview.valid}</b></span>
+              {preview.invalid > 0 ? <span className="rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-warn">Sem campo obrigatório: <b>{preview.invalid}</b></span> : null}
             </div>
             <div className="overflow-x-auto rounded-lg border border-line">
               <table className="w-full text-left text-[13px]">
@@ -260,7 +260,7 @@ export default function ImportWizard() {
 
         {/* ---- Step 4: confirm / result ---- */}
         {step === 4 ? (
-          <div className="space-y-4">
+          <div className="anim-field space-y-4">
             {pending || !result ? (
               <div className="flex items-center gap-3 py-8 text-sm text-muted">
                 <span className="h-4 w-4 animate-spin rounded-full border-2 border-brand border-t-transparent" />
@@ -268,26 +268,26 @@ export default function ImportWizard() {
               </div>
             ) : !result.ok ? (
               <>
-                <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{result.error}</p>
+                <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{result.error}</p>
                 <button onClick={() => setStep(3)} className="btn btn-outline">Voltar</button>
               </>
             ) : (
               <>
                 <h2 className="text-sm font-semibold text-ink">Importação concluída</h2>
                 <div className="flex flex-wrap gap-3 text-sm">
-                  <span className="rounded-lg bg-emerald-50 px-3 py-2 text-emerald-800">Adicionados: <b>{result.imported}</b></span>
+                  <span className="rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-success">Adicionados: <b>{result.imported}</b></span>
                   <span className="rounded-lg bg-surface-2 px-3 py-2">Ignorados (duplicados): <b>{result.skipped?.length ?? 0}</b></span>
-                  {(result.failed?.length ?? 0) > 0 ? <span className="rounded-lg bg-danger-50 px-3 py-2 text-danger">Com erro: <b>{result.failed!.length}</b></span> : null}
+                  {(result.failed?.length ?? 0) > 0 ? <span className="rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-danger">Com erro: <b>{result.failed!.length}</b></span> : null}
                 </div>
                 {((result.skipped?.length ?? 0) + (result.failed?.length ?? 0)) > 0 ? (
                   <details className="rounded-lg border border-line p-3 text-[13px]">
-                    <summary className="cursor-pointer text-ink">Ver linhas ignoradas e com erro</summary>
+                    <summary className="link w-fit cursor-pointer text-[13px]">Ver linhas ignoradas e com erro</summary>
                     <ul className="mt-2 space-y-1 text-muted">
                       {[...(result.failed ?? []).map((x) => ({ ...x, k: "erro" })), ...(result.skipped ?? []).map((x) => ({ ...x, k: "ignorada" }))].slice(0, 50).map((x, i) => (
                         <li key={i}>Linha {x.line} — {x.k}: {x.reason}</li>
                       ))}
                     </ul>
-                    <a href={errorCsvHref()} download="importacao-erros.csv" className="mt-3 inline-block text-brand hover:underline">Baixar lista completa (CSV)</a>
+                    <a href={errorCsvHref()} download="importacao-erros.csv" className="link mt-3 inline-block">Baixar lista completa (CSV)</a>
                   </details>
                 ) : null}
                 <div className="flex gap-2 border-t border-line pt-4">

@@ -78,11 +78,11 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
   const doctorName = doctorRow[0]?.name ?? "Profissional";
 
   const backLink = (
-    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="inline-flex items-center gap-1 text-sm font-medium text-muted transition-colors hover:text-brand" />
+    <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="link inline-flex items-center gap-1 text-sm font-medium" />
   );
 
   return (
-    <div>
+    <div className="stagger">
       {backLink}
       <div className="mt-3">
         <SafetyHeader
@@ -92,15 +92,15 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
       </div>
 
       {exam.critical ? (
-        <div className="mb-4 rounded-xl border border-danger-50 bg-danger-50 px-4 py-2.5 text-sm font-semibold text-danger">
+        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-50 px-4 py-2.5 text-sm font-semibold text-danger">
           Resultado crítico — exige conduta imediata. (A tarefa de alta prioridade entra com o módulo de tarefas.)
         </div>
       ) : exam.abnormal ? (
-        <div className="mb-4 rounded-xl border border-warn-100 bg-warn-50 px-4 py-2.5 text-sm text-warn">Resultado alterado — requer atenção clínica.</div>
+        <div className="anim-field mb-4 rounded-xl border border-warn/30 bg-warn-50 px-4 py-2.5 text-sm text-warn">Resultado alterado — requer atenção clínica.</div>
       ) : null}
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-4">
+        <div className="stagger-cards lg:col-span-2 space-y-4">
           {/* Documento do pedido */}
           <div className="card card-pad">
             <div className="flex items-center justify-between gap-2">
@@ -210,7 +210,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
         </div>
 
         {/* Trilho: andamento e origem */}
-        <div className="space-y-4">
+        <div className="stagger-cards space-y-4">
           <div className="card card-pad">
             <h2 className="text-sm font-semibold text-ink">Situação</h2>
             <dl className="mt-2 space-y-1.5 text-sm">
@@ -219,7 +219,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
               <div className="flex justify-between gap-2"><dt className="text-faint">Solicitante</dt><dd className="text-ink">{doctorName}</dd></div>
             </dl>
             {exam.encounterId ? (
-              <Link href={`/pacientes/${id}/prontuario/atendimento/${exam.encounterId}`} className="mt-2 inline-block text-xs text-brand hover:underline">Ver atendimento de origem</Link>
+              <Link href={`/pacientes/${id}/prontuario/atendimento/${exam.encounterId}`} className="mt-2 inline-block link text-xs">Ver atendimento de origem</Link>
             ) : null}
           </div>
           <div className="card card-pad text-xs text-muted">

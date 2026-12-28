@@ -179,7 +179,7 @@ export default function AppointmentForm({
               </select>
             )}
             {slots.length > 0 ? <FieldError id="startsAt-error" message={errorFor("startsAt")} /> : null}
-            {slotFromGrid ? <p className="mt-1 text-xs text-emerald-700">Horário selecionado na grade.</p> : null}
+            {slotFromGrid ? <p className="anim-field mt-1 text-xs text-success">Horário selecionado na grade.</p> : null}
           </div>
 
           {rooms.length > 0 ? (
@@ -221,7 +221,7 @@ export default function AppointmentForm({
           </div>
 
           {repeat !== "none" ? (
-            <div>
+            <div className="anim-field">
               <label htmlFor="ap-repeat-count" className="label">Quantas ocorrências</label>
               <input id="ap-repeat-count" name="repeatCount" type="number" min={2} max={12} defaultValue={4} className="input" {...fieldProps("repeatCount", "ap-repeat-hint")} />
               <FieldError id="repeatCount-error" message={errorFor("repeatCount")} />

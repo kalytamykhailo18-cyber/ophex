@@ -28,7 +28,7 @@ export default function PageHeader({
         <BackButton
           fallbackHref={backHref}
           label={backLabel}
-          className="mb-2 inline-flex items-center gap-1.5 text-sm font-medium text-muted transition-colors hover:text-brand"
+          className="mb-2 link inline-flex items-center gap-1.5 text-sm font-medium"
         />
       ) : null}
       <div className="flex flex-wrap items-end justify-between gap-4">

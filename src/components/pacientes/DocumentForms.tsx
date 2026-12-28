@@ -7,7 +7,7 @@ import { IconPlus } from "@/components/icons";
 import { useRevealFocus } from "@/components/ui/useRevealFocus";
 
 function Feedback({ state }: { state: DocState }) {
-  if (state?.error) return <p className="anim-field rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>;
+  if (state?.error) return <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>;
   if (state?.info) return <p className="anim-field rounded-lg bg-success-50 px-3 py-2 text-sm text-success">{state.info}</p>;
   return null;
 }

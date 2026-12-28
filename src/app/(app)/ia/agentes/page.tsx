@@ -81,7 +81,7 @@ export default async function AgentesPage({ searchParams }: { searchParams: Prom
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <Link href={`/ia/agentes/${a.id}`} className="font-semibold text-brand underline decoration-brand/25 decoration-1 underline-offset-2 transition-colors hover:decoration-brand">{a.name}</Link>
+                          <Link href={`/ia/agentes/${a.id}`} className="link font-semibold">{a.name}</Link>
                           <span className={`badge ${agentStatusBadge[a.status]}`}>{agentStatusLabel[a.status]}</span>
                           {a.hasUnpublishedChanges && a.publishedVersion > 0 ? <span className="badge badge-warn">Alterações não publicadas</span> : null}
                         </div>

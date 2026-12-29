@@ -284,7 +284,7 @@ export async function setPatientCustomValues(formData: FormData): Promise<void> 
   if (!saved) return;
   await logAudit(user, { action: "patient.custom_values.update", targetType: "patient", targetId: patientId, detail: "Atualizou os campos personalizados do contato." });
   revalidatePath(`/pacientes/${patientId}`);
-  redirect(`/pacientes/${patientId}`);
+  redirect(`/pacientes/${patientId}?cfOk=1`);
 }
 
 // Grava os campos personalizados de um agendamento (entity='appointment'). Mesma
@@ -331,5 +331,5 @@ export async function setAppointmentCustomValues(formData: FormData): Promise<vo
   if (!saved) return;
   await logAudit(user, { action: "appointment.custom_values.update", targetType: "appointment", targetId: appointmentId, detail: "Atualizou os campos personalizados do agendamento." });
   revalidatePath(back);
-  redirect(back);
+  redirect(`${back}?cfOk=1`);
 }

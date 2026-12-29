@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PLANS as BILLING_PLANS, type PlanId } from "@/lib/billing";
 import LandingNav from "@/components/marketing/LandingNav";
 import SmoothScroll from "@/components/marketing/SmoothScroll";
 import Reveal from "@/components/marketing/Reveal";
@@ -433,7 +434,9 @@ export default function LandingPage() {
                   <p className={`mt-1 text-sm ${p.featured ? "text-white/70" : "text-muted"}`}>{p.tagline}</p>
                   <div className="mt-5 flex items-end gap-1">
                     <span className={`text-sm ${p.featured ? "text-white/70" : "text-faint"}`}>R$</span>
-                    <span className="font-display text-4xl font-extrabold tracking-tight">{p.price}</span>
+                    <span className="font-display text-4xl font-extrabold tracking-tight">
+                      {(BILLING_PLANS[p.planId].priceCents / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}
+                    </span>
                     <span className={`pb-1 text-sm ${p.featured ? "text-white/70" : "text-faint"}`}>/mês</span>
                   </div>
                   <ul className="mt-6 flex-1 space-y-2.5">
@@ -611,25 +614,29 @@ const PERSONAS = [
   { initials: "DO", role: "Dono", detail: "Gestão", quote: "Finalmente enxergo agenda, receita e retorno sem pedir relatório para ninguém." },
 ];
 
-const PLANS = [
+// Copy de marketing por plano (nome exibido, tagline, bullets, destaque) fica aqui;
+// o PREÇO vem de lib/billing (planId), fonte única do que é realmente cobrado. Sem
+// isto o preço anunciado era um literal duplicado ("197"/"347"/"497") e mudar o
+// valor cobrado em billing.ts deixaria a landing anunciando o preço antigo.
+const PLANS: { planId: PlanId; name: string; tagline: string; featured: boolean; features: string[] }[] = [
   {
+    planId: "essencial",
     name: "Essencial",
     tagline: "Para quem está começando a organizar",
-    price: "197",
     featured: false,
     features: ["Prontuário eletrônico", "Agenda e pacientes", "Funil de captação", "1 unidade"],
   },
   {
+    planId: "profissional",
     name: "Profissional",
     tagline: "A clínica rodando no automático",
-    price: "347",
     featured: true,
     features: ["Tudo do Essencial", "WhatsApp compartilhado", "Pagamentos e financeiro", "Automações de follow-up", "Até 3 unidades"],
   },
   {
+    planId: "premium",
     name: "Clínica",
     tagline: "Escala com inteligência",
-    price: "497",
     featured: false,
     features: ["Tudo do Profissional", "IA de atendimento e resumo", "Unidades ilimitadas", "Suporte prioritário"],
   },
@@ -657,7 +664,7 @@ const FOOTER_COLS = [
 ====================================================================== */
 function HeroMock() {
   return (
-    <div className="mf-bob relative mx-auto w-full max-w-md rounded-3xl border border-white/15 bg-white/10 p-3 shadow-2xl backdrop-blur-sm">
+    <div aria-hidden="true" className="mf-bob relative mx-auto w-full max-w-md rounded-3xl border border-white/15 bg-white/10 p-3 shadow-2xl backdrop-blur-sm">
       <div className="rounded-2xl bg-surface p-4 text-ink">
         <div className="flex items-center justify-between">
           <div className="text-sm font-bold">Painel</div>
@@ -696,7 +703,7 @@ function HeroMock() {
 
 function RecordMock() {
   return (
-    <div className="mx-auto w-full max-w-md space-y-3">
+    <div aria-hidden="true" className="mx-auto w-full max-w-md space-y-3">
       <div className="card card-pad">
         <div className="flex items-center gap-3">
           <span className="avatar h-11 w-11">MS</span>
@@ -724,7 +731,7 @@ function RecordMock() {
 
 function ChatMock() {
   return (
-    <div className="mx-auto w-full max-w-sm overflow-hidden rounded-3xl border border-line bg-surface shadow-[var(--shadow-pop)]">
+    <div aria-hidden="true" className="mx-auto w-full max-w-sm overflow-hidden rounded-3xl border border-line bg-surface shadow-[var(--shadow-pop)]">
       <div className="flex items-center gap-3 border-b border-line px-4 py-3">
         <span className="avatar">AC</span>
         <div>
@@ -759,7 +766,7 @@ function Bubble({ side, children }: { side: "in" | "out"; children: React.ReactN
 
 function AiMock() {
   return (
-    <div className="mx-auto w-full max-w-md rounded-3xl border border-white/10 bg-white/5 p-5 backdrop-blur">
+    <div aria-hidden="true" className="mx-auto w-full max-w-md rounded-3xl border border-white/10 bg-white/5 p-5 backdrop-blur">
       <div className="flex items-center gap-2 text-sm font-semibold">
         <span className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-accent/20 text-accent">
           <span className="mf-ring absolute inline-flex h-full w-full rounded-xl bg-accent/40" />
@@ -794,7 +801,7 @@ function FunnelMock() {
     { t: "Retorno", c: "bg-teal-500", items: ["Maria Silva", "Beatriz Lima"] },
   ];
   return (
-    <div className="mx-auto grid w-full max-w-md grid-cols-3 gap-2.5">
+    <div aria-hidden="true" className="mx-auto grid w-full max-w-md grid-cols-3 gap-2.5">
       {cols.map((col) => (
         <div key={col.t} className="rounded-2xl border border-line bg-surface-2 p-2">
           <div className="mb-2 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-ink">

@@ -120,7 +120,32 @@ export default async function GuiaDetailPage({ params, searchParams }: { params:
 
           <div className="card card-pad">
             <h2 className="section-title mb-3">Procedimentos</h2>
-            <div className="overflow-x-auto">
+            <ul className="space-y-2 md:hidden" data-guide-item-cards>
+              {items.map((it) => (
+                <li key={it.id} className="rounded-lg border border-line p-3" data-guide-item>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm text-ink">{it.description}</p>
+                      <p className="mt-0.5 text-xs text-faint">TUSS {it.tussCode ?? "—"} · Qtd {it.quantity}</p>
+                    </div>
+                    <span className="shrink-0 text-sm font-medium text-ink">{brl(it.totalCents)}</span>
+                  </div>
+                  {isDraft ? (
+                    <form action={removeGuideItem} className="mt-2">
+                      <input type="hidden" name="guideId" value={g.id} />
+                      <input type="hidden" name="itemId" value={it.id} />
+                      <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Removendo..." data-guide-item-remove>Remover</SubmitButton>
+                    </form>
+                  ) : null}
+                </li>
+              ))}
+              {items.length === 0 ? <li className="rounded-lg border border-line p-3 text-sm text-muted">Sem procedimentos.</li> : null}
+              <li className="flex items-center justify-between rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink">
+                <span>Total</span>
+                <span>{brl(g.totalCents)}</span>
+              </li>
+            </ul>
+            <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[34rem] text-sm" data-guide-items>
               <thead>
                 <tr className="border-b border-line text-left text-xs text-faint">

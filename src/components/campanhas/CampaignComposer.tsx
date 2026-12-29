@@ -124,7 +124,7 @@ export default function CampaignComposer({
               </div>
               <div>
                 <label className="label">Mensagem</label>
-                <textarea name="body" rows={4} className="input" defaultValue={tplBody} key={templateId} placeholder="Use {nome} para o primeiro nome do paciente" />
+                <textarea name="body" required rows={4} className="input" defaultValue={tplBody} key={templateId} placeholder="Use {nome} para o primeiro nome do paciente" />
                 <p className="mt-1 text-xs text-faint">Dica: use {"{nome}"} para o primeiro nome do contato e {"{agendamento}"} para inserir o link de agendamento online da unidade (quando ativo).</p>
               </div>
             </>

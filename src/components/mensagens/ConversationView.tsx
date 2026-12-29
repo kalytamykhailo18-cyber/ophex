@@ -666,7 +666,7 @@ export default function ConversationView({
         ) : (
           <>
         {qualification ? (
-          <div className="flex items-start gap-2 bg-accent-50 px-4 py-2 text-xs text-accent">
+          <div className="anim-field flex items-start gap-2 bg-accent-50 px-4 py-2 text-xs text-accent">
             <IconSparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
               <span className="font-semibold">IA:</span> {qualification}
@@ -674,7 +674,7 @@ export default function ConversationView({
           </div>
         ) : null}
         {notConfigured ? (
-          <div className="bg-warn-50 px-4 py-2 text-xs text-warn">
+          <div className="anim-field bg-warn-50 px-4 py-2 text-xs text-warn">
             Conecte uma chave de IA para sugestões automáticas (ver aba Inteligência).
           </div>
         ) : null}
@@ -689,7 +689,9 @@ export default function ConversationView({
                 className="mb-2 w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs outline-none focus:border-brand"
               />
               {qrFiltered.length === 0 ? (
-                <p className="px-2 py-3 text-center text-xs text-faint">Nenhuma resposta rápida.</p>
+                <p className="px-2 py-3 text-center text-xs text-faint">
+                  {qrSearch.trim() ? `Nenhuma resposta rápida com “${qrSearch.trim()}”.` : "Nenhuma resposta rápida."}
+                </p>
               ) : (
                 <ul className="space-y-1">
                   {qrFiltered.map((r) => (

@@ -16,9 +16,13 @@ import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "rea
 export default function Tabs({
   tabs,
   children,
+  label,
 }: {
   tabs: { id: string; label: string }[];
   children: ReactNode[];
+  // Nome acessível da faixa de abas (aria-label do tablist). Sem ele, um leitor
+  // de tela anuncia só "lista de abas", sem contexto de qual seção é.
+  label?: string;
 }) {
   const [i, setI] = useState(0);
   const uid = useId();
@@ -58,7 +62,7 @@ export default function Tabs({
 
   return (
     <div>
-      <div role="tablist" aria-orientation="horizontal" className="vtabs mb-4">
+      <div role="tablist" aria-orientation="horizontal" aria-label={label} className="vtabs mb-4">
         {tabs.map((t, idx) => (
           <button
             key={t.id}
@@ -85,7 +89,10 @@ export default function Tabs({
         aria-labelledby={tabs[i] ? tabId(tabs[i].id) : undefined}
         tabIndex={0}
       >
-        {children[i]}
+        {/* key={i} força remontar ao trocar de aba, então a entrada (fade-up
+            curto, ciente de prefers-reduced-motion) toca a cada troca — a
+            transição deixa claro que o conteúdo mudou, não só o rótulo da aba. */}
+        <div key={i} className="anim-field">{children[i]}</div>
       </div>
     </div>
   );

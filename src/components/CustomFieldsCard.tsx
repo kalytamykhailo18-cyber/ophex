@@ -13,6 +13,7 @@ export default function CustomFieldsCard({
   action,
   hidden,
   err,
+  ok,
   title = "Campos personalizados",
 }: {
   defs: CustomField[];
@@ -21,6 +22,7 @@ export default function CustomFieldsCard({
   action: (formData: FormData) => void | Promise<void>;
   hidden: { name: string; value: string };
   err?: string;
+  ok?: string;
   title?: string;
 }) {
   if (!canEdit) {
@@ -42,7 +44,7 @@ export default function CustomFieldsCard({
     <form action={action} className="card card-pad space-y-3">
       <input type="hidden" name={hidden.name} value={hidden.value} />
       <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">{title}</div>
-      {err ? <div className="anim-field rounded-lg border border-danger/30 bg-danger-50 p-2 text-sm text-danger">{err}</div> : null}
+      {err ? <div className="anim-field rounded-lg border border-danger/30 bg-danger-50 p-2 text-sm text-danger" role="alert">{err}</div> : ok ? <div className="anim-field rounded-lg border border-success/30 bg-success-50 p-2 text-sm text-success" role="status" data-custom-fields-ok>{ok}</div> : null}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {defs.map((f) => {
           const name = `cf_${f.key}`;

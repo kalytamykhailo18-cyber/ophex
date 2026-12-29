@@ -6,6 +6,7 @@ import { useToast } from "@/components/ui/Toast";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { useRevealFocus } from "@/components/ui/useRevealFocus";
 import { FieldError } from "@/components/ui/FieldError";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 import { useInlineValidation, type FieldValidators } from "@/components/ui/useInlineValidation";
 import { useUnsavedGuard } from "@/components/ui/UnsavedGuard";
 import { looksLikeEmail } from "@/lib/client-validators";
@@ -70,7 +71,7 @@ export default function UserForm({
   // required input whose onBlur validation would fire (and insert an error that
   // shifts layout) the instant focus left it to click Cancel. Landing on the
   // container lets the screen reader announce the heading and the user tab in.
-  const { triggerRef } = useRevealFocus(open, formRef, { focusPanel: true });
+  const { triggerRef } = useRevealFocus(open, formRef, { focusPanel: true, onClose: () => { setOpen(false); setDirty(false); } });
   const [dirty, setDirty] = useState(false);
   useUnsavedGuard(open && dirty);
 
@@ -127,7 +128,7 @@ export default function UserForm({
       onSubmit={(e) => {
         if (!validateAll()) e.preventDefault();
       }}
-      className="card card-pad space-y-4 outline-none"
+      className="anim-field card card-pad space-y-4 outline-none"
     >
       {editing ? <input type="hidden" name="id" value={member!.id} /> : null}
       <div className="flex items-center gap-2">
@@ -155,13 +156,11 @@ export default function UserForm({
           </div>
           <div>
             <label className="label">Senha provisória</label>
-            <input
+            <PasswordInput
               name="password"
-              type="password"
               required
               minLength={8}
               placeholder="Ao menos 8 caracteres"
-              className="input"
               {...fieldProps("password", "user-pwd-hint-new")}
             />
             <FieldError id={errorId("password")} message={errorFor("password")} />
@@ -233,13 +232,11 @@ export default function UserForm({
       {editing ? (
         <div>
           <label className="label">Redefinir senha (opcional)</label>
-          <input
+          <PasswordInput
             name="password"
-            type="password"
             minLength={8}
             autoComplete="new-password"
             placeholder="Deixe em branco para manter a senha atual"
-            className="input"
             {...fieldProps("password", "user-pwd-hint-reset")}
           />
           <FieldError id={errorId("password")} message={errorFor("password")} />

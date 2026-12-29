@@ -18,7 +18,7 @@ function fmtDateTime(d: Date | null): string {
 }
 function fmtDate(d: Date | null): string {
   if (!d) return "—";
-  return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Sao_Paulo" });
 }
 
 const SAVED_MSG: Record<string, string> = {

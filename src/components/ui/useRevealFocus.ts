@@ -29,12 +29,13 @@ import { useEffect, useRef, type RefObject } from "react";
 export function useRevealFocus<P extends HTMLElement = HTMLFormElement>(
   open: boolean,
   externalPanelRef?: RefObject<P | null>,
-  options?: { focusPanel?: boolean },
+  options?: { focusPanel?: boolean; onClose?: () => void },
 ) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const internalPanelRef = useRef<P>(null);
   const panelRef = externalPanelRef ?? internalPanelRef;
   const focusPanel = options?.focusPanel ?? false;
+  const onClose = options?.onClose;
   // Start aligned with the initial `open` so the first mount never steals focus.
   const prevOpen = useRef(open);
 
@@ -60,6 +61,25 @@ export function useRevealFocus<P extends HTMLElement = HTMLFormElement>(
     }
     prevOpen.current = open;
   }, [open]);
+
+  // Escape fecha o painel revelado (affordance esperada em disclosures inline),
+  // quando o caller fornece onClose. O listener fica no proprio painel, entao so
+  // age enquanto o foco esta dentro dele; um dropdown nativo (select) consome o
+  // Escape antes de borbulhar, preservando o comportamento do navegador.
+  useEffect(() => {
+    if (!open || !onClose) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    panel.addEventListener("keydown", onKey);
+    return () => panel.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, onClose]);
 
   return { triggerRef, panelRef };
 }

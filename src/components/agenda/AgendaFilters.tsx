@@ -78,7 +78,7 @@ export default function AgendaFilters({
         {statuses.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
       </select>
       {active ? (
-        <button type="button" disabled={pending} onClick={() => go({ prof: "", room: "", service: "", status: "" })} className="btn btn-sm btn-ghost">
+        <button type="button" disabled={pending} onClick={() => go({ prof: "", room: "", service: "", status: "" })} className="btn btn-sm btn-ghost anim-field">
           Limpar filtros
         </button>
       ) : null}

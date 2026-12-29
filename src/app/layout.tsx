@@ -16,7 +16,10 @@ const montserrat = Montserrat({
 });
 
 export const metadata: Metadata = {
-  title: "Ophex",
+  // Template de título: cada página define só o seu nome e o navegador mostra
+  // "<Página> · Ophex"; sem título próprio, a aba mostra "Ophex". Dá abas, histórico
+  // e favoritos distinguíveis.
+  title: { default: "Ophex", template: "%s · Ophex" },
   description: "Plataforma de gestão para clínicas e consultórios.",
 };
 

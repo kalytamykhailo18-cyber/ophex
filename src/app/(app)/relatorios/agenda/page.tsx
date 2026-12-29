@@ -64,7 +64,11 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
   for (const r of rows) {
     byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
     if (r.status === "canceled" && r.canceledReason) reasons.set(r.canceledReason, (reasons.get(r.canceledReason) ?? 0) + 1);
-    const lead = (new Date(r.startsAt).getTime() - new Date(r.createdAt).getTime()) / 86400000;
+    // Tempo até a consulta: startsAt é FLUTUANTE (parede SP como UTC) e createdAt é
+    // instante REAL (UTC). Subtrair direto embute o offset de ~3h de SP em cada
+    // registro (mesmo descasamento que este arquivo já corrige no filtro de período).
+    // Converte createdAt para o referencial de parede antes — aí o offset se cancela.
+    const lead = (new Date(r.startsAt).getTime() - saoPauloWallNow(new Date(r.createdAt)).getTime()) / 86400000;
     if (lead >= 0) { leadSum += lead; leadN += 1; }
     const key = r.doctorId ?? "none";
     const d = perDoc.get(key) ?? { total: 0, done: 0, noShow: 0, canceled: 0, hours: 0 };
@@ -134,7 +138,7 @@ export default async function AgendaReportPage({ searchParams }: { searchParams:
                   <span className={`badge ${apptStatusBadge[st]}`}>{apptStatusLabel[st]}</span>
                   <span className="tabular-nums"><span className="font-semibold">{n}</span><span className="ml-2 text-xs text-faint">{pct(n, total)}%</span></span>
                 </div>
-                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand" style={{ width: `${pct(n, total)}%` }} /></div>
+                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand" style={{ width: `${n > 0 ? Math.max(6, pct(n, total)) : 0}%` }} /></div>
               </li>
             );
           })}

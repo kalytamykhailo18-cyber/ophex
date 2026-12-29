@@ -19,6 +19,8 @@ function initials(name: string) {
   return ((p[0]?.[0] ?? "") + (p[p.length - 1]?.[0] ?? "")).toUpperCase();
 }
 
+export const metadata = { title: "Pacientes" };
+
 export default async function PacientesPage({
   searchParams,
 }: {
@@ -138,7 +140,7 @@ export default async function PacientesPage({
             <div className="empty">
               <IconUsers className="mb-2 h-6 w-6 text-faint" />
               <p className="text-sm font-medium text-ink">Nenhum paciente encontrado</p>
-              <p className="mt-1 text-xs text-muted">Nenhum contato corresponde à busca ou ao filtro de etapa atual.</p>
+              <p className="mt-1 text-xs text-muted">Nenhum contato corresponde à busca ou aos filtros atuais.</p>
               <Link href="/pacientes" className="btn btn-sm btn-outline mt-3">Limpar busca e filtros</Link>
             </div>
           ) : (
@@ -188,7 +190,7 @@ export default async function PacientesPage({
                       <span className="avatar">{initials(p.name)}</span>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
-                          <span className="truncate font-medium text-ink">{p.name}</span>
+                          <span className="truncate font-medium text-ink" title={p.name}>{p.name}</span>
                           <span className={`badge shrink-0 ${labels.get(p.stage)?.badge ?? colorBadge("slate")}`}>{labels.get(p.stage)?.label ?? p.stage}</span>
                         </span>
                         <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">

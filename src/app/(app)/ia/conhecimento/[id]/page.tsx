@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { knowledgeCollections, knowledgeSources, knowledgeCollectionAgents, aiAgents, subscriptions } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
@@ -33,6 +33,7 @@ import PageHeader from "@/components/PageHeader";
 import ConfirmFormButton from "@/components/ui/ConfirmFormButton";
 import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import { FilterSubmit } from "@/components/ui/FilterSubmit";
 
 export const metadata = { title: "Coleção de conhecimento" };
 
@@ -58,7 +59,10 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
   const atCap = totalRows.length >= PLANS[plan].limits.files;
 
   // Agentes para atribuição + já atribuídos.
-  const agents = await db.select({ id: aiAgents.id, name: aiAgents.name }).from(aiAgents).where(tenantFilter(user, aiAgents.companyId, aiAgents.clinicId)).orderBy(asc(aiAgents.name));
+  // Só agentes vivos: arquivar é terminal (nunca ressuscita), então um agente
+  // arquivado não "usa" coleção nenhuma nem deve ser alvo de atribuição — e não
+  // deve contar no aviso de impacto da exclusão. Espelha ia/agentes e ia/canais.
+  const agents = await db.select({ id: aiAgents.id, name: aiAgents.name }).from(aiAgents).where(and(tenantFilter(user, aiAgents.companyId, aiAgents.clinicId), isNull(aiAgents.archivedAt))).orderBy(asc(aiAgents.name));
   const assignedRows = await db.select({ agentId: knowledgeCollectionAgents.agentId }).from(knowledgeCollectionAgents).where(eq(knowledgeCollectionAgents.collectionId, id));
   const assigned = new Set(assignedRows.map((a) => a.agentId));
 
@@ -180,8 +184,9 @@ export default async function CollectionDetailPage({ params, searchParams }: { p
             <h2 className="section-title mb-2">Pré-visualizar recuperação</h2>
             <p className="mb-2 text-xs text-faint">Digite uma pergunta de paciente e veja quais trechos a IA usaria para responder.</p>
             <form className="flex items-center gap-2">
-              <input name="preview" defaultValue={previewQ} className="input input-sm flex-1" placeholder="Ex.: Quanto custa a consulta?" />
-              <button className="btn btn-sm btn-outline">Pré-visualizar</button>
+              <input name="preview" defaultValue={previewQ} aria-label="Pergunta de teste para a recuperação" className="input input-sm flex-1" placeholder="Ex.: Quanto custa a consulta?" />
+              <FilterSubmit className="btn btn-sm btn-outline" pendingLabel="Buscando...">Pré-visualizar</FilterSubmit>
+              {previewQ ? <a href={`/ia/conhecimento/${c.id}`} className="btn btn-sm btn-ghost shrink-0" data-preview-clear>Limpar</a> : null}
             </form>
             {previewQ ? (
               hits.length === 0 ? (

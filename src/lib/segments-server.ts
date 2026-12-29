@@ -5,7 +5,7 @@ import "server-only";
 import { and, eq, inArray, notInArray, isNotNull, isNull, ne, gte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, patientTags, appointments } from "@/db/schema";
-import { sanitizeDef, isEmptyDef } from "@/lib/segments";
+import { sanitizeDef, isEmptyDef, SEGMENT_MAX } from "@/lib/segments";
 import { likeContains } from "@/lib/sql-like";
 import { saoPauloWallNow } from "@/lib/tz";
 
@@ -91,7 +91,7 @@ export async function evaluateSegment(
     .from(patients)
     .where(and(...conds))
     .orderBy(patients.name)
-    .limit(opts.limit ?? 5000);
+    .limit(opts.limit ?? SEGMENT_MAX);
 
   return { rows, count: rows.length, empty: false };
 }

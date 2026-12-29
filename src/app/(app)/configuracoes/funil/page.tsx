@@ -45,7 +45,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
     <div className="stagger mx-auto max-w-4xl">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Funis e etapas" subtitle="Modele o funil do CRM: crie etapas, defina cor e tipo (ganho/perda), reordene e escreva as regras de cada passo." />
 
-      {sp.err && <div className="mb-4 rounded-lg bg-danger-50 p-3 text-sm text-danger">{ERRORS[sp.err] ?? "Não foi possível salvar."}</div>}
+      {sp.err && <div className="anim-field mb-4 rounded-lg bg-danger-50 p-3 text-sm text-danger">{ERRORS[sp.err] ?? "Não foi possível salvar."}</div>}
 
       {/* Seletor de funis + novo funil */}
       <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -55,7 +55,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
           </Link>
         ))}
         <form action={createPipeline} className="flex items-center gap-1">
-          <input name="name" placeholder="Novo funil" className="input input-sm w-36" aria-label="Nome do novo funil" />
+          <input name="name" required placeholder="Novo funil" className="input input-sm w-36" aria-label="Nome do novo funil" />
           <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Criando...">Criar</SubmitButton>
         </form>
       </div>
@@ -85,7 +85,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
             <form action={renamePipeline} className="flex items-end gap-2">
               <input type="hidden" name="id" value={selected.id} />
               <label className="text-xs">Nome do funil
-                <input name="name" defaultValue={selected.name} className="input input-sm ml-1 w-56" />
+                <input name="name" required defaultValue={selected.name} className="input input-sm ml-1 w-56" />
               </label>
               <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Salvando...">Salvar</SubmitButton>
             </form>
@@ -128,15 +128,15 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
                       <span className="text-xs text-faint">{n} contato(s)</span>
                     </div>
                     <div className="flex items-center gap-1">
-                      <form action={moveStage}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="dir" value="up" /><SubmitButton disabled={i === 0} className="btn btn-xs btn-ghost disabled:opacity-30" aria-label="Subir">↑</SubmitButton></form>
-                      <form action={moveStage}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="dir" value="down" /><SubmitButton disabled={i === active.length - 1} className="btn btn-xs btn-ghost disabled:opacity-30" aria-label="Descer">↓</SubmitButton></form>
+                      <form action={moveStage}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="dir" value="up" /><SubmitButton disabled={i === 0} pendingLabel="" className="btn btn-xs btn-ghost disabled:opacity-30" aria-label="Subir">↑</SubmitButton></form>
+                      <form action={moveStage}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="dir" value="down" /><SubmitButton disabled={i === active.length - 1} pendingLabel="" className="btn btn-xs btn-ghost disabled:opacity-30" aria-label="Descer">↓</SubmitButton></form>
                     </div>
                   </div>
 
                   {/* Editar etapa */}
                   <form action={updateStage} className="mt-3 grid gap-2 border-t border-line pt-3 text-xs sm:grid-cols-2">
                     <input type="hidden" name="id" value={s.id} />
-                    <label>Nome<input name="label" defaultValue={s.label} className="input input-xs w-full" /></label>
+                    <label>Nome<input name="label" required defaultValue={s.label} className="input input-xs w-full" /></label>
                     <div className="grid grid-cols-2 gap-2">
                       <label>Cor
                         <select name="color" defaultValue={s.color} className="input input-xs w-full">
@@ -172,7 +172,7 @@ export default async function PipelinesPage({ searchParams }: { searchParams: Pr
           {/* Nova etapa */}
           <form action={createStage} className="card mt-4 flex flex-wrap items-end gap-2 p-4">
             <input type="hidden" name="pipelineId" value={selected.id} />
-            <label className="text-xs">Nova etapa<input name="label" placeholder="Nome da etapa" className="input input-sm ml-1 w-44" /></label>
+            <label className="text-xs">Nova etapa<input name="label" required placeholder="Nome da etapa" className="input input-sm ml-1 w-44" /></label>
             <label className="text-xs">Cor
               <select name="color" className="input input-sm ml-1 w-32" defaultValue="sky">{STAGE_PALETTE.map((c) => <option key={c.name} value={c.name}>{c.label}</option>)}</select>
             </label>

@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { clinics, services, users, serviceProfessionals, availabilityRules, appointments, patients, payments } from "@/db/schema";
 import { freeSlots, DEFAULT_DURATION_MIN, type Slot } from "@/lib/availability";
+import { AR_OPEN_STATUSES } from "@/lib/books";
 import { tenantSuspended } from "@/lib/entitlements";
 import type { TenantScope } from "@/lib/guard";
 
@@ -177,15 +178,18 @@ export async function loadByToken(token: string): Promise<TokenAppointment | nul
     .limit(1);
   const appt = rows[0];
   if (!appt) return null;
-  // Cobrança pendente vinculada (só relevante enquanto a consulta aguarda o
-  // pré-pagamento). A mais recente, caso haja mais de uma.
+  // Cobrança em aberto vinculada (só relevante enquanto a consulta aguarda o
+  // pré-pagamento). A mais recente, caso haja mais de uma. Usa o conjunto aberto
+  // canônico, não só "pending": o link do provedor (asaasInvoiceUrl) só existe
+  // depois que a cobrança é enviada (pending→sent), então filtrar por "pending"
+  // escondia justamente o valor e o link de pagamento assim que ficavam úteis.
   let payAmountCents: number | null = null;
   let payInvoiceUrl: string | null = null;
   if (appt.status === "pending_payment") {
     const [pay] = await db
       .select({ amountCents: payments.amountCents, invoiceUrl: payments.asaasInvoiceUrl })
       .from(payments)
-      .where(and(eq(payments.appointmentId, appt.id), eq(payments.status, "pending")))
+      .where(and(eq(payments.appointmentId, appt.id), inArray(payments.status, [...AR_OPEN_STATUSES])))
       .orderBy(desc(payments.createdAt))
       .limit(1);
     if (pay) {

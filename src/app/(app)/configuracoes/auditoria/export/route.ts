@@ -6,6 +6,7 @@ import { hasCap } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
 import { db } from "@/db";
 import { auditLogs } from "@/db/schema";
+import { parseSaoPauloLocal } from "@/lib/tz";
 import {
   AUDIT_CATEGORIES,
   AUDIT_PREFIXES,
@@ -49,13 +50,15 @@ export async function GET(req: Request) {
     const textMatch = or(ilike(auditLogs.detail, term), ilike(auditLogs.actorName, term), ilike(auditLogs.action, term));
     if (textMatch) conds.push(textMatch);
   }
+  // Datas = dias do calendário de SP (paridade com a tela): parseSaoPauloLocal dá o
+  // instante UTC real da parede SP; new Date no servidor (UTC) deslocava 3h.
   if (from) {
-    const d = new Date(`${from}T00:00:00`);
-    if (!Number.isNaN(d.getTime())) conds.push(gte(auditLogs.createdAt, d));
+    const d = parseSaoPauloLocal(`${from}T00:00:00`);
+    if (d) conds.push(gte(auditLogs.createdAt, d));
   }
   if (to) {
-    const d = new Date(`${to}T23:59:59`);
-    if (!Number.isNaN(d.getTime())) conds.push(lte(auditLogs.createdAt, d));
+    const d = parseSaoPauloLocal(`${to}T23:59:59`);
+    if (d) conds.push(lte(auditLogs.createdAt, d));
   }
   if (aiOnly) {
     const aiMatch = or(like(auditLogs.action, "ai.%"), like(auditLogs.action, "ai_agent.%"), like(auditLogs.actorName, "Agente:%"));

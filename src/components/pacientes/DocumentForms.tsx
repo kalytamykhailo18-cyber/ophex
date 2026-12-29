@@ -5,6 +5,7 @@ import { uploadDocument, replaceDocument, recordDownload, attachFromInbox, type 
 import { DOC_CATEGORIES } from "@/lib/documents";
 import { IconPlus } from "@/components/icons";
 import { useRevealFocus } from "@/components/ui/useRevealFocus";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 function Feedback({ state }: { state: DocState }) {
   if (state?.error) return <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>;
@@ -20,7 +21,7 @@ function categoryOptions(administrativeOnly: boolean) {
 export function UploadForm({ patientId, administrativeOnly }: { patientId: string; administrativeOnly: boolean }) {
   const [state, action, pending] = useActionState(uploadDocument, undefined);
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
   useEffect(() => {
     if (state?.ok) panelRef.current?.reset();
   }, [state, panelRef]);
@@ -33,7 +34,7 @@ export function UploadForm({ patientId, administrativeOnly }: { patientId: strin
     );
   }
   return (
-    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="anim-field space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="patientId" value={patientId} />
       <div className="flex items-end gap-2">
         <div className="flex-1">
@@ -61,7 +62,7 @@ export function UploadForm({ patientId, administrativeOnly }: { patientId: strin
       <p className="text-[11px] text-faint">Tipos aceitos: PDF, imagem (PNG/JPG) ou texto (TXT/DOC). O arquivo é verificado no envio; o armazenamento real entra com o módulo de arquivos.</p>
       <Feedback state={state} />
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Enviando..." : "Enviar"}</button>
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-primary">{pending && <Spinner className="mr-2" />}{pending ? "Enviando..." : "Enviar"}</button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Fechar</button>
       </div>
     </form>
@@ -72,14 +73,14 @@ export function UploadForm({ patientId, administrativeOnly }: { patientId: strin
 export function ReplaceForm({ documentId }: { documentId: string }) {
   const [state, action, pending] = useActionState(replaceDocument, undefined);
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
   useEffect(() => {
     if (state?.ok) { panelRef.current?.reset(); setOpen(false); }
   }, [state, panelRef]);
 
   if (!open) return <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-ghost">Substituir</button>;
   return (
-    <form ref={panelRef} action={action} className="mt-2 space-y-2 rounded-lg border border-line bg-surface-2 p-2">
+    <form ref={panelRef} action={action} className="anim-field mt-2 space-y-2 rounded-lg border border-line bg-surface-2 p-2">
       <input type="hidden" name="id" value={documentId} />
       <div className="flex items-end gap-2">
         <div className="flex-1">
@@ -93,7 +94,7 @@ export function ReplaceForm({ documentId }: { documentId: string }) {
       </div>
       <Feedback state={state} />
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "..." : "Salvar versão"}</button>
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-primary">{pending && <Spinner className="mr-2" />}{pending ? "Salvando..." : "Salvar versão"}</button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>
       </div>
     </form>
@@ -106,7 +107,7 @@ export function DownloadButton({ documentId }: { documentId: string }) {
   return (
     <form action={action} className="inline">
       <input type="hidden" name="id" value={documentId} />
-      <button type="submit" disabled={pending} className="btn btn-sm btn-outline" title="Baixar (auditado)">{pending ? "..." : "Baixar"}</button>
+      <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-outline" title="Baixar (auditado)">{pending && <Spinner className="mr-2" />}{pending ? "Baixando..." : "Baixar"}</button>
       {state?.info ? <span className="ml-2 text-[11px] text-success">{state.info}</span> : null}
       {state?.error ? <span className="ml-2 text-[11px] text-danger">{state.error}</span> : null}
     </form>
@@ -117,14 +118,14 @@ export function DownloadButton({ documentId }: { documentId: string }) {
 export function AttachInboxForm({ patientId }: { patientId: string }) {
   const [state, action, pending] = useActionState(attachFromInbox, undefined);
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
   useEffect(() => {
     if (state?.ok) panelRef.current?.reset();
   }, [state, panelRef]);
 
   if (!open) return <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-outline">Anexar arquivo recebido</button>;
   return (
-    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="anim-field space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="patientId" value={patientId} />
       <div>
         <label className="label">Arquivo recebido no inbox</label>
@@ -139,7 +140,7 @@ export function AttachInboxForm({ patientId }: { patientId: string }) {
       <p className="text-[11px] text-faint">Puxa um arquivo que o paciente enviou pelo WhatsApp/inbox e o anexa ao prontuário. Notifica o clínico responsável (fase de notificações).</p>
       <Feedback state={state} />
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Anexando..." : "Anexar"}</button>
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-primary">{pending && <Spinner className="mr-2" />}{pending ? "Anexando..." : "Anexar"}</button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Fechar</button>
       </div>
     </form>

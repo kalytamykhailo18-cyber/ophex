@@ -1,5 +1,6 @@
 import { loadByToken } from "@/lib/public-booking";
 import { spOffsetMinutes } from "@/lib/tz";
+import { patientSelfServiceUrl } from "@/lib/app-url";
 
 // Arquivo .ics (iCalendar) da consulta, para o paciente adicionar à própria
 // agenda (Google/Apple/Outlook) em um toque — um lembrete que reduz faltas.
@@ -59,10 +60,15 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
   const start = toRealUtc(floatStart);
   const end = toRealUtc(floatEnd);
   const summary = `${appt.serviceName ? `${appt.serviceName} - ` : ""}${appt.clinicName}`;
+  // Link absoluto de autoatendimento (confirmar/remarcar/cancelar). Sem APP_BASE_URL
+  // vem "" e simplesmente não entra no arquivo — nunca um link quebrado. Com ele, o
+  // paciente chega à gestão da consulta direto pelo lembrete na própria agenda, em
+  // vez de depender de reencontrar a mensagem da clínica (reduz faltas).
+  const manageUrl = patientSelfServiceUrl(token);
   const descParts = [
     appt.doctorName ? `Profissional: ${appt.doctorName}` : "",
     `Paciente: ${appt.patientName}`,
-    "Gerencie sua consulta pelo link enviado pela clínica.",
+    manageUrl ? `Gerencie sua consulta: ${manageUrl}` : "Gerencie sua consulta pelo link enviado pela clínica.",
   ].filter(Boolean);
   // "scheduled" (aguardando confirmação do balcão) e "pending_payment" (reservado,
   // aguardando pré-pagamento) ainda não são compromissos firmes: viram TENTATIVE
@@ -83,6 +89,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
     `DTEND:${toICS(end)}`,
     `SUMMARY:${esc(summary)}`,
     `DESCRIPTION:${esc(descParts.join("\n"))}`,
+    ...(manageUrl ? [`URL:${esc(manageUrl)}`] : []),
     `LOCATION:${esc(appt.clinicName)}`,
     `STATUS:${icsStatus}`,
     "END:VEVENT",

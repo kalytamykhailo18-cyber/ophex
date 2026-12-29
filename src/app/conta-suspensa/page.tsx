@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/guard";
 import { tenantSuspended } from "@/lib/entitlements";
 import { logoutAction } from "@/lib/actions/auth";
 import { IconAlert } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +31,7 @@ export default async function ContaSuspensaPage() {
       </p>
       <div className="mt-6 flex justify-center">
         <form action={logoutAction}>
-          <button type="submit" className="btn btn-outline btn-sm">Sair da conta</button>
+          <SubmitButton className="btn btn-outline btn-sm" pendingLabel="Saindo...">Sair da conta</SubmitButton>
         </form>
       </div>
     </div>

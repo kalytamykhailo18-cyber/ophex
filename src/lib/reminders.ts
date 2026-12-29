@@ -98,7 +98,11 @@ export const SAMPLE: Record<string, string> = {
 
 // Substitui {token} pelos valores de amostra para a pré-visualização.
 export function renderTemplate(template: string, sample: Record<string, string> = SAMPLE): string {
-  return template.replace(/\{(\w+)\}/g, (m, k: string) => sample[k] ?? m);
+  // Object.hasOwn, não `sample[k] ?? m`: acesso direto a chave herdada de
+  // Object.prototype (toString/constructor/valueOf) devolve a função, não nullish,
+  // então {toString} na pré-visualização mostraria o código da função em vez do
+  // token literal. Só chave PRÓPRIA é token conhecido.
+  return template.replace(/\{(\w+)\}/g, (m, k: string) => (Object.hasOwn(sample, k) ? sample[k] : m));
 }
 
 export function isReminderType(v: string | undefined): v is ReminderType {

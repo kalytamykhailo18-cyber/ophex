@@ -45,7 +45,20 @@ export default function PublicBookingForm({
   const [slots, setSlots] = useState<Slot[]>([]);
   const [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const { validateAll, fieldProps, errorFor, formRef } = useInlineValidation(validators);
+
+  // O horário escolhido pode ter sido ocupado entre a busca da grade e o envio (o
+  // servidor recusa sob lock e devolve slotTaken). Sem isto, a grade continuava com
+  // o horário indisponível ainda marcado e o paciente reenviava o mesmo slot morto.
+  // Limpa só a seleção e recarrega os horários livres — os dados (nome/telefone/
+  // e-mail) ficam preservados; erros não relacionados ao horário não mexem na grade.
+  useEffect(() => {
+    if (state?.slotTaken) {
+      setSelected("");
+      setReloadKey((k) => k + 1);
+    }
+  }, [state]);
 
   useEffect(() => {
     if (!doctorId || !date) {
@@ -73,7 +86,7 @@ export default function PublicBookingForm({
     return () => {
       active = false;
     };
-  }, [slug, doctorId, date, serviceId]);
+  }, [slug, doctorId, date, serviceId, reloadKey]);
 
   return (
     <form

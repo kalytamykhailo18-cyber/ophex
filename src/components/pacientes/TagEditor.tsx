@@ -104,6 +104,7 @@ export default function TagEditor({
             placeholder="Nome da etiqueta"
             className="input input-sm w-40"
             autoFocus
+            onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setAdding(false); } }}
           />
           <datalist id="tag-catalog">
             {catalog.map((t) => <option key={t.id} value={t.name} />)}

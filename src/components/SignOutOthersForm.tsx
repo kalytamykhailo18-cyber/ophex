@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { signOutOtherSessions, type AccountState } from "@/lib/actions/account";
 import { IconLogout, IconCheck } from "@/components/icons";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 // Encerra as sessões dos demais dispositivos do próprio usuário. Pede uma
 // confirmação antes de executar, já que desconecta os outros aparelhos.
@@ -13,9 +14,14 @@ export default function SignOutOthersForm() {
 
   function run() {
     startTransition(async () => {
-      const res = await signOutOtherSessions();
-      setState(res);
-      setConfirming(false);
+      try {
+        const res = await signOutOtherSessions();
+        setState(res);
+      } catch {
+        setState({ error: "Não foi possível encerrar as outras sessões. Tente novamente." });
+      } finally {
+        setConfirming(false);
+      }
     });
   }
 
@@ -35,9 +41,12 @@ export default function SignOutOthersForm() {
       </p>
 
       {state?.ok ? (
-        <p className="flex items-center gap-1.5 rounded-lg bg-success-50 px-3 py-2 text-sm text-success">
+        <p className="anim-field flex items-center gap-1.5 rounded-lg bg-success-50 px-3 py-2 text-sm text-success">
           <IconCheck className="h-4 w-4" /> Os outros dispositivos foram desconectados.
         </p>
+      ) : null}
+      {state?.error ? (
+        <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>
       ) : null}
 
       {confirming ? (
@@ -50,8 +59,11 @@ export default function SignOutOthersForm() {
               type="button"
               onClick={run}
               disabled={pending}
+              aria-busy={pending || undefined}
+              data-pending={pending ? "" : undefined}
               className="btn btn-primary"
             >
+              {pending && <Spinner className="mr-2" />}
               {pending ? "Encerrando..." : "Sim, encerrar"}
             </button>
             <button

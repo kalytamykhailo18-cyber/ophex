@@ -1,6 +1,7 @@
 import Link from "next/link";
 import PageHeader from "@/components/PageHeader";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import { FilterSubmit } from "@/components/ui/FilterSubmit";
 import { requireUser, requireCap } from "@/lib/guard";
 import { formatPhone } from "@/lib/format";
 import { getRetentionPolicies, searchPatients, findScopedPatient, getConsentHistory } from "@/lib/lgpd-server";
@@ -41,11 +42,11 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
     <div className="stagger mx-auto max-w-3xl">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="LGPD e dados do titular" subtitle="Consentimento, exportação, anonimização e retenção dos dados de saúde." />
 
-      {sp.saved === "retencao" && <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Retenção salva.</div>}
-      {sp.saved === "consent" && <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Consentimento atualizado.</div>}
-      {sp.saved === "anon" && <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Titular anonimizado. Os dados pessoais foram removidos.</div>}
-      {sp.err === "confirm" && <div className="mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn">Digite {ANONYMIZE_CONFIRM_WORD} para confirmar a anonimização.</div>}
-      {sp.err === "jaanon" && <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Este titular já estava anonimizado.</div>}
+      {sp.saved === "retencao" && <div className="anim-field mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Retenção salva.</div>}
+      {sp.saved === "consent" && <div className="anim-field mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Consentimento atualizado.</div>}
+      {sp.saved === "anon" && <div className="anim-field mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Titular anonimizado. Os dados pessoais foram removidos.</div>}
+      {sp.err === "confirm" && <div className="anim-field mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn">Digite {ANONYMIZE_CONFIRM_WORD} para confirmar a anonimização.</div>}
+      {sp.err === "jaanon" && <div className="anim-field mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Este titular já estava anonimizado.</div>}
 
       {!manage && (
         <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">
@@ -60,8 +61,12 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
 
         <form method="get" className="flex flex-wrap items-center gap-2">
           <input name="q" defaultValue={q} placeholder="Buscar por nome" className="input input-sm flex-1 min-w-[12rem]" aria-label="Buscar titular" />
-          <button type="submit" className="btn btn-sm btn-outline">Buscar</button>
+          <FilterSubmit className="btn btn-sm btn-outline" pendingLabel="Buscando...">Buscar</FilterSubmit>
         </form>
+
+        {q.length === 1 && !selected && (
+          <p className="mt-2 text-xs text-faint" data-search-hint>Digite ao menos 2 letras para buscar.</p>
+        )}
 
         {q.length >= 2 && !selected && (
           <div className="mt-3" data-results>

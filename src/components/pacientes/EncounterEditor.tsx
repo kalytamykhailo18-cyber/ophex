@@ -48,6 +48,11 @@ export default function EncounterEditor({ id, initial, previous }: EncounterEdit
   const [dirty, setDirty] = useState(false);
   const [savedLabel, setSavedLabel] = useState<string>("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Verdadeiro quando o usuário editou DEPOIS do último flush despachado. Serve
+  // para não marcar o rascunho como "salvo"/limpo quando um autossalvamento
+  // conclui mas já há teclas digitadas depois dele — senão a guarda de saída
+  // deixa de avisar e a última edição clínica pode se perder ao navegar.
+  const editedSinceFlush = useRef(false);
 
   const [saveState, saveDispatch, savePending] = useActionState(saveEncounterDraft, undefined);
   const [signState, signDispatch, signPending] = useActionState(signEncounter, undefined);
@@ -57,18 +62,21 @@ export default function EncounterEditor({ id, initial, previous }: EncounterEdit
   draftRef.current = draft;
 
   const flush = useCallback(() => {
+    editedSinceFlush.current = false;
     saveDispatch(buildFd(id, draftRef.current));
   }, [saveDispatch, id]);
 
   function update<K extends keyof Draft>(key: K, value: Draft[K]) {
     setDraft((d) => ({ ...d, [key]: value }));
     setDirty(true);
+    editedSinceFlush.current = true;
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => flush(), 1400);
   }
   function updateVital(key: string, value: string) {
     setDraft((d) => ({ ...d, vitals: { ...d.vitals, [key]: value } }));
     setDirty(true);
+    editedSinceFlush.current = true;
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => flush(), 1400);
   }
@@ -76,7 +84,10 @@ export default function EncounterEditor({ id, initial, previous }: EncounterEdit
   // Indicador "salvo HH:MM" quando o autossalvamento conclui.
   useEffect(() => {
     if (saveState?.ok && saveState.savedAt) {
-      setDirty(false);
+      // Só limpa "sujo" se nada foi editado desde o flush que acabou de salvar;
+      // caso contrário mantém sujo (um novo flush já está agendado) p/ a guarda
+      // de saída continuar protegendo as teclas mais recentes.
+      if (!editedSinceFlush.current) setDirty(false);
       setSavedLabel(new Date(saveState.savedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
     }
   }, [saveState]);
@@ -97,6 +108,7 @@ export default function EncounterEditor({ id, initial, previous }: EncounterEdit
       plan: d.plan.trim() ? d.plan : tag(previous.plan),
     }));
     setDirty(true);
+    editedSinceFlush.current = true;
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => flush(), 400);
   }
@@ -120,7 +132,7 @@ export default function EncounterEditor({ id, initial, previous }: EncounterEdit
           {previous ? (
             <button type="button" onClick={carryForward} className="btn btn-sm btn-outline">Puxar atendimento anterior</button>
           ) : null}
-          <button type="button" onClick={flush} disabled={savePending} className="btn btn-sm btn-outline">Salvar rascunho</button>
+          <button type="button" onClick={flush} disabled={savePending} aria-busy={savePending || undefined} data-pending={savePending ? "" : undefined} className="btn btn-sm btn-outline">Salvar rascunho</button>
         </div>
       </div>
 
@@ -153,7 +165,7 @@ export default function EncounterEditor({ id, initial, previous }: EncounterEdit
                   className={`input ${out ? "border-danger text-danger" : ""}`}
                   aria-invalid={out}
                 />
-                {out ? <p className="mt-0.5 text-[11px] text-danger">Fora da faixa ({f.min ?? "–"}–{f.max ?? "–"})</p> : null}
+                {out ? <p className="anim-field mt-0.5 text-[11px] text-danger">Fora da faixa ({f.min ?? "–"}–{f.max ?? "–"})</p> : null}
               </div>
             );
           })}
@@ -211,6 +223,8 @@ export default function EncounterEditor({ id, initial, previous }: EncounterEdit
           type="button"
           onClick={() => signDispatch(buildFd(id, draftRef.current))}
           disabled={signPending}
+          aria-busy={signPending || undefined}
+          data-pending={signPending ? "" : undefined}
           className="btn btn-primary"
         >
           {signPending ? "Assinando..." : "Assinar e finalizar"}

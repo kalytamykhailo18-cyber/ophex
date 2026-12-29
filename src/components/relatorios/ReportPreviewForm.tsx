@@ -20,21 +20,27 @@ export default function ReportPreviewForm({
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
+  // Navega (soft) com o estado atual do formulário. Usado pelo submit explícito e
+  // pelo onChange: como só há selects aqui (nenhum texto a perder), toda mudança
+  // de opção já atualiza a URL/prévia. Sem isto, mexer num select e clicar em
+  // "Salvar" (form separado, lê a config da URL) gravava a config ANTIGA, diferente
+  // da opção visível no dropdown — gravação silenciosamente errada.
+  const navigate = (formEl: HTMLFormElement) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of new FormData(formEl).entries()) {
+      const s = typeof v === "string" ? v : "";
+      if (s) params.set(k, s);
+    }
+    const qs = params.toString();
+    start(() => router.push(qs ? `${action}?${qs}` : action));
+  };
   return (
     <form
       method="get"
       action={action}
       className={className}
-      onSubmit={(e) => {
-        e.preventDefault();
-        const params = new URLSearchParams();
-        for (const [k, v] of new FormData(e.currentTarget).entries()) {
-          const s = typeof v === "string" ? v : "";
-          if (s) params.set(k, s);
-        }
-        const qs = params.toString();
-        start(() => router.push(qs ? `${action}?${qs}` : action));
-      }}
+      onSubmit={(e) => { e.preventDefault(); navigate(e.currentTarget); }}
+      onChange={(e) => navigate(e.currentTarget)}
     >
       {children}
       <button

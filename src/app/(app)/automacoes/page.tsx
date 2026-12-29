@@ -44,10 +44,21 @@ export default async function AutomacoesPage({ searchParams }: { searchParams: P
   else conds.push(ne(automations.status, "archived"));
   const list = await db.select().from(automations).where(and(...conds)).orderBy(desc(automations.updatedAt));
 
-  // Saúde recente por automação.
+  // Saúde por automação. A lista só mostra FALHAS (contagem + motivo da última) e
+  // nunca o total de execuções — então carregamos só as execuções FALHAS, com apenas
+  // os campos usados, em vez de TODAS as execuções de TODAS as automações (todas as
+  // colunas). A tabela de execuções cresce sem limite com o uso (uma automação de
+  // lembrete gera uma execução por contato); trazer tudo só para contar em memória
+  // não escala. Falhas são um subconjunto pequeno e autolimitado (uma automação
+  // quebrada é pausada). Mesmo espírito dos agregados em SQL da página de execuções.
+  // Ordenado por data desc: a 1ª falha de cada automação é a mais recente (lastReason).
   const ids = list.map((a) => a.id);
   const runs = ids.length
-    ? await db.select().from(automationRuns).where(inArray(automationRuns.automationId, ids)).orderBy(desc(automationRuns.createdAt))
+    ? await db
+        .select({ automationId: automationRuns.automationId, status: automationRuns.status, reason: automationRuns.reason, createdAt: automationRuns.createdAt })
+        .from(automationRuns)
+        .where(and(inArray(automationRuns.automationId, ids), eq(automationRuns.status, "failed")))
+        .orderBy(desc(automationRuns.createdAt))
     : [];
   const runsByAuto = new Map<string, RunLite[]>();
   for (const r of runs) {

@@ -1,12 +1,21 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { parseCsv } from "@/lib/csv";
 import { IMPORT_TYPES, importSpec, guessMapping, type ImportType } from "@/lib/import-spec";
 import { runImport, type ImportResult } from "@/lib/actions/import";
 import { useToast } from "@/components/ui/Toast";
 
 const STEPS = ["Arquivo", "Mapear colunas", "Conferir", "Confirmar"];
+
+// Para onde ir depois de importar, para o usuário conferir os dados recém-trazidos
+// (fecha o laço importar -> verificar).
+const VIEW_ROUTE: Record<ImportType, { href: string; label: string }> = {
+  patients: { href: "/pacientes", label: "Ver pacientes" },
+  services: { href: "/configuracoes/servicos", label: "Ver serviços" },
+  professionals: { href: "/configuracoes/profissionais", label: "Ver profissionais" },
+};
 
 export default function ImportWizard() {
   const [step, setStep] = useState(1);
@@ -72,6 +81,21 @@ export default function ImportWizard() {
 
   const requiredMissing = spec.fields.filter((f) => f.required && (mapping[f.key] == null || mapping[f.key] < 0));
 
+  // Colunas relacionadas a mais de um campo: quase sempre engano (a mesma
+  // coluna seria copiada para dois campos). Avisa sem bloquear.
+  const duplicateCols = useMemo(() => {
+    const byCol = new Map<number, string[]>();
+    for (const f of spec.fields) {
+      const idx = mapping[f.key];
+      if (idx != null && idx >= 0) {
+        const arr = byCol.get(idx) ?? [];
+        arr.push(f.label);
+        byCol.set(idx, arr);
+      }
+    }
+    return [...byCol.entries()].filter(([, labels]) => labels.length > 1);
+  }, [mapping, spec]);
+
   // Amostra por coluna: primeiro valor não vazio encontrado naquela coluna
   // (não só a 1ª linha, que às vezes vem em branco). Mostrada no mapeamento
   // para o usuário confirmar o conteúdo real de uma coluna de cabeçalho vago.
@@ -108,8 +132,14 @@ export default function ImportWizard() {
     shownResult.current = null;
     setStep(4);
     startTransition(async () => {
-      const res = await runImport({ type, mapping, rows });
-      setResult(res);
+      try {
+        const res = await runImport({ type, mapping, rows });
+        setResult(res);
+      } catch {
+        // Falha inesperada (servidor/conexão): sem isto o passo 4 ficaria preso
+        // no spinner "Importando..." para sempre, sem como voltar nem tentar de novo.
+        setResult({ ok: false, error: "Não foi possível importar agora. Verifique a conexão e tente novamente." });
+      }
     });
   }
 
@@ -207,6 +237,16 @@ export default function ImportWizard() {
                 Relacione os campos obrigatórios: {requiredMissing.map((f) => f.label).join(", ")}.
               </p>
             ) : null}
+            {duplicateCols.length ? (
+              <div className="anim-field rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-sm text-warn" data-col-duplicate>
+                A mesma coluna foi relacionada a mais de um campo — confira se não é engano:
+                <ul className="mt-1 list-disc pl-5">
+                  {duplicateCols.map(([ci, labels]) => (
+                    <li key={ci}><span className="font-medium">{headers[ci] || `Coluna ${ci + 1}`}</span> → {labels.join(", ")}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <div className="flex justify-between border-t border-line pt-4">
               <button onClick={() => setStep(1)} className="btn btn-outline">Voltar</button>
               <button disabled={requiredMissing.length > 0} onClick={() => setStep(3)} className="btn btn-primary">Continuar</button>
@@ -286,12 +326,18 @@ export default function ImportWizard() {
                       {[...(result.failed ?? []).map((x) => ({ ...x, k: "erro" })), ...(result.skipped ?? []).map((x) => ({ ...x, k: "ignorada" }))].slice(0, 50).map((x, i) => (
                         <li key={i}>Linha {x.line} — {x.k}: {x.reason}</li>
                       ))}
+                      {((result.skipped?.length ?? 0) + (result.failed?.length ?? 0)) > 50 ? (
+                        <li className="text-faint" data-import-rows-capped>Mostrando as 50 primeiras de {(result.skipped?.length ?? 0) + (result.failed?.length ?? 0)}. Baixe o CSV para a lista completa.</li>
+                      ) : null}
                     </ul>
                     <a href={errorCsvHref()} download="importacao-erros.csv" className="link mt-3 inline-block">Baixar lista completa (CSV)</a>
                   </details>
                 ) : null}
-                <div className="flex gap-2 border-t border-line pt-4">
+                <div className="flex flex-wrap gap-2 border-t border-line pt-4">
                   <button onClick={() => reset(type)} className="btn btn-primary">Importar outro arquivo</button>
+                  {(result.imported ?? 0) > 0 ? (
+                    <Link href={VIEW_ROUTE[type].href} className="btn btn-outline" data-import-view>{VIEW_ROUTE[type].label}</Link>
+                  ) : null}
                 </div>
               </>
             )}

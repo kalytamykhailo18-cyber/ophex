@@ -164,7 +164,7 @@ export default async function IaReportPage({ searchParams }: { searchParams: Pro
                 <Link href={convDrill(c.outcome)} className="inline-flex rounded-full transition-transform hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 focus-visible:ring-offset-canvas" title="Ver conversas deste desfecho"><span className={`badge ${outcomeBadge[c.outcome]}`}>{outcomeLabel[c.outcome]}</span></Link>
                 <span className="tabular-nums"><span className="font-semibold">{c.count}</span><span className="ml-2 text-xs text-faint">{c.pct}%</span></span>
               </div>
-              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="bar-grow h-full rounded-full bg-brand" style={{ width: `${c.pct}%` }} /></div>
+              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="bar-grow h-full rounded-full bg-brand" style={{ width: `${c.count > 0 ? Math.max(4, c.pct) : 0}%` }} /></div>
             </li>
           ))}
         </ul>

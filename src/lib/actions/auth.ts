@@ -25,17 +25,23 @@ const loginSchema = z.object({
 const MAX_FAILED_ATTEMPTS = 10;
 const FAIL_WINDOW_MINUTES = 15;
 
-export type LoginState = { error?: string } | undefined;
+// Em erro devolvemos o e-mail digitado (nunca a senha) para repovoar o campo: no
+// React 19 o <form action> reseta os campos não controlados ao fim da ação, então
+// sem isto um erro de senha errada apagaria o e-mail já digitado e a pessoa teria
+// de redigitá-lo. Mesmo padrão do cadastro (signup).
+export type LoginValues = { email: string };
+export type LoginState = { error?: string; values?: LoginValues } | undefined;
 
 export async function loginAction(
   _prev: LoginState,
   formData: FormData,
 ): Promise<LoginState> {
+  const typedEmail = String(formData.get("email") ?? "");
   const parsed = loginSchema.safeParse({
     email: formData.get("email"),
     password: formData.get("password"),
   });
-  if (!parsed.success) return { error: "Informe um email e uma senha válidos." };
+  if (!parsed.success) return { error: "Informe um email e uma senha válidos.", values: { email: typedEmail } };
 
   // Teto de VOLUME por IP, ANTES de qualquer busca ou verificação de senha: o
   // contador de força-bruta por conta (abaixo) não limita quem varre muitos
@@ -46,7 +52,7 @@ export async function loginAction(
   // do throttle por conta, para não revelar qual limite foi atingido.
   const ip = clientIp(await headers());
   if (!rateLimit(`login:${ip}`, 50, 5 * 60_000).ok) {
-    return { error: "Muitas tentativas de login. Aguarde alguns minutos e tente novamente." };
+    return { error: "Muitas tentativas de login. Aguarde alguns minutos e tente novamente.", values: { email: typedEmail } };
   }
 
   const email = parsed.data.email.toLowerCase().trim();
@@ -56,7 +62,7 @@ export async function loginAction(
   // Mensagem genérica em todos os casos de falha (não revela se o e-mail existe,
   // se a conta está inativa ou se a senha está errada). A distinção fica só no
   // registro interno de auditoria.
-  const genericError = { error: "Email ou senha incorretos." };
+  const genericError = { error: "Email ou senha incorretos.", values: { email: typedEmail } };
 
   // E-mail desconhecido: não há inquilino a quem atribuir o evento, então não há
   // como registrá-lo nesta trilha (por empresa). As demais falhas são atribuídas
@@ -105,7 +111,7 @@ export async function loginAction(
       targetLabel: email,
       detail: `Login bloqueado temporariamente após ${MAX_FAILED_ATTEMPTS}+ tentativas falhas em ${FAIL_WINDOW_MINUTES} min.`,
     });
-    return { error: "Muitas tentativas de login. Aguarde alguns minutos e tente novamente." };
+    return { error: "Muitas tentativas de login. Aguarde alguns minutos e tente novamente.", values: { email: typedEmail } };
   }
 
   if (!(await verifyPassword(parsed.data.password, u.passwordHash))) {

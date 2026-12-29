@@ -24,7 +24,7 @@ function EventRows({ resolved }: { resolved: Resolved }) {
         <tbody>
           {resolved.map(({ event, pref, critical }) => (
             <tr key={event.key} data-event={event.key} className="border-t border-line align-top">
-              <td className="p-2.5">
+              <td className="p-2.5 whitespace-normal">
                 <div className="font-medium text-ink">{event.label}{critical ? <span className="badge badge-muted ml-2">crítico</span> : null}</div>
                 <div className="text-xs text-faint">{event.desc}</div>
               </td>

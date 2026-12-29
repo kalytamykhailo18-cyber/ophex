@@ -9,6 +9,7 @@ import { docKindLabel, docStatusLabel, docStatusBadge, renderTemplate, type DocK
 import PageHeader from "@/components/PageHeader";
 import CancelDocumentButton from "@/components/pacientes/CancelDocumentButton";
 import IssueDocumentForm from "@/components/pacientes/IssueDocumentForm";
+import { PrintButton } from "@/components/pacientes/RxForms";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const metadata = { title: "Documentos clínicos" };
@@ -72,11 +73,15 @@ export default async function DocumentosClinicosPage({
         <div className="lg:col-span-2 space-y-5">
           {/* Emitir */}
           {canAuthor ? (
-            <div className="card card-pad" data-doc-issue>
+            <div className="card card-pad" data-doc-issue data-no-print>
               <h2 className="section-title mb-3">Emitir documento</h2>
               {templates.length > 0 ? (
                 <div className="mb-3 flex flex-wrap items-center gap-2" data-doc-templates-picker>
                   <span className="text-xs text-faint">Usar modelo:</span>
+                  {/* "Livre" volta ao documento em branco: sem isto, depois de
+                      clicar um modelo (tpl= na URL) não havia como desmarcar e
+                      emitir um documento livre sem navegar/limpar a URL na mão. */}
+                  <Link href={`/pacientes/${id}/prontuario/documentos-clinicos`} aria-current={!picked || undefined} className={`rounded border px-2 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${!picked ? "border-brand bg-brand-50 text-brand" : "border-line text-muted hover:border-brand/40 hover:text-brand"}`} data-doc-template-free>Livre</Link>
                   {templates.map((t) => (
                     <Link key={t.id} href={`/pacientes/${id}/prontuario/documentos-clinicos?tpl=${t.id}`} className={`rounded border px-2 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${picked?.id === t.id ? "border-brand bg-brand-50 text-brand" : "border-line text-muted hover:border-brand/40 hover:text-brand"}`} data-doc-template-use={t.id}>{t.title}</Link>
                   ))}
@@ -101,9 +106,12 @@ export default async function DocumentosClinicosPage({
           {/* Documento selecionado (impressão) */}
           {selected ? (
             <div className="card card-pad" data-doc-view data-doc-status={selected.status}>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h2 className="section-title">{selected.title}</h2>
-                <span className={`badge ${docStatusBadge[selected.status] ?? "badge-muted"}`} data-doc-badge><span className="dot" /> {docStatusLabel[selected.status] ?? selected.status}</span>
+                <div className="flex items-center gap-2">
+                  <span className={`badge ${docStatusBadge[selected.status] ?? "badge-muted"}`} data-doc-badge><span className="dot" /> {docStatusLabel[selected.status] ?? selected.status}</span>
+                  <span data-no-print><PrintButton /></span>
+                </div>
               </div>
               <p className="mt-1 text-xs text-faint">{docKindLabel[selected.kind]} · emitido por {selected.issuedByName ?? "—"} · {dtime(selected.createdAt)}</p>
               <div className="mt-3 whitespace-pre-wrap rounded-lg border border-line bg-surface-2 p-4 text-sm text-ink" data-doc-printable>{selected.body}</div>
@@ -112,7 +120,7 @@ export default async function DocumentosClinicosPage({
               {selected.sentAt ? <p className="mt-1 text-xs text-faint">Enviado em {dtime(selected.sentAt)}</p> : null}
 
               {canAuthor ? (
-                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3" data-no-print>
                   {(selected.status === "issued" || selected.status === "signature_failed") ? (
                     <form action={requestDocSignature}><input type="hidden" name="id" value={selected.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando..." data-doc-sign-request>Assinar (Memed/ICP)</SubmitButton></form>
                   ) : null}
@@ -135,7 +143,7 @@ export default async function DocumentosClinicosPage({
         </div>
 
         {/* Emitidos */}
-        <div className="space-y-2">
+        <div className="space-y-2" data-no-print>
           <h2 className="section-title">Documentos emitidos</h2>
           {docs.length === 0 ? (
             <p className="card card-pad text-sm text-muted">Nenhum documento emitido.</p>

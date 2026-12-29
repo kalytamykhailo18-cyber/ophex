@@ -47,6 +47,15 @@ export default async function MrrReportPage({ searchParams }: { searchParams: Pr
 
       <p className="mb-4 text-xs text-faint">Últimos 12 meses · fuso de Brasília · regime de caixa (conta quando o pagamento entra), líquido de estorno, pelo mês do pagamento.</p>
 
+      {/* Estado "sem dados ainda": uma clínica recém-criada veria só zeros e 12
+          barras vazias, sem saber se o relatório está certo ou quebrado. Deixamos
+          claro que ainda não há pagamentos, em vez de uma parede de R$ 0,00 muda. */}
+      {totalReceived === 0 && (
+        <div className="anim-field card mb-4 border-dashed p-5 text-sm text-muted" data-mrr-empty>
+          Ainda não há pagamentos recebidos nos últimos 12 meses{clinicFilter ? " para esta clínica" : ""}. Assim que as cobranças forem pagas, a receita recorrente e a recorrência dos pacientes aparecem aqui.
+        </div>
+      )}
+
       {/* Destaques */}
       <div className="stagger-cards grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label={`MRR estimado (média de ${completeMonthsUsed || 0} ${completeMonthsUsed === 1 ? "mês" : "meses"})`} value={brl(mrrRunRate)} />
@@ -83,7 +92,7 @@ export default async function MrrReportPage({ searchParams }: { searchParams: Pr
                   </span>
                 </div>
                 <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2">
-                  <div className={`bar-grow h-full rounded-full ${isCurrent ? "bg-brand/40" : "bg-brand"}`} style={{ width: `${pct(m.netCents, maxNet)}%` }} />
+                  <div className={`bar-grow h-full rounded-full ${isCurrent ? "bg-brand/40" : "bg-brand"}`} style={{ width: `${m.netCents > 0 ? Math.max(4, pct(m.netCents, maxNet)) : 0}%` }} />
                 </div>
               </li>
             );

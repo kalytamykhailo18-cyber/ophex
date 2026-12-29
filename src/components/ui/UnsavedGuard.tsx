@@ -76,6 +76,9 @@ export function UnsavedGuardProvider({ children }: { children: React.ReactNode }
       // Intercepta: cancela a navegação do Next e pergunta.
       e.preventDefault();
       e.stopPropagation();
+      // A barra de topo já pode ter iniciado neste clique (seu listener roda antes);
+      // retrai enquanto o diálogo decide, para não ficar pendurada atrás dele.
+      window.dispatchEvent(new Event("ophex:nav-end"));
       setPendingHref(url.pathname + url.search + url.hash);
     };
     // Captura no documento: roda antes do manipulador de clique do <Link>.
@@ -90,7 +93,11 @@ export function UnsavedGuardProvider({ children }: { children: React.ReactNode }
     setCount(0);
     dirtyRef.current = false;
     setPendingHref(null);
-    if (href) router.push(href);
+    if (href) {
+      // Navegação confirmada: mostra a barra de topo (router.push não dispara clique).
+      window.dispatchEvent(new Event("ophex:nav-start"));
+      router.push(href);
+    }
   }, [pendingHref, router]);
 
   return (

@@ -4,7 +4,9 @@ import { db } from "@/db";
 import { auditLogs } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
 import { likeContains } from "@/lib/sql-like";
+import { parseSaoPauloLocal } from "@/lib/tz";
 import LinkPending from "@/components/ui/LinkPending";
+import { FilterSubmit } from "@/components/ui/FilterSubmit";
 import PageHeader from "@/components/PageHeader";
 import {
   AUDIT_CATEGORIES,
@@ -49,13 +51,17 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
     const textMatch = or(ilike(auditLogs.detail, term), ilike(auditLogs.actorName, term), ilike(auditLogs.action, term));
     if (textMatch) conds.push(textMatch);
   }
+  // Datas do filtro são dias do calendário de SÃO PAULO (a lista mostra createdAt
+  // em SP). parseSaoPauloLocal interpreta a parede SP e devolve o instante UTC real;
+  // `new Date("...T00:00:00")` no servidor (UTC) ficava 3h deslocado — incluía o fim
+  // do dia anterior SP e cortava as últimas 3h do dia pedido.
   if (sp.from) {
-    const d = new Date(`${sp.from}T00:00:00`);
-    if (!Number.isNaN(d.getTime())) conds.push(gte(auditLogs.createdAt, d));
+    const d = parseSaoPauloLocal(`${sp.from}T00:00:00`);
+    if (d) conds.push(gte(auditLogs.createdAt, d));
   }
   if (sp.to) {
-    const d = new Date(`${sp.to}T23:59:59`);
-    if (!Number.isNaN(d.getTime())) conds.push(lte(auditLogs.createdAt, d));
+    const d = parseSaoPauloLocal(`${sp.to}T23:59:59`);
+    if (d) conds.push(lte(auditLogs.createdAt, d));
   }
   // "Apenas IA": ações do runtime/gestão do agente (prefixos ai./ai_agent. ou ator "Agente:").
   if (aiOnly) {
@@ -102,6 +108,8 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
     .where(and(eq(auditLogs.companyId, user.companyId), or(like(auditLogs.action, "ai.%"), like(auditLogs.action, "ai_agent.%"), like(auditLogs.actorName, "Agente:%"))!));
   const aiTotal = aiCountRow[0]?.n ?? 0;
 
+  const anyFilter = Boolean(cat || q || sp.from || sp.to || aiOnly);
+
   const qs = (patch: Partial<SP>) => {
     const base: Record<string, string> = {};
     if (cat) base.cat = cat;
@@ -118,13 +126,12 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
   return (
     <div className="stagger">
       <PageHeader
+        backHref="/configuracoes"
+        backLabel="Administração"
         title="Auditoria"
         subtitle="Registro de toda ação sensível, incluindo cada ação da IA. Filtre por categoria, período ou texto para revisar."
       >
-        <div className="flex items-center gap-2">
-          <a href={`/configuracoes/auditoria/export${qs({})}`} className="btn btn-outline" data-audit-export>Exportar CSV</a>
-          <Link href="/configuracoes" className="btn btn-ghost">Voltar</Link>
-        </div>
+        <a href={`/configuracoes/auditoria/export${qs({})}`} className="btn btn-outline" data-audit-export>Exportar CSV</a>
       </PageHeader>
 
       {/* ---- Filtros --------------------------------------------------------- */}
@@ -150,7 +157,7 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
           <label className="flex items-center gap-1.5 text-xs">
             <input type="checkbox" name="ai" value="1" defaultChecked={aiOnly} className="checkbox" /> Apenas IA
           </label>
-          <button type="submit" className="btn btn-sm btn-outline">Filtrar</button>
+          <FilterSubmit className="btn btn-sm btn-outline" pendingLabel="Filtrando...">Filtrar</FilterSubmit>
           <Link href="/configuracoes/auditoria" className="btn btn-sm btn-ghost">Limpar</Link>
         </div>
         <p className="text-[11px] text-faint" data-ai-total>
@@ -159,7 +166,16 @@ export default async function AuditoriaPage({ searchParams }: { searchParams: Pr
       </form>
 
       {events.length === 0 ? (
-        <p className="card card-pad text-sm text-muted" data-audit-empty>Nenhum evento para os filtros escolhidos.</p>
+        <div className="card card-pad" data-audit-empty>
+          {anyFilter ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted">Nenhum evento para os filtros escolhidos.</p>
+              <Link href="/configuracoes/auditoria" className="btn btn-sm btn-outline" data-audit-empty-clear>Limpar filtros</Link>
+            </div>
+          ) : (
+            <p className="text-sm text-muted">Nenhuma ação sensível foi registrada ainda. Conforme a equipe e a IA agem, os eventos aparecem aqui.</p>
+          )}
+        </div>
       ) : (
         <div className="card overflow-hidden">
           <div className="border-b border-line px-4 py-2 text-[11px] text-faint" data-audit-count>

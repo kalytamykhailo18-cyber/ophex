@@ -88,11 +88,11 @@ export default async function QuickRepliesPage({ searchParams }: { searchParams:
       <input type="hidden" name="scope" value={scope} />
       <p className="text-xs font-medium text-faint">Nova resposta {scope === "shared" ? "compartilhada" : "pessoal"}</p>
       <div className="grid grid-cols-2 gap-2">
-        <label className="text-xs">Atalho<input name="shortcut" placeholder="ola" className="input input-sm w-full" /></label>
+        <label className="text-xs">Atalho<input name="shortcut" required placeholder="ola" className="input input-sm w-full" /></label>
         <label className="text-xs">Pasta<input name="folder" placeholder="Geral" className="input input-sm w-full" /></label>
       </div>
       <label className="block text-xs">Título<input name="title" className="input input-sm w-full" /></label>
-      <label className="block text-xs">Texto<textarea name="body" rows={3} placeholder="Olá {{primeiro_nome}}, tudo bem?" className="input input-sm w-full" /></label>
+      <label className="block text-xs">Texto<textarea name="body" required rows={3} placeholder="Olá {{primeiro_nome}}, tudo bem?" className="input input-sm w-full" /></label>
       <div className="grid grid-cols-2 gap-2">
         <label className="text-xs">Rótulo do anexo<input name="attachmentLabel" className="input input-sm w-full" /></label>
         <label className="text-xs">Link do anexo<input name="attachmentUrl" className="input input-sm w-full" /></label>

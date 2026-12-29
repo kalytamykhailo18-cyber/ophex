@@ -8,7 +8,7 @@ import { db } from "@/db";
 import { segments } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
-import { sanitizeDef, isEmptyDef, type SegmentDef } from "@/lib/segments";
+import { sanitizeDef, isEmptyDef, SEGMENT_MAX, type SegmentDef } from "@/lib/segments";
 import { evaluateSegment } from "@/lib/segments-server";
 
 const CAP = "automations.view" as const;
@@ -43,7 +43,7 @@ export async function previewSegmentAction(_prev: PreviewState, formData: FormDa
   await assertCap(user, CAP);
   const def = defFromForm(formData);
   if (isEmptyDef(def)) return { count: 0, empty: true, error: "Escolha ao menos um critério para o público." };
-  const { count } = await evaluateSegment({ companyId: user.companyId, clinicId: user.clinicId }, def, { limit: 100000 });
+  const { count } = await evaluateSegment({ companyId: user.companyId, clinicId: user.clinicId }, def, { limit: SEGMENT_MAX });
   return { count, empty: false };
 }
 

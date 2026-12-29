@@ -141,21 +141,36 @@ export default async function SchedulesPage({ searchParams }: { searchParams: Pr
         {exportsList.length === 0 ? (
           <p className="text-sm text-faint">Nenhuma exportação registrada ainda. Ao exportar um relatório, ele aparece aqui.</p>
         ) : (
-          <div className="card overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-faint"><th className="p-3 font-medium">Exportação</th><th className="p-3 font-medium">Por</th><th className="p-3 font-medium">Quando</th><th className="p-3 text-right font-medium">Status</th></tr></thead>
-              <tbody className="stagger">
-                {exportsList.map((e) => (
-                  <tr key={e.id} className="border-t border-line">
-                    <td className="p-3">{e.targetLabel ?? e.detail}{e.action === "clinical.report.export" && <span className="badge badge-warn ml-2">clínico</span>}</td>
-                    <td className="p-3 text-muted">{e.actorName}</td>
-                    <td className="p-3 text-muted">{fmtDateTime(e.createdAt)}</td>
-                    <td className="p-3 text-right"><span className="badge badge-success">Concluída</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            {/* Mobile: cartões (a tabela rolaria na horizontal). */}
+            <ul className="stagger space-y-2 md:hidden" data-export-cards>
+              {exportsList.map((e) => (
+                <li key={e.id} className="card card-pad">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 text-sm font-medium text-ink">{e.targetLabel ?? e.detail}{e.action === "clinical.report.export" && <span className="badge badge-warn ml-2">clínico</span>}</span>
+                    <span className="badge badge-success shrink-0">Concluída</span>
+                  </div>
+                  <p className="mt-1 text-xs text-muted">{e.actorName} · {fmtDateTime(e.createdAt)}</p>
+                </li>
+              ))}
+            </ul>
+            {/* Desktop: tabela. */}
+            <div className="card hidden overflow-x-auto md:block">
+              <table className="w-full text-sm">
+                <thead><tr className="text-left text-xs text-faint"><th className="p-3 font-medium">Exportação</th><th className="p-3 font-medium">Por</th><th className="p-3 font-medium">Quando</th><th className="p-3 text-right font-medium">Status</th></tr></thead>
+                <tbody className="stagger">
+                  {exportsList.map((e) => (
+                    <tr key={e.id} className="border-t border-line">
+                      <td className="p-3">{e.targetLabel ?? e.detail}{e.action === "clinical.report.export" && <span className="badge badge-warn ml-2">clínico</span>}</td>
+                      <td className="p-3 text-muted">{e.actorName}</td>
+                      <td className="p-3 text-muted">{fmtDateTime(e.createdAt)}</td>
+                      <td className="p-3 text-right"><span className="badge badge-success">Concluída</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
         <p className="mt-2 text-xs text-faint">As exportações ficam registradas na auditoria. A exportação de dados clínicos é um acesso à parte e aparece marcada.</p>
       </section>

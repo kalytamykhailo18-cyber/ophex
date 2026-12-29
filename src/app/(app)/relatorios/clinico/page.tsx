@@ -181,7 +181,7 @@ export default async function ClinicalReportPage({ searchParams }: { searchParam
 
       <p className="mb-4 text-xs text-faint">
         {rangeLabel(range)} · fuso de Brasília · só contagens e taxas; nenhum texto clínico aparece aqui.
-        {!clinical && <span className="ml-1 rounded bg-zinc-100 px-1.5 py-0.5 text-zinc-700">células pequenas aparecem como &lt; {MIN_CELL} para proteger a identificação do paciente</span>}
+        {!clinical && <span className="ml-1 rounded bg-surface-2 px-1.5 py-0.5 text-muted">células pequenas aparecem como &lt; {MIN_CELL} para proteger a identificação do paciente</span>}
         {partial && <span className="ml-1 rounded badge badge-warn">período em curso (parcial)</span>}
       </p>
 

@@ -233,7 +233,7 @@ export function RuleDeleteButton({ id, conflicts }: { id: string; conflicts: num
     return (
       <form action={deleteAvailabilityRule} className="inline">
         <input type="hidden" name="id" value={id} />
-        <SubmitButton aria-label="Remover janela" className="text-faint hover:text-danger">×</SubmitButton>
+        <SubmitButton aria-label="Remover janela" pendingLabel="" className="text-faint hover:text-danger">×</SubmitButton>
       </form>
     );
   }

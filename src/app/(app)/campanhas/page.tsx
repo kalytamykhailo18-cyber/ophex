@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { segments, tags, patients, customFields, campaigns } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
 import { stageLabel, type Stage } from "@/lib/stages";
-import { sanitizeDef } from "@/lib/segments";
+import { sanitizeDef, SEGMENT_MAX } from "@/lib/segments";
 import { evaluateSegment } from "@/lib/segments-server";
 import { deleteSegment } from "@/lib/actions/segments";
 import PageHeader from "@/components/PageHeader";
@@ -42,11 +42,15 @@ export default async function CampanhasPage({ searchParams }: { searchParams: Pr
     .from(segments)
     .where(eq(segments.companyId, user.companyId))
     .orderBy(desc(segments.createdAt));
-  const counts = new Map<string, number>();
-  for (const s of saved) {
-    const { count } = await evaluateSegment({ companyId: user.companyId, clinicId: user.clinicId }, s.definition, { limit: 100000 });
-    counts.set(s.id, count);
-  }
+  // Contagem ao vivo de cada público em paralelo: eram awaits sequenciais (N+1),
+  // então a latência da página crescia linearmente com o nº de públicos salvos.
+  const countPairs = await Promise.all(
+    saved.map(async (s) => {
+      const { count } = await evaluateSegment({ companyId: user.companyId, clinicId: user.clinicId }, s.definition, { limit: SEGMENT_MAX });
+      return [s.id, count] as const;
+    }),
+  );
+  const counts = new Map<string, number>(countPairs);
 
   const campaignRows = await db
     .select({ id: campaigns.id, name: campaigns.name, channel: campaigns.channel, status: campaigns.status, createdAt: campaigns.createdAt })
@@ -87,6 +91,9 @@ export default async function CampanhasPage({ searchParams }: { searchParams: Pr
               </Link>
             ))}
           </div>
+          {campaignRows.length === 50 ? (
+            <p className="pt-1.5 text-xs text-faint" data-campaigns-capped>Mostrando as 50 campanhas mais recentes. As demais seguem registradas nos relatórios.</p>
+          ) : null}
         </div>
       ) : null}
 
@@ -110,7 +117,7 @@ export default async function CampanhasPage({ searchParams }: { searchParams: Pr
       ) : (
         <div className="stagger-cards space-y-2">
           {saved.map((s) => (
-            <div key={s.id} className="card card-pad">
+            <div key={s.id} className={`card card-pad ${editing?.id === s.id ? "ring-2 ring-brand ring-offset-1 ring-offset-canvas" : ""}`} data-segment-editing={editing?.id === s.id ? "1" : undefined}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -120,13 +127,13 @@ export default async function CampanhasPage({ searchParams }: { searchParams: Pr
                   {s.description ? <p className="mt-1 text-sm text-muted">{s.description}</p> : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <Link href={`/campanhas?edit=${s.id}`} className="btn btn-sm btn-outline">Editar</Link>
+                  <Link href={`/campanhas?edit=${s.id}`} aria-current={editing?.id === s.id ? "true" : undefined} className={`btn btn-sm ${editing?.id === s.id ? "btn-primary" : "btn-outline"}`}>{editing?.id === s.id ? "Editando" : "Editar"}</Link>
                   <Link href={`/campanhas/nova?segment=${s.id}`} className="btn btn-sm btn-outline">Criar campanha</Link>
                   <ConfirmSubmitButton
                     action={deleteSegment}
                     fields={{ id: s.id }}
                     triggerLabel="Excluir"
-                    triggerClassName="btn btn-sm btn-ghost text-danger"
+                    triggerClassName="btn btn-sm btn-danger-ghost"
                     title="Excluir este segmento?"
                     description={<>O segmento <strong>{s.name}</strong> será removido. As campanhas já enviadas não são afetadas. Esta ação não pode ser desfeita.</>}
                     confirmLabel="Excluir segmento"

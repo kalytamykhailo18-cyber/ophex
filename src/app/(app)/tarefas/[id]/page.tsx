@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
-import { tasks, taskChecklist, taskComments, taskActivity, taskWatchers, users, patients } from "@/db/schema";
+import { tasks, taskChecklist, taskComments, taskActivity, taskWatchers, teamMembers, users, patients } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import {
   updateTask,
@@ -38,6 +38,7 @@ import PageHeader from "@/components/PageHeader";
 import ConfirmFormButton from "@/components/ui/ConfirmFormButton";
 import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import ChecklistToggleButton from "@/components/tarefas/ChecklistToggleButton";
 import { IconCheck, IconClock, IconX } from "@/components/icons";
 
 export const metadata = { title: "Tarefa" };
@@ -86,7 +87,21 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
   // criador ou observador. Fora disso, a tarefa não é exibida.
   const watchRows = await db.select({ userId: taskWatchers.userId }).from(taskWatchers).where(eq(taskWatchers.taskId, id));
   const watcherIds = new Set(watchRows.map((w) => w.userId));
-  const visible = manage || t.assigneeId === user.id || t.createdBy === user.id || watcherIds.has(user.id);
+  // Tarefa atribuída a uma EQUIPE do usuário também é "dele" — mesma regra da
+  // lista (tarefas/page.tsx: tasks.assignedTeamId ∈ equipes do usuário conta como
+  // "Minhas"). Sem isto, um membro (não-gestão) via a tarefa da equipe na lista,
+  // clicava e caía em /sem-permissao — a tarefa sumia ao abrir. Consulta só quando
+  // a tarefa tem equipe, checando apenas essa equipe (barata).
+  let inMyTeam = false;
+  if (t.assignedTeamId) {
+    const mt = await db
+      .select({ teamId: teamMembers.teamId })
+      .from(teamMembers)
+      .where(and(eq(teamMembers.companyId, user.companyId), eq(teamMembers.userId, user.id), eq(teamMembers.teamId, t.assignedTeamId)))
+      .limit(1);
+    inMyTeam = mt.length > 0;
+  }
+  const visible = manage || t.assigneeId === user.id || t.createdBy === user.id || watcherIds.has(user.id) || inMyTeam;
   if (!visible) redirect("/sem-permissao");
 
   const [checklist, comments, activity, watchers, teammates] = await Promise.all([
@@ -200,12 +215,12 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
               <ul className="space-y-1">
                 {checklist.map((c) => (
                   <li key={c.id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-2">
-                    <form action={toggleChecklistItem} className="flex items-center gap-2">
+                    <form action={toggleChecklistItem} className="min-w-0 flex-1">
                       <input type="hidden" name="itemId" value={c.id} />
-                      <button className={`flex h-5 w-5 items-center justify-center rounded border transition-colors ${c.done ? "border-brand bg-brand text-white" : "border-line-strong hover:border-brand"}`} aria-label="Alternar item">
-                        {c.done ? <IconCheck className="h-3 w-3" /> : null}
-                      </button>
-                      <span className={c.done ? "text-sm text-faint line-through" : "text-sm text-ink"}>{c.label}</span>
+                      {/* Toda a linha do item é clicável (não só o quadradinho de
+                          5px): clicar o texto marca/desmarca, que é o esperado num
+                          checklist e dá um alvo de toque bem maior. */}
+                      <ChecklistToggleButton done={c.done} label={c.label} />
                     </form>
                     <form action={deleteChecklistItem}><input type="hidden" name="itemId" value={c.id} /><SubmitButton className="rounded text-muted transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger" pendingLabel="" aria-label="Remover item"><IconX className="h-4 w-4" /></SubmitButton></form>
                   </li>
@@ -304,7 +319,7 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
             {row.contactName ? (
               <Link href={`/pacientes/${t.linkContactId}`} className="link text-sm">{row.contactName}</Link>
             ) : t.linkAppointmentId ? (
-              <span className="text-sm text-muted">Uma consulta da agenda</span>
+              <Link href={`/agenda/${t.linkAppointmentId}`} className="link text-sm">Uma consulta da agenda</Link>
             ) : t.linkPaymentId ? (
               <Link href={`/financeiro/${t.linkPaymentId}`} className="link text-sm">Uma cobrança</Link>
             ) : (
@@ -332,6 +347,9 @@ export default async function TarefaDetailPage({ params }: { params: Promise<{ i
                   <span className="text-faint">{a.actorName} · {fmtDateTime(a.createdAt)}</span>
                 </li>
               ))}
+              {activity.length === 50 ? (
+                <li className="pt-1 text-[11px] text-faint" data-activity-capped>Mostrando as 50 atividades mais recentes.</li>
+              ) : null}
             </ul>
           </div>
 

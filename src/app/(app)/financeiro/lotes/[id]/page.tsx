@@ -97,7 +97,7 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
                   <td className="px-2 py-2 text-ink">{brl(g.totalCents)}</td>
                   <td className="px-2 py-2">
                     {canSettle ? (
-                      <input name={`paid_${g.id}`} type="number" min={0} step="0.01" defaultValue={(g.totalCents / 100).toFixed(2)} className="input input-sm w-28" data-batch-guide-paid data-billed={g.totalCents} />
+                      <input name={`paid_${g.id}`} type="number" min={0} step="0.01" defaultValue={(g.totalCents / 100).toFixed(2)} aria-label={`Valor pago da guia ${g.number}`} className="input input-sm w-28" data-batch-guide-paid data-billed={g.totalCents} />
                     ) : (
                       <span className="text-ink" data-batch-guide-paid-value>{g.settledCents == null ? "—" : brl(g.settledCents)}</span>
                     )}

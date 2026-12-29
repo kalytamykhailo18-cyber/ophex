@@ -18,6 +18,7 @@ import {
 import { deleteTimeBlock, deleteHoliday, deleteRoom } from "@/lib/actions/availability";
 import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import { FilterSubmit } from "@/components/ui/FilterSubmit";
 
 export const metadata = { title: "Disponibilidade" };
 
@@ -156,7 +157,7 @@ export default async function DisponibilidadePage({
           <label htmlFor="date" className="label">Pré-visualizar a partir de</label>
           <input id="date" name="date" type="date" defaultValue={toISODate(previewDate)} className="input" />
         </div>
-        <button type="submit" className="btn btn-outline">Ver</button>
+        <FilterSubmit className="btn btn-outline" pendingLabel="Carregando...">Ver</FilterSubmit>
         {clinicRow ? <span className="pb-2 text-xs text-faint">Clínica: {clinicRow.name}</span> : null}
       </form>
 
@@ -275,10 +276,21 @@ export default async function DisponibilidadePage({
                 {futureHolidays.map((h) => (
                   <li key={h.id} className="flex items-center justify-between gap-3 rounded-lg bg-surface-2 px-3 py-2">
                     <span className="text-sm text-ink">{h.date.split("-").reverse().join("/")} · {h.name}</span>
-                    <form action={deleteHoliday} className="inline">
-                      <input type="hidden" name="id" value={h.id} />
-                      <SubmitButton aria-label="Remover feriado" className="rounded px-1 leading-none text-faint transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger" pendingLabel="×">×</SubmitButton>
-                    </form>
+                    <ConfirmSubmitButton
+                      action={deleteHoliday}
+                      fields={{ id: h.id }}
+                      triggerLabel="×"
+                      triggerClassName="rounded px-1 leading-none text-faint transition-colors hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger"
+                      triggerProps={{ "aria-label": `Remover feriado ${h.name}` }}
+                      title="Remover este feriado?"
+                      description={
+                        <>
+                          O feriado <strong>{h.date.split("-").reverse().join("/")} · {h.name}</strong> será removido e essa data volta a aceitar agendamento online.
+                        </>
+                      }
+                      confirmLabel="Remover feriado"
+                      successMessage="Feriado removido."
+                    />
                   </li>
                 ))}
               </ul>

@@ -7,6 +7,7 @@ import { subscriptions } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { PLANS } from "@/lib/billing";
+import { okResult, type FormResult } from "@/lib/form-result";
 
 const AI = "ai.view" as const;
 
@@ -14,7 +15,7 @@ const AI = "ai.view" as const;
 // IA do plano o painel passa a avisar que o consumo está se aproximando do teto.
 // Aceita 1..100. Se a empresa ainda não tem assinatura, cria uma em teste do
 // plano Profissional (coerente com /assinatura) antes de gravar o limiar.
-export async function setAiAlertThreshold(formData: FormData): Promise<void> {
+export async function setAiAlertThreshold(_prev: FormResult, formData: FormData): Promise<FormResult> {
   const user = await requireUser();
   await assertCap(user, AI);
 
@@ -41,7 +42,7 @@ export async function setAiAlertThreshold(formData: FormData): Promise<void> {
   } else {
     if (existing[0].threshold === threshold) {
       revalidatePath("/ia/uso");
-      return;
+      return okResult(`Alerta mantido em ${threshold}% do limite.`);
     }
     await db
       .update(subscriptions)
@@ -60,4 +61,5 @@ export async function setAiAlertThreshold(formData: FormData): Promise<void> {
   );
 
   revalidatePath("/ia/uso");
+  return okResult(`Alerta ajustado para ${threshold}% do limite de IA.`);
 }

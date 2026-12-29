@@ -6,6 +6,7 @@ import { Spinner } from "@/components/ui/SubmitButton";
 
 const STATUS = [
   { value: "all", label: "Todos os status" },
+  { value: "open", label: "A receber (em aberto)" },
   { value: "pending", label: "Pendentes" },
   { value: "overdue", label: "Vencidas" },
   { value: "paid", label: "Pagas" },

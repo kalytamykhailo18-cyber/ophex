@@ -30,7 +30,7 @@ export default async function OdontogramaPage({
   if (!canViewClinical) redirect("/sem-permissao");
   const canAuthor = user.role === "doctor";
   const { id } = await params;
-  const { tooth: toothP, err } = await searchParams;
+  const { tooth: toothP, err, ok } = await searchParams;
 
   const patRows = await db
     .select({ id: patients.id, name: patients.name })
@@ -86,6 +86,7 @@ export default async function OdontogramaPage({
       <PageHeader backHref={`/pacientes/${id}/prontuario`} backLabel="Voltar ao prontuário" title="Odontograma" subtitle={patient.name} />
 
       {errMsg ? <p className="anim-field mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
+      {ok === "1" ? <p className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-sm text-success" data-dental-ok>Lançamento registrado.</p> : null}
 
       {/* Legenda */}
       <div className="card card-pad mb-4">
@@ -121,7 +122,7 @@ export default async function OdontogramaPage({
               <input type="hidden" name="patientId" value={id} />
               <input type="hidden" name="tooth" value={selected} />
               <label className="block text-xs">Condição
-                <select name="condition" className="select select-sm w-full" data-dental-condition defaultValue="">
+                <select name="condition" required className="select select-sm w-full" data-dental-condition defaultValue="">
                   <option value="" disabled>Escolha</option>
                   {CONDITION_ORDER.map((c) => <option key={c} value={c}>{conditionLabel[c]}</option>)}
                 </select>

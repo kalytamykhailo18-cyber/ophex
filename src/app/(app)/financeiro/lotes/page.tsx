@@ -65,7 +65,7 @@ export default async function LotesPage({ searchParams }: { searchParams: Promis
         <Link href="/financeiro/guias" className="btn btn-outline">Ver guias</Link>
       </PageHeader>
 
-      {errMsg ? <p className="mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
+      {errMsg ? <p className="anim-field mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
 
       {isManagement ? (
         <div className="card card-pad mb-5" data-batch-produce>
@@ -75,7 +75,7 @@ export default async function LotesPage({ searchParams }: { searchParams: Promis
           ) : (
             <form action={createBatch} className="flex flex-wrap items-end gap-3" data-batch-produce-form>
               <label className="block text-xs">Operadora
-                <select name="insurerId" className="select select-sm w-64" data-batch-insurer defaultValue="">
+                <select name="insurerId" required className="select select-sm w-64" data-batch-insurer defaultValue="">
                   <option value="" disabled>Escolha a operadora</option>
                   {ready.map((r) => (
                     <option key={r.insurerId} value={r.insurerId ?? ""}>{r.insurerName} — {Number(r.n)} guia(s) · {brl(Number(r.total))}</option>
@@ -96,7 +96,31 @@ export default async function LotesPage({ searchParams }: { searchParams: Promis
       {rows.length === 0 ? (
         <div className="card card-pad text-sm text-muted">Nenhum lote ainda.</div>
       ) : (
-        <div className="card overflow-x-auto">
+        <>
+        {/* Celular: cada lote vira um cartão (tabelas→cartões), sem rolar de lado. */}
+        <div className="md:hidden">
+          <ul className="stagger-cards space-y-2" data-batches-cards>
+            {rows.map((r) => (
+              <li key={r.id} className="card card-pad" data-batch-row data-batch-status={r.status}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <Link href={`/financeiro/lotes/${r.id}`} className="link font-semibold">{r.number}</Link>
+                    <div className="truncate text-xs text-faint">{r.insurerName ?? "—"} · {r.guideCount} guia(s)</div>
+                  </div>
+                  <span className={`badge shrink-0 ${statusBadge[r.status] ?? "badge-muted"}`}><span className="dot" /> {statusLabel[r.status] ?? r.status}</span>
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-muted">Faturado <span className="font-semibold text-ink">{brl(r.totalCents)}</span></span>
+                  {r.status === "settled" ? (
+                    <span className="text-muted">Pago <span className="font-semibold text-ink">{brl(r.settledCents)}</span>{r.settledCents < r.totalCents ? <span className="ml-1 badge badge-danger text-[10px]" data-batch-glosa>glosa {brl(r.totalCents - r.settledCents)}</span> : null}</span>
+                  ) : null}
+                </div>
+                <Link href={`/financeiro/lotes/${r.id}`} className="btn btn-sm btn-outline mt-3 w-full">Abrir <IconArrowRight className="h-4 w-4" /></Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="card hidden overflow-x-auto md:block">
           <table className="w-full text-sm" data-batches-table>
             <thead>
               <tr className="border-b border-line text-left text-xs text-faint">
@@ -135,6 +159,7 @@ export default async function LotesPage({ searchParams }: { searchParams: Promis
             </tbody>
           </table>
         </div>
+        </>
       )}
       {pageCount > 1 ? (
         <nav className="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="Paginação de lotes" data-batches-pagination>

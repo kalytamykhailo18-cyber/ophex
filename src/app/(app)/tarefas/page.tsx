@@ -84,14 +84,23 @@ export default async function TarefasPage({
     .where(and(eq(teamMembers.companyId, user.companyId), eq(teamMembers.userId, user.id)));
   const myTeamIds = myTeamRows.map((t) => t.teamId);
 
-  const conds: SQL[] = [tenantFilter(user, tasks.companyId, tasks.clinicId)];
+  // baseConds = escopo da visão (tenant + my/team), SEM o filtro de status; é o que
+  // a contagem de atrasadas usa para não depender do chip selecionado (ver abaixo).
+  const baseConds: SQL[] = [tenantFilter(user, tasks.companyId, tasks.clinicId)];
   if (view === "my") {
     const mine = myTeamIds.length
       ? or(eq(tasks.assigneeId, user.id), inArray(tasks.assignedTeamId, myTeamIds))!
       : eq(tasks.assigneeId, user.id);
-    conds.push(mine);
+    baseConds.push(mine);
   }
-  if (status === "open") conds.push(inArray(tasks.status, ["todo", "doing"]));
+  const conds: SQL[] = [...baseConds];
+  // No quadro, as COLUNAS já são a separação por status (A fazer / Em andamento /
+  // Concluídas); aplicar o filtro de status aqui esvaziaria colunas de forma
+  // confusa (ex.: filtro "Em aberto" deixaria "Concluídas" sempre vazia). Então
+  // o chip de status só filtra a consulta na visão em lista.
+  if (layout === "board") {
+    // sem filtro de status: o quadro carrega todas as colunas
+  } else if (status === "open") conds.push(inArray(tasks.status, ["todo", "doing"]));
   else if (status === "todo") conds.push(eq(tasks.status, "todo"));
   else if (status === "doing") conds.push(eq(tasks.status, "doing"));
   else if (status === "done") conds.push(eq(tasks.status, "done"));
@@ -163,7 +172,20 @@ export default async function TarefasPage({
     return ad - bd;
   });
 
-  const overdueCount = rows.filter(effectiveOverdue).length;
+  // Selo "Atrasadas" do chip: precisa ser independente do filtro de status atual.
+  // Antes contava sobre `rows` (já recortado pelo chip), então em "Concluídas" o
+  // selo zerava e em "A fazer"/"Em andamento" subcontava (perdia as atrasadas do
+  // outro status) — mentindo sobre quantas atrasadas existem. Conta sobre o escopo
+  // da visão (my/team), com o MESMO predicado dia-em-SP + adiamento da renderização.
+  // Só no layout em lista (no quadro os chips ficam ocultos, então nem é exibido).
+  let overdueCount = 0;
+  if (layout !== "board") {
+    const openForOverdue = await db
+      .select({ status: tasks.status, dueAt: tasks.dueAt, snoozedUntil: tasks.snoozedUntil })
+      .from(tasks)
+      .where(and(...baseConds, inArray(tasks.status, ["todo", "doing"])));
+    overdueCount = openForOverdue.filter((r) => isOverdue(r.status, r.dueAt, now) && !isSnoozed(r.snoozedUntil, now)).length;
+  }
 
   // Paginação só da visão em lista (o quadro precisa de todas as linhas por coluna).
   const PAGE_SIZE = 25;
@@ -199,7 +221,7 @@ export default async function TarefasPage({
     <div className="stagger">
       <PageHeader Icon={IconCheck} iconColor="#059669" title="Tarefas" subtitle="A rede de segurança do trabalho da clínica: nada combinado se perde, nada vence em silêncio.">
         <Link href={qs({ layout: layout === "board" ? "list" : "board" })} className="btn btn-outline">
-          {layout === "board" ? "Ver em lista" : "Ver em quadro"}
+          {layout === "board" ? "Ver em lista" : "Ver em quadro"}<LinkPending />
         </Link>
       </PageHeader>
 
@@ -224,7 +246,9 @@ export default async function TarefasPage({
       ) : (
         <div className="mb-3"><span className="badge badge-muted">{TASK_VIEW_LABEL.my}</span></div>
       )}
-      {/* Filtros de status (chips): papel diferente das abas de visão acima. */}
+      {/* Filtros de status (chips): papel diferente das abas de visão acima.
+          Ocultos no quadro, onde as colunas já representam os status. */}
+      {layout === "board" ? null : (
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {STATUS_FILTERS.map((f) => (
           <Link
@@ -239,13 +263,35 @@ export default async function TarefasPage({
           </Link>
         ))}
       </div>
+      )}
 
       {rows.length === 0 ? (
-        <div className="empty">
-          <IconCheck className="mx-auto h-8 w-8 text-faint" />
-          <p className="mt-2 text-sm font-medium text-ink">Nenhuma tarefa por aqui</p>
-          <p className="text-xs text-faint">Use o campo acima para criar a primeira. Tarefas também nascem de automações e de eventos clínicos.</p>
-        </div>
+        // Vazio ciente de filtro (como pacientes/financeiro/funil): um filtro
+        // não-padrão zerado não pode dizer "nenhuma tarefa, crie a primeira" (o
+        // usuário pode ter muitas, só nenhuma neste recorte) nem virar beco sem
+        // saída. "team" só filtra em gestão; no quadro o status é ignorado (as
+        // colunas são o status), então só conta como filtro na lista.
+        (() => {
+          const filtered = view === "team" || (layout === "list" && status !== "open");
+          const clearHref = layout === "board" ? "/tarefas?layout=board" : "/tarefas";
+          return (
+            <div className="empty">
+              <IconCheck className="mx-auto h-8 w-8 text-faint" />
+              {filtered ? (
+                <>
+                  <p className="mt-2 text-sm font-medium text-ink">Nenhuma tarefa neste filtro</p>
+                  <p className="text-xs text-faint">Nenhuma tarefa corresponde ao recorte atual. Ajuste os filtros acima ou volte à visão padrão.</p>
+                  <Link href={clearHref} className="btn btn-sm btn-outline mt-3" data-tasks-clear>Limpar filtros<LinkPending /></Link>
+                </>
+              ) : (
+                <>
+                  <p className="mt-2 text-sm font-medium text-ink">Nenhuma tarefa por aqui</p>
+                  <p className="text-xs text-faint">Use o campo acima para criar a primeira. Tarefas também nascem de automações e de eventos clínicos.</p>
+                </>
+              )}
+            </div>
+          );
+        })()
       ) : layout === "board" ? (
         <Board rows={sorted} checklist={checklist} comments={comments} now={now} />
       ) : (

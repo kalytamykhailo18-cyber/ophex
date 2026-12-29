@@ -128,7 +128,14 @@ export default async function ExecucoesPage({ searchParams }: { searchParams: Pr
       {/* Lista */}
       <div className="stagger-cards mt-4 space-y-2">
         {runs.length === 0 ? (
-          <div className="card p-8 text-center text-sm text-faint">Nenhuma execução neste filtro.</div>
+          <div className="card p-8 text-center" data-runs-empty>
+            <p className="text-sm text-faint">
+              {autoId || isRunStatus(statusP) || since ? "Nenhuma execução corresponde a estes filtros." : "Nenhuma execução registrada ainda."}
+            </p>
+            {autoId || isRunStatus(statusP) || since ? (
+              <Link href="/automacoes/execucoes" className="btn btn-sm btn-outline mt-3" data-runs-clear>Limpar filtros</Link>
+            ) : null}
+          </div>
         ) : (
           runs.map((r) => (
             <Link key={r.id} href={`/automacoes/execucoes/${r.id}`} className="card card-hover flex items-center justify-between gap-3 p-3">

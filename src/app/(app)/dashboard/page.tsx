@@ -3,7 +3,7 @@ import { and, count, eq, gte, lt, asc, sql, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, patients, payments, tasks, clinics } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
-import { setAppointmentStatus } from "@/lib/actions/appointments";
+import { setAppointmentStatusForm } from "@/lib/actions/appointments";
 import {
   apptStatusLabel,
   apptStatusBadge,
@@ -85,6 +85,8 @@ function initials(name: string) {
 // em UTC para mostrar a hora de parede SP crua, robusto ao fuso do servidor (mesma
 // convenção da agenda/lembretes; sem isto só acerta porque o processo roda em UTC).
 const hhmm = (d: Date) => d.toLocaleTimeString("pt-BR", { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
+
+export const metadata = { title: "Início" };
 
 export default async function DashboardPage() {
   const user = await requireUser();
@@ -294,20 +296,20 @@ function TodayAgenda({ todayList, nextId, multiUnit }: { todayList: { id: string
                   <span className="avatar shrink-0">{initials(a.patientName)}</span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-semibold text-brand underline decoration-brand/25 decoration-1 underline-offset-2 transition-colors group-hover:decoration-brand">{a.patientName}</span>
+                      <span className="truncate text-sm font-semibold text-brand underline decoration-brand/25 decoration-1 underline-offset-2 transition-colors group-hover:decoration-brand" title={a.patientName}>{a.patientName}</span>
                       {isNext ? <span className="shrink-0 rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">Agora</span> : null}
                     </div>
                     <div className="flex items-center gap-1.5 truncate text-xs text-muted">
                       {multiUnit && a.clinicName ? (
                         <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-faint" data-unit-chip>{a.clinicName}</span>
                       ) : null}
-                      <span className="truncate">{a.reason?.trim() || "Consulta"}</span>
+                      <span className="truncate" title={a.reason?.trim() || "Consulta"}>{a.reason?.trim() || "Consulta"}</span>
                     </div>
                   </div>
                 </Link>
                 <div className="flex shrink-0 items-center gap-2">
                   <QuickAction status={a.status} id={a.id} />
-                  <span className={`badge ${apptStatusBadge[a.status]} hidden sm:inline-flex`}><span className="dot" /> {apptStatusLabel[a.status]}</span>
+                  <span className={`badge ${apptStatusBadge[a.status]} inline-flex`} title={apptStatusLabel[a.status]}><span className="dot" /> <span className="hidden sm:inline">{apptStatusLabel[a.status]}</span></span>
                 </div>
               </li>
             );
@@ -367,7 +369,7 @@ function ClinicalAlertsTile({ count, critical }: { count: number; critical: numb
         </span>
       </span>
       <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-brand">
-        Ver alertas <span className="transition-transform duration-150 group-hover:translate-x-0.5">→</span>
+        Ver alertas <span aria-hidden className="transition-transform duration-150 group-hover:translate-x-0.5">→</span>
       </span>
     </Link>
   );
@@ -384,7 +386,7 @@ function QuickAction({ status, id }: { status: ApptStatus; id: string }) {
         : null;
   if (!next) return null;
   return (
-    <form action={setAppointmentStatus}>
+    <form action={setAppointmentStatusForm}>
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="status" value={next.status} />
       <SubmitButton className="btn btn-sm btn-outline" pendingLabel={next.label}>

@@ -98,7 +98,7 @@ export default function ConfirmReasonButton({
           aria-invalid={err || undefined}
           autoFocus
         />
-        {err ? <p className="mt-0.5 text-[11px] text-danger">Informe o motivo para continuar.</p> : null}
+        {err ? <p className="anim-field mt-0.5 text-[11px] text-danger">Informe o motivo para continuar.</p> : null}
       </ConfirmDialog>
     </>
   );

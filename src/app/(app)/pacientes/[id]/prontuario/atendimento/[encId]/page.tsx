@@ -187,7 +187,7 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
               {isAuthor && enc.status === "draft" ? (
                 <form action={removeDiagnosis}>
                   <input type="hidden" name="dxId" value={d.id} />
-                  <SubmitButton className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></SubmitButton>
+                  <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="" title="Remover" aria-label="Remover diagnóstico"><IconX className="h-4 w-4" /></SubmitButton>
                 </form>
               ) : null}
             </li>

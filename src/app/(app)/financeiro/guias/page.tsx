@@ -108,7 +108,29 @@ export default async function GuiasPage({ searchParams }: { searchParams: Promis
           )}
         </div>
       ) : (
-        <div className="card overflow-x-auto">
+        <>
+        {/* Celular: cada guia vira um cartão (tabelas→cartões), sem rolar de lado. */}
+        <div className="md:hidden">
+          <ul className="stagger-cards space-y-2" data-guides-cards>
+            {rows.map((r) => (
+              <li key={r.id} className="card card-pad" data-guide-row data-guide-status={r.status}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <Link href={`/financeiro/guias/${r.id}`} className="link font-semibold">{r.number}</Link>
+                    <div className="truncate text-xs text-faint">{r.patientName ?? "—"}</div>
+                  </div>
+                  <span className={`badge shrink-0 ${statusBadge[r.status] ?? "badge-muted"}`}><span className="dot" /> {statusLabel[r.status] ?? r.status}</span>
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                  <span className="min-w-0 truncate text-muted">{[r.insurerName, r.planName].filter(Boolean).join(" · ") || "—"} · {typeLabel[r.guideType] ?? r.guideType}</span>
+                  <span className="shrink-0 font-semibold text-ink">{brl(r.totalCents)}</span>
+                </div>
+                <Link href={`/financeiro/guias/${r.id}`} className="btn btn-sm btn-outline mt-3 w-full">Abrir <IconArrowRight className="h-4 w-4" /></Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="card hidden overflow-x-auto md:block">
           <table className="w-full text-sm" data-guides-table>
             <thead>
               <tr className="border-b border-line text-left text-xs text-faint">
@@ -138,6 +160,7 @@ export default async function GuiasPage({ searchParams }: { searchParams: Promis
             </tbody>
           </table>
         </div>
+        </>
       )}
       {pageCount > 1 ? (
         <nav className="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="Paginação de guias" data-guides-pagination>

@@ -223,6 +223,45 @@ export async function removeVital(formData: FormData): Promise<void> {
   revalidateTemplates(tpl.id);
 }
 
+// Reordena uma seção/sinal vital (↑/↓). A ordem define como o prontuário monta o
+// registro, então a recepção/médico precisa poder corrigi-la sem apagar e recriar
+// (mesma afordância de campos/moveField). Troca com o vizinho, resolvendo o índice
+// contra o array FRESCO sob a trava — um swap por índice lido fora da transação
+// embaralharia o array errado se outra edição mexesse nele nesse meio-tempo.
+export async function moveSection(formData: FormData): Promise<void> {
+  const user = await requireConfig();
+  const tpl = await loadTemplate(user, String(formData.get("id") ?? ""));
+  if (!tpl) return;
+  const idx = Number(formData.get("index") ?? -1);
+  const dir = String(formData.get("dir") ?? "");
+  if (idx < 0 || (dir !== "up" && dir !== "down")) return;
+  await mutateTemplate(user.companyId, tpl.id, (row) => {
+    const j = dir === "up" ? idx - 1 : idx + 1;
+    if (idx >= row.sections.length || j < 0 || j >= row.sections.length) return null;
+    const next = [...row.sections];
+    [next[idx], next[j]] = [next[j], next[idx]];
+    return { sections: next };
+  });
+  revalidateTemplates(tpl.id);
+}
+
+export async function moveVital(formData: FormData): Promise<void> {
+  const user = await requireConfig();
+  const tpl = await loadTemplate(user, String(formData.get("id") ?? ""));
+  if (!tpl) return;
+  const idx = Number(formData.get("index") ?? -1);
+  const dir = String(formData.get("dir") ?? "");
+  if (idx < 0 || (dir !== "up" && dir !== "down")) return;
+  await mutateTemplate(user.companyId, tpl.id, (row) => {
+    const j = dir === "up" ? idx - 1 : idx + 1;
+    if (idx >= row.vitals.length || j < 0 || j >= row.vitals.length) return null;
+    const next = [...row.vitals];
+    [next[idx], next[j]] = [next[j], next[idx]];
+    return { vitals: next };
+  });
+  revalidateTemplates(tpl.id);
+}
+
 export async function duplicateTemplate(formData: FormData): Promise<void> {
   const user = await requireConfig();
   const tpl = await loadTemplate(user, String(formData.get("id") ?? ""));

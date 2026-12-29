@@ -19,7 +19,13 @@ import { PLANS } from "@/lib/billing";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 import { headers } from "next/headers";
 
-export type SignupState = { error?: string } | undefined;
+// Em erro devolvemos também o que a pessoa digitou (menos a senha) para repovoar o
+// formulário: no React 19 o <form action> reseta os campos não controlados ao fim
+// da ação (requestFormReset) — sem devolver os valores, um erro como "e-mail já em
+// uso" apagaria tudo o que foi preenchido. defaultValue passa a refletir o enviado,
+// então o reset restaura em vez de limpar.
+export type SignupValues = { clinicName: string; ownerName: string; email: string };
+export type SignupState = { error?: string; values?: SignupValues } | undefined;
 
 const signupSchema = z.object({
   clinicName: z.string().trim().min(2, "Informe o nome da clínica.").max(80, "Nome muito longo."),
@@ -34,9 +40,16 @@ export async function signupAction(_prev: SignupState, formData: FormData): Prom
   // script criaria contas em massa (lixo no banco, abuso do trial). Limite baixo
   // (criar conta é raro e intencional): 5 tentativas por 10 min por IP, antes de
   // qualquer trabalho. O índice único de e-mail já barra duplicidade de conta.
+  // O que foi digitado (menos a senha), para repovoar o formulário em qualquer erro.
+  const typed: SignupValues = {
+    clinicName: String(formData.get("clinicName") ?? ""),
+    ownerName: String(formData.get("ownerName") ?? ""),
+    email: String(formData.get("email") ?? ""),
+  };
+
   const ip = clientIp(await headers());
   const rl = rateLimit(`signup:${ip}`, 5, 10 * 60_000);
-  if (!rl.ok) return { error: "Muitas tentativas de cadastro. Aguarde alguns minutos e tente novamente." };
+  if (!rl.ok) return { error: "Muitas tentativas de cadastro. Aguarde alguns minutos e tente novamente.", values: typed };
 
   const parsed = signupSchema.safeParse({
     clinicName: formData.get("clinicName"),
@@ -44,7 +57,7 @@ export async function signupAction(_prev: SignupState, formData: FormData): Prom
     email: formData.get("email"),
     password: formData.get("password"),
   });
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos.", values: typed };
 
   const { clinicName, ownerName, email, password } = parsed.data;
   const passwordHash = await hashPassword(password);
@@ -107,7 +120,7 @@ export async function signupAction(_prev: SignupState, formData: FormData): Prom
   } catch {
     // O índice único global de e-mail é o caso esperado; qualquer outra falha
     // também não deixa nada pela metade (a transação desfaz tudo).
-    return { error: "Não foi possível criar a conta. Verifique se este e-mail já está em uso." };
+    return { error: "Não foi possível criar a conta. Verifique se este e-mail já está em uso.", values: typed };
   }
 
   await createSession(ownerId, 0);

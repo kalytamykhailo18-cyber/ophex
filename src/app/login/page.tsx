@@ -5,6 +5,7 @@ import Link from "next/link";
 import { loginAction } from "@/lib/actions/auth";
 import { IconActivity, IconCheck } from "@/components/icons";
 import { Spinner } from "@/components/ui/SubmitButton";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 
 export default function LoginPage() {
   const [state, action, pending] = useActionState(loginAction, undefined);
@@ -68,11 +69,11 @@ export default function LoginPage() {
           <form action={action} className="mt-6 space-y-4">
             <div>
               <label htmlFor="email" className="label">Email</label>
-              <input id="email" name="email" type="email" autoComplete="username" required className="input" placeholder="voce@clinica.com" />
+              <input id="email" name="email" type="email" autoComplete="username" autoFocus required defaultValue={state?.values?.email ?? ""} className="input" placeholder="voce@clinica.com" />
             </div>
             <div>
               <label htmlFor="password" className="label">Senha</label>
-              <input id="password" name="password" type="password" autoComplete="current-password" required className="input" placeholder="••••••••" />
+              <PasswordInput id="password" name="password" autoComplete="current-password" required placeholder="••••••••" />
             </div>
 
             {state?.error ? (

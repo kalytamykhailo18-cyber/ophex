@@ -84,9 +84,12 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
   // Vencida pelo calendário de Brasília (daysOverdue), não pela meia-noite do
   // servidor (UTC): perto da virada do dia em SP a cobrança com vencimento hoje
   // não deve constar como vencida antes da hora.
-  const overdue = c.status === "pending" && c.dueDate != null && daysOverdue(new Date(`${c.dueDate}T00:00:00`)) > 0;
-  const isManagement = user.role === "owner" || user.role === "admin" || user.role === "manager";
   const isOpen = OPEN.has(c.status);
+  // "Vencida" vale para qualquer cobrança AINDA em aberto cujo vencimento passou
+  // (não só "pending"): enviar o link (pending→sent) não deve apagar o atraso. Em
+  // paridade com a lista (INC1023), que marca "Vencida" para todo o conjunto aberto.
+  const overdue = isOpen && c.dueDate != null && daysOverdue(new Date(`${c.dueDate}T00:00:00`)) > 0;
+  const isManagement = user.role === "owner" || user.role === "admin" || user.role === "manager";
   const balanceCents = Math.max(0, c.amountCents - c.amountPaidCents);
 
   // Linha do tempo auditada (spec 9.1): usa o log de eventos quando existe
@@ -109,13 +112,18 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
 
   // Alerta específico do estado atual (spec 9.4: razão + próxima ação, nunca
   // uma falha genérica).
+  // Estado específico primeiro (razão + próxima ação), depois o aviso genérico de
+  // vencimento. A ordem importa: uma cobrança recusada/expirada/em disputa que
+  // também passou do vencimento mostra a mensagem acionável do seu estado, não o
+  // "vencida" genérico. "pending"/"sent"/"awaiting" vencidas caem no aviso de
+  // vencimento (nenhum estado específico se aplica).
   let banner: { tone: string; text: string } | null = null;
-  if (overdue) banner = { tone: "danger", text: "Cobrança vencida. Reenvie o link ou registre o recebimento." };
-  else if (c.status === "failed") banner = { tone: "danger", text: `Cartão recusado: ${c.failureReason ?? "motivo não informado"}. Oriente o paciente a tentar outro método; a reserva segue até expirar.` };
+  if (c.status === "failed") banner = { tone: "danger", text: `Cartão recusado: ${c.failureReason ?? "motivo não informado"}. Oriente o paciente a tentar outro método; a reserva segue até expirar.` };
   else if (c.status === "expired") banner = { tone: "muted", text: "Reserva expirada: o pagamento não foi concluído na janela e o horário foi liberado na agenda." };
   else if (c.status === "in_dispute") banner = { tone: "danger", text: "Disputa/chargeback aberta. A consulta foi sinalizada, não cancelada — a decisão é humana. Verifique o prazo do provedor." };
   else if (c.status === "partially_paid") banner = { tone: "warn", text: `Pagamento parcial. Saldo restante ${brl(balanceCents)}; a consulta segue pendente até a quitação.` };
   else if (c.status === "partially_refunded") banner = { tone: "warn", text: `Estorno parcial. Estornado ${brl(c.amountRefundedCents)} de ${brl(c.amountCents)}.` };
+  else if (overdue) banner = { tone: "danger", text: "Cobrança vencida. Reenvie o link ou registre o recebimento." };
   else if (c.sentResult === "failed" && isOpen) banner = { tone: "warn", text: "A última tentativa de envio do link falhou. Corrija o contato ou use outro canal." };
 
   const bannerClass: Record<string, string> = {
@@ -180,8 +188,8 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                 {/* Enviar o link (canal + resultado de entrega visível). */}
                 <form action={sendChargeLink} className="space-y-2">
                   <input type="hidden" name="id" value={c.id} />
-                  <label className="label">Enviar link de pagamento</label>
-                  <select name="channel" className="select"><option value="whatsapp">WhatsApp</option><option value="email">E-mail</option></select>
+                  <label htmlFor="charge-channel" className="label">Enviar link de pagamento</label>
+                  <select id="charge-channel" name="channel" className="select"><option value="whatsapp">WhatsApp</option><option value="email">E-mail</option></select>
                   <div className="flex gap-2">
                     <SubmitButton className="btn btn-sm btn-outline flex-1" pendingLabel="Enviando...">Enviar link</SubmitButton>
                     <SubmitButton name="simulate" value="fail" className="btn btn-sm btn-ghost" title="Demonstra o tratamento de falha de entrega" pendingLabel="Enviando...">Simular falha</SubmitButton>
@@ -209,15 +217,15 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
                 <form action={recordPartialPayment} className="space-y-2 border-t border-line pt-3">
                   <input type="hidden" name="id" value={c.id} />
                   <label htmlFor="partial-amount" className="label">Pagamento parcial</label>
-                  <input id="partial-amount" name="amount" type="text" inputMode="decimal" placeholder="Ex.: 50,00" className="input" />
+                  <input id="partial-amount" name="amount" type="text" inputMode="decimal" required placeholder="Ex.: 50,00" className="input" />
                   <SubmitButton className="btn btn-sm btn-outline w-full" pendingLabel="Registrando...">Registrar pagamento parcial</SubmitButton>
                 </form>
 
                 {/* Cartão recusado (razão específica). */}
                 <form action={simulateCardDeclined} className="space-y-2 border-t border-line pt-3">
                   <input type="hidden" name="id" value={c.id} />
-                  <label className="label">Simular recusa de cartão</label>
-                  <select name="reason" className="select">
+                  <label htmlFor="decline-reason" className="label">Simular recusa de cartão</label>
+                  <select id="decline-reason" name="reason" className="select">
                     <option value="declined_by_issuer">Recusado pelo emissor</option>
                     <option value="insufficient_funds">Saldo/limite insuficiente</option>
                     <option value="incorrect_data">Dados do cartão incorretos</option>

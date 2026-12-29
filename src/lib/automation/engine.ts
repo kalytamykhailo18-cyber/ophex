@@ -57,7 +57,12 @@ const ACTIVE_APPT_STATUSES = ["scheduled", "confirmed", "pending_payment"] as co
 
 // Preenche o template do lembrete com os dados reais (nunca inventa).
 export function renderTemplate(tpl: string, vars: Record<string, string>): string {
-  return tpl.replace(/\{(\w+)\}/g, (_m, k) => vars[k] ?? `{${k}}`);
+  // Object.hasOwn, não `vars[k] ?? ...`: acesso direto devolve membros herdados de
+  // Object.prototype (vars["toString"]/["constructor"]/["valueOf"] são funções, não
+  // nullish, então escapam do ??) e um marcador {constructor}/{toString} no template
+  // renderizaria o código-fonte da função dentro de uma mensagem enviada ao paciente.
+  // Só chave PRÓPRIA é variável; o resto fica literal para o autor completar.
+  return tpl.replace(/\{(\w+)\}/g, (_m, k) => (Object.hasOwn(vars, k) ? vars[k] : `{${k}}`));
 }
 
 function fmtDate(d: Date): string {

@@ -20,7 +20,7 @@ import ReportPreviewForm from "@/components/relatorios/ReportPreviewForm";
 
 export const metadata = { title: "Construir relatório" };
 
-type SP = { subject?: string; metric?: string; group?: string; filter?: string; range?: string; viz?: string; saved?: string };
+type SP = { subject?: string; metric?: string; group?: string; filter?: string; range?: string; viz?: string; saved?: string; edit?: string };
 
 export default async function NovoRelatorioPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requireUser();
@@ -41,24 +41,37 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
   const caps = user.capabilities;
   const subjects = subjectsFor(caps);
 
-  // Base da configuração: um relatório salvo (se aberto) ou a URL.
+  // Base da configuração e identidade de edição.
+  // - ?saved=<id>: "Abrir" um relatório salvo -> começa da config salva.
+  // - ?edit=<id> + params: continuação da edição desse salvo. A config vem da URL
+  //   (para as mudanças de prévia valerem), mas mantemos a identidade (id/nome/
+  //   visibilidade) para "Salvar alterações" gravar no original. Sem isso, mexer em
+  //   qualquer campo soltava o vínculo (a prévia navegava sem o ?saved) e "Salvar
+  //   alterações" criava um DUPLICADO silencioso em vez de atualizar o aberto.
   let editId: string | null = null;
   let editName = "";
   let editVisibility = "private";
   let base: Partial<SavedReportConfig> = {};
+  const bindIdentity = (saved: NonNullable<Awaited<ReturnType<typeof getSavedReport>>>) => {
+    if (saved.ownerId === user.id) {
+      editId = saved.id;
+      editName = saved.name;
+      editVisibility = saved.visibility;
+    }
+  };
   if (sp.saved) {
     const saved = await getSavedReport(user, sp.saved);
     if (saved) {
       base = saved.config;
-      if (saved.ownerId === user.id) {
-        editId = saved.id;
-        editName = saved.name;
-        editVisibility = saved.visibility;
-      }
+      bindIdentity(saved);
     }
   } else {
     const [ff, fv] = (sp.filter ?? "").includes(":") ? sp.filter!.split(":") : [null, null];
     base = { subject: sp.subject, metric: sp.metric, groupBy: sp.group || null, range: sp.range, viz: sp.viz as "table" | "bar" | undefined, filterField: ff, filterValue: fv };
+    if (sp.edit) {
+      const saved = await getSavedReport(user, sp.edit);
+      if (saved) bindIdentity(saved);
+    }
   }
   // Se nenhum assunto escolhido ainda, usa o primeiro permitido como ponto de partida.
   if (!base.subject && subjects.length) base.subject = subjects[0].key;
@@ -108,6 +121,9 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
           <div className="space-y-4">
             <ReportPreviewForm action="/relatorios/novo" className="card space-y-3 p-4">
               <input type="hidden" name="subject" value={subject.key} />
+              {/* Leva a identidade de edição nas navegações de prévia (ReportPreviewForm
+                  lê os campos do form): editar um salvo continua apontando para ele. */}
+              {editId && <input type="hidden" name="edit" value={editId} />}
               <p className="text-xs text-faint">{subject.hint}</p>
 
               <label className="block text-sm">
@@ -193,7 +209,9 @@ export default async function NovoRelatorioPage({ searchParams }: { searchParams
                     {result.rows.map((r) => (
                       <li key={r.key}>
                         <div className="flex items-center justify-between text-sm"><span>{r.label}</span><span className="tabular-nums font-medium">{fmt(r.value)}</span></div>
-                        <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand" style={{ width: `${maxVal > 0 ? Math.round((r.value / maxVal) * 100) : 0}%` }} /></div>
+                        {/* valor>0 garante faixa minima visivel (mesma regra de
+                            INC908): uma linha pequena vs o maximo nao some. */}
+                        <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand" style={{ width: `${maxVal > 0 && r.value > 0 ? Math.max(6, Math.round((r.value / maxVal) * 100)) : 0}%` }} /></div>
                       </li>
                     ))}
                   </ul>

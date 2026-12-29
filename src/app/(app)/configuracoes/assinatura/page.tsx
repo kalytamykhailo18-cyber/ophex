@@ -67,7 +67,7 @@ export default async function AssinaturaPage({ searchParams }: { searchParams: P
       </PageHeader>
 
       {sp.bloqueado && isFeatureKey(sp.bloqueado) ? (
-        <div className="mb-4 rounded-xl border border-warn/30 bg-warn-50 px-4 py-3 text-sm text-warn" data-feature-blocked={sp.bloqueado}>
+        <div className="anim-field mb-4 rounded-xl border border-warn/30 bg-warn-50 px-4 py-3 text-sm text-warn" data-feature-blocked={sp.bloqueado}>
           {FEATURE_LABEL[sp.bloqueado]} faz parte do plano {PLANS[minPlanForFeature(sp.bloqueado)].name}. Faça upgrade abaixo para liberar.
         </div>
       ) : null}
@@ -193,7 +193,7 @@ export default async function AssinaturaPage({ searchParams }: { searchParams: P
             )}
             <form action={updatePaymentMethod} className="mt-3 space-y-2">
               <div><label className="label">Bandeira</label><input name="brand" className="input" placeholder="Ex.: Visa" /></div>
-              <div><label className="label">Últimos 4 dígitos</label><input name="last4" inputMode="numeric" maxLength={4} className="input" placeholder="4242" /></div>
+              <div><label className="label">Últimos 4 dígitos</label><input name="last4" inputMode="numeric" required pattern="[0-9]{4}" maxLength={4} title="Informe exatamente os 4 últimos dígitos do cartão." className="input" placeholder="4242" /></div>
               <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Salvando...">Salvar meio de pagamento</SubmitButton>
               <p className="text-[11px] text-faint">Na Fase 4 o cartão é tokenizado no Stripe; aqui guardamos só bandeira e final.</p>
             </form>

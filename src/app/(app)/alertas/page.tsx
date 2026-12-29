@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser, requireCap } from "@/lib/guard";
 import { getClinicalAlerts, alertCounts, type ClinicalAlert } from "@/lib/clinical-alerts";
+import PageHeader from "@/components/PageHeader";
 import { IconActivity } from "@/components/icons";
 
 export const metadata = { title: "Alertas clínicos" };
@@ -73,14 +74,14 @@ export default async function AlertasPage() {
 
   return (
     <div className="stagger">
-      <div className="page-title flex items-center gap-2">
-        <IconActivity className="h-6 w-6 text-[#dc2626]" /> Alertas clínicos
-      </div>
-      <p className="mt-1 text-sm text-muted">
-        Sinais clínicos vivos do seu escopo: atendimentos a assinar, assinaturas de receita, resultados alterados/críticos, arquivos recebidos do paciente e acessos fora do time clínico. Nada é entregue ao paciente automaticamente.
-      </p>
+      <PageHeader
+        Icon={IconActivity}
+        iconColor="#dc2626"
+        title="Alertas clínicos"
+        subtitle="Sinais clínicos vivos do seu escopo: atendimentos a assinar, assinaturas de receita, resultados alterados/críticos, arquivos recebidos do paciente e acessos fora do time clínico. Nada é entregue ao paciente automaticamente."
+      />
 
-      <div className="stagger-cards mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="stagger-cards grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div className="card card-pad text-center">
           <div className="text-2xl font-bold text-ink">{counts.total}</div>
           <div className="text-xs text-faint">Alertas</div>

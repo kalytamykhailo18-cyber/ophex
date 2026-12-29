@@ -40,7 +40,13 @@ export function renderTemplate(body: string, ctx: { paciente?: string; data?: st
     profissional: ctx.profissional ?? "",
     clinica: ctx.clinica ?? "",
   };
-  return body.replace(DOC_MARKER_RE, (full, key) => (key in map ? map[key] : full));
+  // Object.hasOwn (não `key in map`): `in` anda na cadeia de protótipo, então um
+  // marcador {{constructor}}/{{toString}}/{{valueOf}}/{{__proto__}} (todos casam \w+)
+  // era tido como reconhecido e substituído pelo membro de Object.prototype (código
+  // da função / "[object Object]") em vez de preservado. Isso também divergia de
+  // classifyDocMarkers (usa Set.has), quebrando a promessa de que a dica na tela bate
+  // com o que o motor substitui. Só chave PRÓPRIA conta como marcador conhecido.
+  return body.replace(DOC_MARKER_RE, (full, key) => (Object.hasOwn(map, key) ? map[key] : full));
 }
 
 // Classifica os marcadores {{...}} do corpo em reconhecidos (preenchidos sozinhos)

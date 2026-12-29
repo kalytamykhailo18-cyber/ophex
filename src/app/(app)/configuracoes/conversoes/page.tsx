@@ -90,7 +90,24 @@ export default async function ConversoesPage() {
       {rows.length === 0 ? (
         <div className="empty"><p className="text-sm font-medium text-ink">Nenhum evento ainda</p><p className="text-xs text-muted">Os eventos de conversão aparecem aqui conforme acontecem.</p></div>
       ) : (
-        <div className="card overflow-x-auto">
+        <>
+        {/* Mobile: cartões (evita a tabela de 5 colunas rolando no celular) */}
+        <ul className="space-y-2 md:hidden">
+          {rows.map((r) => (
+            <li key={r.id} className="card p-3" data-capi-event={r.eventName} data-capi-status={r.status}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-ink">{EVENT_LABEL[r.eventName] ?? r.eventName}</p>
+                  <p className="mt-0.5 text-xs text-faint">{r.patientName ?? "—"}{r.eventName === "Purchase" ? ` · ${brl(r.valueCents)}` : ""}</p>
+                </div>
+                <span className={`badge ${STATUS_BADGE[r.status] ?? "badge-muted"} shrink-0 text-[10px]`}>{STATUS_LABEL[r.status] ?? r.status}</span>
+              </div>
+              {r.skipReason ? <p className="mt-1 text-[11px] text-faint">{r.skipReason}</p> : null}
+              <p className="mt-1 text-[11px] text-faint">{new Date(r.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}</p>
+            </li>
+          ))}
+        </ul>
+        <div className="card hidden overflow-x-auto md:block">
           <table className="w-full text-sm" data-capi-events>
             <thead className="bg-surface-2 text-left text-xs text-muted">
               <tr><th className="p-3">Evento</th><th className="p-3">Contato</th><th className="p-3">Valor</th><th className="p-3">Situação</th><th className="p-3">Quando</th></tr>
@@ -111,6 +128,10 @@ export default async function ConversoesPage() {
             </tbody>
           </table>
         </div>
+        {rows.length === 100 ? (
+          <p className="mt-2 text-xs text-faint" data-capi-capped>Mostrando os 100 eventos mais recentes. O resumo acima considera todos os eventos.</p>
+        ) : null}
+        </>
       )}
     </div>
   );

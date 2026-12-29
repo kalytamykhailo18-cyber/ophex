@@ -113,7 +113,12 @@ export default function ContactTimeline({
         ))}
       </div>
 
-      {/* Timeline list */}
+      {/* Timeline list. key={active} remonta ao trocar de filtro, então a lista
+          nova entra com a transição anim-field (ciente de prefers-reduced-motion),
+          em vez de um pop estático — mesmo padrão das abas (Tabs.tsx). Adicionar
+          uma anotação re-renderiza com o MESMO active, então não re-anima a lista
+          inteira a cada nota (só a troca de filtro anima). */}
+      <div key={active} className="anim-field">
       {shown.length === 0 ? (
         <div className="empty">
           <IconActivity className="mb-2 h-6 w-6 text-faint" />
@@ -154,6 +159,7 @@ export default function ContactTimeline({
           })}
         </ol>
       )}
+      </div>
     </div>
   );
 }

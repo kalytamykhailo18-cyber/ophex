@@ -100,11 +100,11 @@ function FieldRow({ f, isFirst, isLast }: { f: CustomField; isFirst: boolean; is
         <div className="flex shrink-0 items-center gap-1">
           <form action={moveField}>
             <input type="hidden" name="id" value={f.id} /><input type="hidden" name="dir" value="up" />
-            <SubmitButton disabled={isFirst} aria-label="Mover para cima" data-move-up className="btn btn-xs btn-ghost disabled:opacity-30">↑</SubmitButton>
+            <SubmitButton disabled={isFirst} pendingLabel="" aria-label="Mover para cima" data-move-up className="btn btn-xs btn-ghost disabled:opacity-30">↑</SubmitButton>
           </form>
           <form action={moveField}>
             <input type="hidden" name="id" value={f.id} /><input type="hidden" name="dir" value="down" />
-            <SubmitButton disabled={isLast} aria-label="Mover para baixo" data-move-down className="btn btn-xs btn-ghost disabled:opacity-30">↓</SubmitButton>
+            <SubmitButton disabled={isLast} pendingLabel="" aria-label="Mover para baixo" data-move-down className="btn btn-xs btn-ghost disabled:opacity-30">↓</SubmitButton>
           </form>
           <form action={archiveField}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-xs btn-danger-ghost" pendingLabel="Arquivando...">Arquivar</SubmitButton></form>
         </div>

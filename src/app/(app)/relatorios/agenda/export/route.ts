@@ -55,7 +55,10 @@ export async function GET(req: Request) {
   let leadSum = 0, leadN = 0;
   for (const r of rows) {
     byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
-    const lead = (new Date(r.startsAt).getTime() - new Date(r.createdAt).getTime()) / 86400000;
+    // startsAt é FLUTUANTE e createdAt é instante REAL: converte createdAt para o
+    // referencial de parede antes de subtrair (senão embute ~3h de offset de SP por
+    // registro). Paridade com a tela do relatório (relatorios/agenda/page.tsx).
+    const lead = (new Date(r.startsAt).getTime() - saoPauloWallNow(new Date(r.createdAt)).getTime()) / 86400000;
     if (lead >= 0) { leadSum += lead; leadN += 1; }
     const key = r.doctorId ?? "none";
     perDoc.set(key, (perDoc.get(key) ?? 0) + 1);

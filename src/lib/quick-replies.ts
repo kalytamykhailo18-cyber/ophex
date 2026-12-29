@@ -27,7 +27,10 @@ export function renderReply(body: string, ctx: ReplyContext): string {
   };
   return body.replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (_m, k: string) => {
     const key = k.toLowerCase();
-    return key in map ? map[key] : "";
+    // Object.hasOwn, não `key in map`: `in` anda na cadeia de protótipo, então
+    // {{constructor}}/{{__proto__}} (ainda casam depois do lowercase) renderizariam o
+    // membro de Object.prototype numa mensagem ao paciente. Só chave PRÓPRIA conta.
+    return Object.hasOwn(map, key) ? map[key] : "";
   });
 }
 

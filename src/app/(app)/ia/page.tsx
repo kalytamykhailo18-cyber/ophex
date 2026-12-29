@@ -5,6 +5,8 @@ import { aiConfigured } from "@/lib/ai";
 import PageHeader from "@/components/PageHeader";
 import { IconSparkles, IconMessage, IconActivity, IconCheck, IconArrowRight, IconChart } from "@/components/icons";
 
+export const metadata = { title: "Inteligência Artificial" };
+
 export default async function IaPage() {
   const user = await requireUser();
   await requireCap(user, "ai.view");

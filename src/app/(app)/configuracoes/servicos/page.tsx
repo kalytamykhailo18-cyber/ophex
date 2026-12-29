@@ -64,8 +64,8 @@ export default async function ServicosPage() {
 
   return (
     <div>
-      <PageHeader title="Serviços e procedimentos" subtitle="O que a clínica oferece, a duração, o preço e a regra de pagamento.">
-        <Link href="/agenda" className="btn btn-outline">Voltar à agenda</Link>
+      <PageHeader backHref="/configuracoes" backLabel="Administração" title="Serviços e procedimentos" subtitle="O que a clínica oferece, a duração, o preço e a regra de pagamento.">
+        <Link href="/agenda" className="btn btn-outline">Ir para a agenda</Link>
       </PageHeader>
 
       <div className="grid gap-5 lg:grid-cols-3">

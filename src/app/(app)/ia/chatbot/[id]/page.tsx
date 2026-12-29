@@ -101,7 +101,7 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
         <div className="mb-5 rounded-xl border border-warn/30 bg-warn-50 px-4 py-3">
           <p className="text-sm font-semibold text-warn">Antes de publicar, resolva:</p>
           <ul className="mt-2 space-y-1 text-sm text-warn">
-            {issues.map((i, idx) => <li key={idx} className="flex items-start gap-2"><IconX className="mt-0.5 h-4 w-4 shrink-0" /><span>{i.message}</span></li>)}
+            {issues.map((i, idx) => <li key={idx} className="flex items-start gap-2"><IconX className="mt-0.5 h-4 w-4 shrink-0" /><span>{i.message}{i.nodeId ? <> <a href={`#node-${i.nodeId}`} className="link-inherit">Ir para o nó</a></> : null}</span></li>)}
           </ul>
         </div>
       ) : (
@@ -136,7 +136,7 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
             <h2 className="section-title">Nós do fluxo</h2>
             {nodes.length === 0 ? <div className="empty"><p className="text-sm text-ink">Nenhum nó. Adicione o primeiro abaixo (vira o início).</p></div> : null}
             {nodes.map((n) => (
-              <div key={n.id} className={`card card-pad transition-colors ${f.startNodeId === n.id ? "border-[1.5px] border-brand bg-brand-50/30" : ""}`}>
+              <div key={n.id} id={`node-${n.id}`} className={`card card-pad scroll-mt-20 transition-colors ${f.startNodeId === n.id ? "border-[1.5px] border-brand bg-brand-50/30" : ""}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={`badge ${nodeKindBadge[n.kind]}`}>{nodeKindLabel[n.kind]}</span>
@@ -217,8 +217,12 @@ export default async function ChatbotEditorPage({ params }: { params: Promise<{ 
                       <input type="hidden" name="nodeId" value={n.id} />
                       <div className="flex-1"><label className="label">Rótulo</label><input name="label" required className="input input-sm" placeholder="Ex.: Agendar" /></div>
                       <div><label className="label">Leva a</label>
-                        <select name="targetNodeId" className="select">
-                          <option value="">— Escolha —</option>
+                        {/* required + placeholder desabilitado: uma opção de menu
+                            sem destino vira "dangling_option" no validador do fluxo
+                            (chatbot.ts) — bloquear já no formulário evita criar o
+                            beco sem saída em vez de só avisar na publicação. */}
+                        <select name="targetNodeId" required defaultValue="" className="select">
+                          <option value="" disabled>— Escolha —</option>
                           {nodes.filter((o) => o.id !== n.id).map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
                         </select>
                       </div>

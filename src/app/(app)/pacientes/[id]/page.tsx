@@ -71,9 +71,11 @@ function SummarySkeleton() {
   );
 }
 
-export default async function PatientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cfErr?: string; insErr?: string }> }) {
+export const metadata = { title: "Paciente" };
+
+export default async function PatientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cfErr?: string; insErr?: string; cfOk?: string; insOk?: string }> }) {
   const { id } = await params;
-  const { cfErr, insErr } = await searchParams;
+  const { cfErr, insErr, cfOk, insOk } = await searchParams;
   const user = await requireUser();
   await requireCap(user, "patients.view");
 
@@ -169,7 +171,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   panels.push(
     <SectionBoundary key="details" label="os dados do contato">
       <Suspense fallback={<PanelSkeleton />}>
-        <DetailsPanel user={user} patient={patient} canEditDetails={canEditDetails} isManagement={isManagement} cfErr={cfErr} insErr={insErr} />
+        <DetailsPanel user={user} patient={patient} canEditDetails={canEditDetails} isManagement={isManagement} cfErr={cfErr} insErr={insErr} cfOk={cfOk} insOk={insOk} />
       </Suspense>
     </SectionBoundary>,
   );
@@ -306,8 +308,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
         <form action={setPatientStage} className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
           <input type="hidden" name="id" value={patient.id} />
-          <label className="text-xs font-medium text-muted">Etapa no funil</label>
-          <select name="stage" defaultValue={patient.stage} className="select max-w-[200px] py-2">
+          <label htmlFor="patient-stage" className="text-xs font-medium text-muted">Etapa no funil</label>
+          <select id="patient-stage" name="stage" defaultValue={patient.stage} className="select max-w-[200px] py-2">
             {stageDefs.map((s) => (
               <option key={s.key} value={s.key}>{s.label}</option>
             ))}
@@ -379,7 +381,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
       {/* Contato 360: abas por permissão (spec 5.3) */}
       <div className="mt-6">
-        <Tabs tabs={tabs}>{panels}</Tabs>
+        <Tabs tabs={tabs} label="Seções do contato">{panels}</Tabs>
       </div>
     </div>
   );

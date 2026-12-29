@@ -54,6 +54,16 @@ export default function AppointmentForm({
     initialServiceId && services.some((s) => s.id === initialServiceId) ? initialServiceId : "",
   );
   const [repeat, setRepeat] = useState<string>("none");
+  // Campos controlados (como no PatientForm): com useActionState o React 19 reseta
+  // o <form> ao concluir a ação (requestFormReset), inclusive quando ela retorna
+  // {error} (ex.: conflito de horário). Sem estado próprio, paciente/horário/sala
+  // escolhidos seriam apagados num erro de validação.
+  const [patientId, setPatientId] = useState<string>(initialPatientId ?? "");
+  const [roomId, setRoomId] = useState<string>("");
+  const [startsAt, setStartsAt] = useState<string>(() => {
+    const s = preferredDoctor ? slotsByDoctor[preferredDoctor] ?? [] : [];
+    return initialSlotIso && s.some((x) => x.iso === initialSlotIso) ? initialSlotIso : "";
+  });
   const [dirty, setDirty] = useState(false);
   useUnsavedGuard(dirty);
 
@@ -85,12 +95,23 @@ export default function AppointmentForm({
       resetValidation();
       setDoctorId(preferredDoctor);
       setRepeat("none");
+      // O horário recém-criado some da lista; limpa a seleção controlada também.
+      setPatientId(initialPatientId ?? "");
+      setStartsAt("");
+      setRoomId("");
       setDirty(false);
     } else if (state.error) {
       toast.error(state.error);
     }
-  }, [state, preferredDoctor, toast, resetValidation, formRef]);
+  }, [state, preferredDoctor, initialPatientId, toast, resetValidation, formRef]);
   const slots = doctorId ? slotsByDoctor[doctorId] ?? [] : [];
+  // Trocar de profissional muda a lista de horários: se o horário escolhido não
+  // existe mais para o novo profissional, limpa a seleção (evita enviar um slot
+  // que não está entre as opções visíveis).
+  useEffect(() => {
+    if (startsAt && !slots.some((s) => s.iso === startsAt)) setStartsAt("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doctorId]);
   const selectedService = services.find((s) => s.id === serviceId);
   const prepayRequired = selectedService?.prepayRule === "required";
   // Horário vindo de um clique na grade (só vale se ainda está livre para o profissional).
@@ -155,7 +176,7 @@ export default function AppointmentForm({
 
           <div>
             <label htmlFor="ap-patient" className="label">Paciente</label>
-            <select id="ap-patient" name="patientId" required defaultValue={initialPatientId ?? ""} className="select" {...fieldProps("patientId")}>
+            <select id="ap-patient" name="patientId" required className="select" {...fieldProps("patientId")} value={patientId} onChange={(e) => { setPatientId(e.target.value); setDirty(true); fieldProps("patientId").onChange?.(e); }}>
               <option value="" disabled>Selecione o paciente</option>
               {patients.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
@@ -171,7 +192,7 @@ export default function AppointmentForm({
                 Sem horários livres para este profissional neste dia. Tente outra data.
               </p>
             ) : (
-              <select id="ap-slot" name="startsAt" required defaultValue={slotFromGrid} className="select" {...fieldProps("startsAt")}>
+              <select id="ap-slot" name="startsAt" required className="select" {...fieldProps("startsAt")} value={startsAt} onChange={(e) => { setStartsAt(e.target.value); setDirty(true); fieldProps("startsAt").onChange?.(e); }}>
                 <option value="" disabled>Selecione o horário</option>
                 {slots.map((s) => (
                   <option key={s.iso} value={s.iso}>{s.label}</option>
@@ -185,7 +206,7 @@ export default function AppointmentForm({
           {rooms.length > 0 ? (
             <div>
               <label htmlFor="ap-room" className="label">Sala</label>
-              <select id="ap-room" name="roomId" defaultValue="" className="select">
+              <select id="ap-room" name="roomId" value={roomId} onChange={(e) => { setRoomId(e.target.value); setDirty(true); }} className="select">
                 <option value="">Sem sala</option>
                 {rooms.map((r) => (
                   <option key={r.id} value={r.id}>{r.name}</option>

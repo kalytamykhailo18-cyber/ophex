@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import {
   copilotSearchAction,
@@ -10,6 +10,7 @@ import {
   type CopilotNextActionResult,
   type CopilotSummaryResult,
 } from "@/lib/actions/copilot";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 type Match = NonNullable<CopilotSearchResult["matches"]>[number];
 type Next = NonNullable<CopilotNextActionResult["next"]>;
@@ -22,9 +23,18 @@ export default function CopilotPanel({ canClinical = true }: { canClinical?: boo
   const [searching, startSearch] = useTransition();
 
   const [selected, setSelected] = useState<Match | null>(null);
+  // Contato cujas respostas assíncronas (próxima ação/resumo) ainda valem. Sem
+  // isto, trocar de contato com um pedido em voo fazia a resposta do contato
+  // ANTERIOR cair sob o contato novo — num copiloto clínico, dado do paciente
+  // errado atribuído a outro. Guardamos o id ativo e descartamos respostas de
+  // uma seleção que já não é a atual.
+  const activeId = useRef<string | null>(null);
   const [next, setNext] = useState<Next | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [detailErr, setDetailErr] = useState<string | null>(null);
+  // Erro separado por ação: a falha fica logo abaixo do botão que a disparou,
+  // não num rodapé compartilhado longe do que o usuário acabou de clicar.
+  const [nextErr, setNextErr] = useState<string | null>(null);
+  const [summaryErr, setSummaryErr] = useState<string | null>(null);
   const [loadingNext, startNext] = useTransition();
   const [loadingSummary, startSummary] = useTransition();
 
@@ -40,39 +50,61 @@ export default function CopilotPanel({ canClinical = true }: { canClinical?: boo
     if (!canSearch) return;
     setSearchErr(null);
     setSelected(null);
+    activeId.current = null;
     setNext(null);
     setSummary(null);
     startSearch(async () => {
-      const res = await copilotSearchAction(query);
-      if (!res.ok) { setSearchErr(res.error ?? "Falha na busca."); setMatches([]); return; }
-      setMatches(res.matches ?? []);
+      try {
+        const res = await copilotSearchAction(query);
+        if (!res.ok) { setSearchErr(res.error ?? "Falha na busca."); setMatches([]); return; }
+        setMatches(res.matches ?? []);
+      } catch {
+        setSearchErr("Não foi possível buscar agora. Tente novamente.");
+        setMatches([]);
+      }
     });
   }
 
   function select(m: Match) {
     setSelected(m);
+    activeId.current = m.patientId;
     setNext(null);
     setSummary(null);
-    setDetailErr(null);
+    setNextErr(null);
+    setSummaryErr(null);
   }
 
   function loadNext() {
     if (!selected) return;
-    setDetailErr(null);
+    const pid = selected.patientId;
+    setNextErr(null);
     startNext(async () => {
-      const res = await copilotNextActionAction(selected.patientId);
-      if (!res.ok) { setDetailErr(res.error ?? "Falha."); return; }
-      setNext(res.next ?? null);
+      try {
+        const res = await copilotNextActionAction(pid);
+        if (activeId.current !== pid) return; // seleção mudou: descarta resposta velha
+        if (!res.ok) { setNextErr(res.error ?? "Não foi possível sugerir a próxima ação. Tente de novo."); return; }
+        setNext(res.next ?? null);
+      } catch {
+        if (activeId.current !== pid) return;
+        setNextErr("Não foi possível sugerir a próxima ação agora. Tente novamente.");
+      }
     });
   }
 
   function loadSummary() {
     if (!selected) return;
-    setDetailErr(null);
+    const pid = selected.patientId;
+    setSummaryErr(null);
     startSummary(async () => {
-      const res = await copilotRecordSummaryAction(selected.patientId);
-      if (!res.ok) { setDetailErr(res.error ?? "Falha."); return; }
-      setSummary(res.summary ?? null);
+      try {
+        const res = await copilotRecordSummaryAction(pid);
+        if (activeId.current !== pid) return; // seleção mudou: descarta resposta velha
+        if (!res.ok) { setSummaryErr(res.error ?? "Não foi possível gerar o resumo. Tente de novo."); return; }
+        setSummary(res.summary ?? null);
+      } catch {
+        if (activeId.current !== pid) return;
+        setSummaryErr("Não foi possível gerar o resumo agora. Tente novamente.");
+      }
     });
   }
 
@@ -90,7 +122,8 @@ export default function CopilotPanel({ canClinical = true }: { canClinical?: boo
             autoComplete="off"
             aria-label="Buscar contato no seu acesso"
           />
-          <button type="submit" className="btn btn-primary" disabled={searching || !canSearch} data-copilot-search>
+          <button type="submit" className="btn btn-primary" disabled={searching || !canSearch} aria-busy={searching || undefined} data-pending={searching ? "" : undefined} data-copilot-search>
+            {searching && <Spinner className="mr-2" />}
             {searching ? "Buscando..." : "Buscar"}
           </button>
         </form>
@@ -139,9 +172,11 @@ export default function CopilotPanel({ canClinical = true }: { canClinical?: boo
             </div>
 
             <div>
-              <button type="button" className="btn btn-outline" onClick={loadNext} disabled={loadingNext} data-copilot-next-btn>
+              <button type="button" className="btn btn-outline" onClick={loadNext} disabled={loadingNext} aria-busy={loadingNext || undefined} data-pending={loadingNext ? "" : undefined} data-copilot-next-btn>
+                {loadingNext && <Spinner className="mr-2" />}
                 {loadingNext ? "Analisando..." : "Próxima ação"}
               </button>
+              {nextErr ? <p role="alert" className="anim-field mt-2 text-sm text-danger" data-copilot-next-err>{nextErr}</p> : null}
               {next ? (
                 <div className="anim-field mt-2 rounded-lg bg-surface-2 p-3" data-copilot-next>
                   <p className="font-medium" data-copilot-next-action>{next.action}</p>
@@ -153,9 +188,11 @@ export default function CopilotPanel({ canClinical = true }: { canClinical?: boo
 
             {canClinical ? (
               <div>
-                <button type="button" className="btn btn-outline" onClick={loadSummary} disabled={loadingSummary} data-copilot-summary-btn>
+                <button type="button" className="btn btn-outline" onClick={loadSummary} disabled={loadingSummary} aria-busy={loadingSummary || undefined} data-pending={loadingSummary ? "" : undefined} data-copilot-summary-btn>
+                  {loadingSummary && <Spinner className="mr-2" />}
                   {loadingSummary ? "Resumindo..." : "Resumo do prontuário"}
                 </button>
+                {summaryErr ? <p role="alert" className="anim-field mt-2 text-sm text-danger" data-copilot-summary-err>{summaryErr}</p> : null}
                 {summary ? (
                   <div className="anim-field mt-2 rounded-lg bg-surface-2 p-3 text-sm" data-copilot-summary>
                     <p data-copilot-summary-text>{summary.text}</p>
@@ -167,8 +204,6 @@ export default function CopilotPanel({ canClinical = true }: { canClinical?: boo
                 O resumo do prontuário fica disponível para quem tem acesso clínico (médico, administrador ou dono). Abra a ficha para ver o que o seu acesso permite.
               </p>
             )}
-
-            {detailErr ? <p role="alert" className="anim-field text-sm text-danger">{detailErr}</p> : null}
           </div>
         )}
       </section>

@@ -7,13 +7,16 @@ import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { recordRecent } from "@/lib/reports-server";
 import { rangeToDates, rangeLabel, isRange } from "@/lib/reports";
 import { brl, paymentMethodLabel } from "@/lib/format";
-import { daysOverdue } from "@/lib/books";
+import { daysOverdue, AR_OPEN_STATUSES } from "@/lib/books";
 import PageHeader from "@/components/PageHeader";
 import { IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Receita e recebimentos" };
 const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
-const OPEN_STATUS = ["pending", "sent", "awaiting", "partially_paid"];
+// Conjunto canônico de cobranças em aberto (= OPEN_STATUS das ações de pagamento,
+// = AR_OPEN_STATUSES dos livros, = filtro status=open da lista). Antes era uma 5ª
+// cópia local que havia perdido "failed", divergindo do resto do financeiro.
+const OPEN_STATUS = new Set<string>(AR_OPEN_STATUSES);
 
 type SP = { range?: string; clinic?: string; prof?: string; service?: string };
 
@@ -89,7 +92,7 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
   }
   // A receber/em atraso/aging/a receber por pagador: cobranças emitidas no período.
   for (const r of issuedRows) {
-    if (!OPEN_STATUS.includes(r.status)) continue;
+    if (!OPEN_STATUS.has(r.status)) continue;
     const bucket = r.payerType === "insurance" ? payer.insurance : payer.private;
     const bal = Math.max(0, r.amount - r.paid);
     open += bal;
@@ -192,7 +195,7 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
       {/* Destaques */}
       <div className="stagger-cards grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Recebido (líquido)" value={brl(net)} href={drill("paid")} />
-        <Stat label="A receber" value={brl(open)} href={drill("pending")} />
+        <Stat label="A receber" value={brl(open)} href={drill("open")} />
         <Stat label="Em atraso" value={brl(overdue)} href={drill("overdue")} tone={overdue > 0 ? "danger" : undefined} />
         <Stat label="Estornos" value={brl(refunded)} href={drill("refunded")} />
       </div>
@@ -242,7 +245,7 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
                   <span>{paymentMethodLabel[m] ?? m}</span>
                   <span className="tabular-nums"><span className="font-semibold">{brl(v)}</span><span className="ml-2 text-xs text-faint">{pct(v, received)}%</span></span>
                 </div>
-                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="bar-grow h-full rounded-full bg-brand" style={{ width: `${pct(v, received)}%` }} /></div>
+                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2"><div className="bar-grow h-full rounded-full bg-brand" style={{ width: `${v > 0 ? Math.max(6, pct(v, received)) : 0}%` }} /></div>
               </li>
             ))}
           </ul>
@@ -279,8 +282,11 @@ export default async function FinanceiroReportPage({ searchParams }: { searchPar
 
 function Stat({ label, value, href, tone }: { label: string; value: string; href: string; tone?: "danger" }) {
   return (
-    <Link href={href} className="card card-hover p-4">
-      <p className="text-xs text-faint">{label}</p>
+    <Link href={href} className="group card card-hover p-4 block">
+      <p className="flex items-center justify-between text-xs text-faint">
+        {label}
+        <IconArrowRight className="h-3.5 w-3.5 text-faint transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-brand" />
+      </p>
       <p className={`mt-1 text-xl font-semibold tabular-nums ${tone === "danger" ? "text-danger" : ""}`}>{value}</p>
     </Link>
   );

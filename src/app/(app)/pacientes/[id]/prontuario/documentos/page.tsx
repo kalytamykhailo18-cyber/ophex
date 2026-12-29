@@ -10,14 +10,22 @@ import SafetyHeader from "@/components/pacientes/SafetyHeader";
 import { UploadForm, ReplaceForm, DownloadButton, AttachInboxForm } from "@/components/pacientes/DocumentForms";
 import DocumentAiActions from "@/components/pacientes/DocumentAiActions";
 import { RecategorizeControl, DeleteDocumentButton } from "@/components/pacientes/DocumentRowActions";
+import FilterLink from "@/components/relatorios/FilterLink";
 
 export const metadata = { title: "Documentos" };
 
 const CLINICAL = new Set(["doctor", "admin", "owner"]);
 const dtime = (d: Date) => d.toLocaleString("pt-BR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 
-export default async function DocumentsPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function DocumentsPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ cat?: string }>;
+}) {
   const { id } = await params;
+  const { cat } = await searchParams;
   const user = await requireUser();
   await requireCap(user, "patients.view");
   const canSeeClinical = CLINICAL.has(user.role);
@@ -59,6 +67,18 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
   if (!canSeeClinical) where.push(eq(documents.administrative, true));
   const docs = await db.select().from(documents).where(and(...where)).orderBy(desc(documents.createdAt));
 
+  // Filtro por categoria (navegação por query). As categorias oferecidas são só as
+  // efetivamente presentes nos documentos deste paciente (e já escopadas ao perfil
+  // pela própria consulta), na ordem canônica de DOC_CATEGORIES.
+  const catCounts = new Map<string, number>();
+  for (const d of docs) catCounts.set(d.category, (catCounts.get(d.category) ?? 0) + 1);
+  const presentCats = [
+    ...DOC_CATEGORIES.filter((c) => catCounts.has(c.name)).map((c) => c.name),
+    ...[...catCounts.keys()].filter((k) => !DOC_CATEGORIES.some((c) => c.name === k)),
+  ];
+  const base = `/pacientes/${id}/prontuario/documentos`;
+  const shown = cat ? docs.filter((d) => d.category === cat) : docs;
+
   const backLink = (
     <BackButton fallbackHref={`/pacientes/${id}/prontuario`} label="Voltar ao prontuário" className="link inline-flex items-center gap-1 text-sm font-medium" />
   );
@@ -83,11 +103,27 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
               </p>
             ) : null}
 
+            {presentCats.length > 1 ? (
+              <div className="flex flex-wrap gap-1.5" data-doc-cat-filter>
+                <FilterLink href={base} active={!cat} data-doc-cat-all="yes">Todos <span className="ml-1 text-[11px] opacity-70">{docs.length}</span></FilterLink>
+                {presentCats.map((name) => (
+                  <FilterLink key={name} href={`${base}?cat=${encodeURIComponent(name)}`} active={cat === name} data-doc-cat={name}>
+                    {name} <span className="ml-1 text-[11px] opacity-70">{catCounts.get(name)}</span>
+                  </FilterLink>
+                ))}
+              </div>
+            ) : null}
+
             {docs.length === 0 ? (
               <p className="text-sm text-muted">Nenhum documento {canSeeClinical ? "" : "administrativo "}anexado.</p>
+            ) : shown.length === 0 ? (
+              <p className="text-sm text-muted">
+                Nenhum documento na categoria selecionada.{" "}
+                <FilterLink href={base} className="link" data-doc-cat-clear="yes">Ver todos</FilterLink>
+              </p>
             ) : (
               <ul className="stagger divide-y divide-line">
-                {docs.map((d) => {
+                {shown.map((d) => {
                   const canEditThis = canSeeClinical || d.administrative;
                   return (
                     <li key={d.id} className="py-3">

@@ -34,7 +34,7 @@ export const NOTIF_EVENTS: NotifEvent[] = [
   { key: "low_stock", label: "Estoque baixo", desc: "Quando um material cruza o nível mínimo (consumo em procedimento ou baixa manual).", cap: "finance.books", default: { inapp: true, email: false } },
   { key: "daily_digest", label: "Resumo diário", desc: "Um resumo do dia, por e-mail.", cap: "dashboard.view", default: { inapp: false, email: true } },
   { key: "reports", label: "Relatórios agendados", desc: "Quando um relatório agendado fica pronto.", cap: "dashboard.view", default: { inapp: true, email: true } },
-  { key: "security", label: "Segurança da conta", desc: "Login novo, troca de senha e sessões. Não pode ser desligado.", critical: true, default: { inapp: true, email: true } },
+  { key: "security", label: "Segurança da conta", desc: "Login novo, troca de senha e sessões. O aviso no app não pode ser desligado; o e-mail é opcional.", critical: true, default: { inapp: true, email: true } },
   { key: "dispute", label: "Contestação de pagamento", desc: "Disputa/estorno de cobrança (crítico para o dono).", cap: "finance.view", critical: "owner", default: { inapp: true, email: true } },
 ];
 

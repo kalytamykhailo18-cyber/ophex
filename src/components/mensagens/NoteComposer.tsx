@@ -92,9 +92,13 @@ export default function NoteComposer({
           className="w-full rounded-lg border border-line-strong bg-surface px-2 py-1 text-xs outline-none focus:border-brand"
           data-note-input
         />
-        {menuOpen && filtered.length > 0 ? (
+        {menuOpen ? (
           <ul data-mention-menu className="anim-pop origin-bottom-left absolute bottom-full left-0 z-30 mb-1 max-h-48 w-56 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-[var(--shadow-lift)]">
-            {filtered.map((c) => (
+            {filtered.length === 0 ? (
+              <li data-mention-empty className="px-2 py-1.5 text-[11px] text-faint">
+                {menuQuery ? `Nenhum colega com "${menuQuery}".` : "Nenhum colega para mencionar."}
+              </li>
+            ) : filtered.map((c) => (
               <li key={c.id}>
                 <button
                   type="button"

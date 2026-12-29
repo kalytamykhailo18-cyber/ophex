@@ -42,6 +42,9 @@ export default async function CustosPage() {
 
       <section className="card card-pad mt-5">
         <h2 className="mb-2 text-sm font-semibold">Por inquilino {c.lossCount > 0 ? `· ${c.lossCount} dando prejuízo` : ""}</h2>
+        {c.tenants.length === 0 ? (
+          <p className="text-sm text-muted" data-no-tenants>Nenhuma clínica com receita ou custo apurado ainda. Os números aparecem aqui conforme as contas começam a usar a plataforma.</p>
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-sm">
             <thead>
@@ -74,6 +77,7 @@ export default async function CustosPage() {
             </tbody>
           </table>
         </div>
+        )}
       </section>
     </div>
   );

@@ -22,13 +22,18 @@ export default function RecordSummaryButton({ patientId }: { patientId: string }
     setErr(null);
     setOpen(true);
     start(async () => {
-      const res = await copilotRecordSummaryAction(patientId);
-      if (!res.ok) {
-        setErr(res.error ?? "Não foi possível gerar o resumo.");
+      try {
+        const res = await copilotRecordSummaryAction(patientId);
+        if (!res.ok) {
+          setErr(res.error ?? "Não foi possível gerar o resumo.");
+          setSummary(null);
+          return;
+        }
+        setSummary(res.summary ?? null);
+      } catch {
+        setErr("Não foi possível gerar o resumo agora. Tente novamente.");
         setSummary(null);
-        return;
       }
-      setSummary(res.summary ?? null);
     });
   }
 

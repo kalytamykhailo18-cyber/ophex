@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { clinics, clinicHolidays } from "@/db/schema";
@@ -9,6 +10,7 @@ import PageHeader from "@/components/PageHeader";
 import ToastForm from "@/components/ui/ToastForm";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import FilterLink from "@/components/relatorios/FilterLink";
+import CopyLinkButton from "@/components/ui/CopyLinkButton";
 
 export const metadata = { title: "Perfil da clínica" };
 
@@ -34,6 +36,13 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
   const hours = clinic.businessHours ?? defaultBusinessHours();
   const holidays = await db.select({ id: clinicHolidays.id, date: clinicHolidays.date, name: clinicHolidays.name }).from(clinicHolidays).where(eq(clinicHolidays.clinicId, selectedId)).orderBy(asc(clinicHolidays.date));
   const brand = clinic.brandColor || "#2563eb";
+  // Link público de agendamento que a clínica divulga (bio do Instagram, WhatsApp):
+  // precisa ser ABSOLUTO para abrir fora do app. Copiar só o caminho relativo
+  // (/agendar/slug) gera um link quebrado quando colado em qualquer lugar externo.
+  const h = await headers();
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
+  const proto = h.get("x-forwarded-proto") ?? "https";
+  const bookingUrl = clinic.publicSlug && host ? `${proto}://${host}/agendar/${clinic.publicSlug}` : null;
 
   return (
     <div className="stagger mx-auto max-w-5xl">
@@ -97,10 +106,10 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
               {WEEKDAYS.map((d) => {
                 const dh = dayHours(hours, d.key);
                 return (
-                  <div key={d.key} className="grid grid-cols-[90px_auto_1fr] items-center gap-2 text-sm">
+                  <div key={d.key} className="grid grid-cols-[90px_auto_1fr] items-center gap-2 text-sm [&:has(input[type=checkbox]:checked)_[data-hours-times]]:pointer-events-none [&:has(input[type=checkbox]:checked)_[data-hours-times]]:opacity-40">
                     <span className="text-muted">{d.label}</span>
                     <label className="flex items-center gap-1 text-xs"><input type="checkbox" name={`d${d.key}_closed`} defaultChecked={dh.closed} /> Fechado</label>
-                    <span className="flex flex-wrap items-center gap-1">
+                    <span data-hours-times className="flex flex-wrap items-center gap-1 transition-opacity">
                       <input type="time" name={`d${d.key}_open`} defaultValue={dh.open} className="input input-xs w-24" />
                       <span className="text-faint">até</span>
                       <input type="time" name={`d${d.key}_close`} defaultValue={dh.close} className="input input-xs w-24" />
@@ -122,7 +131,11 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
             {clinic.publicBooking && clinic.publicSlug ? (
               <div className="rounded-lg bg-surface-2 p-3 text-xs">
                 <p className="mb-1 font-medium text-muted">Link público da clínica</p>
-                <code className="block break-all rounded bg-surface-2 px-2 py-1 text-[11px]">/agendar/{clinic.publicSlug}</code>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 flex-1 break-all rounded bg-surface px-2 py-1 text-[11px]" data-public-link>{bookingUrl ?? `/agendar/${clinic.publicSlug}`}</code>
+                  <CopyLinkButton value={bookingUrl ?? `/agendar/${clinic.publicSlug}`} className="btn btn-xs btn-outline shrink-0" />
+                  <a href={`/agendar/${clinic.publicSlug}`} target="_blank" rel="noreferrer" className="btn btn-xs btn-ghost shrink-0">Abrir</a>
+                </div>
                 <div className="mt-2">
                   <PublicToggle
                     clinicId={selectedId}

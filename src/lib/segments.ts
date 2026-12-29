@@ -6,6 +6,15 @@
 export type ConsentValue = "unknown" | "granted" | "withdrawn";
 export type PayerValue = "private" | "insurance";
 
+// Teto de avaliação de um público: quantos contatos no máximo contam/entram num
+// disparo. É o "todos" prático de uma clínica. Usado pelo disparo real
+// (automation/campaigns), pelas prévias de alcance (campanhas, nova campanha) e
+// pela prévia do construtor (actions/segments) — e é o default de evaluateSegment,
+// para que nenhuma tela subconte o alcance por esquecer de passar o limite (foi a
+// causa de uma prévia/diálogo de confirmação mostrarem menos do que o disparo
+// alcançaria). Um valor menor só é passado de propósito.
+export const SEGMENT_MAX = 100000;
+
 export type SegmentDef = {
   // patients.stage ∈ stages (qualquer)
   stages?: string[];

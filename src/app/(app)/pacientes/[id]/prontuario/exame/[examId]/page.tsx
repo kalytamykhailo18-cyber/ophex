@@ -92,7 +92,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
       </div>
 
       {exam.critical ? (
-        <div className="mb-4 rounded-xl border border-danger/30 bg-danger-50 px-4 py-2.5 text-sm font-semibold text-danger">
+        <div className="anim-field mb-4 rounded-xl border border-danger/30 bg-danger-50 px-4 py-2.5 text-sm font-semibold text-danger">
           Resultado crítico — exige conduta imediata. (A tarefa de alta prioridade entra com o módulo de tarefas.)
         </div>
       ) : exam.abnormal ? (
@@ -136,7 +136,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
                 <input type="hidden" name="id" value={exam.id} />
                 <div className="flex-1">
                   <label className="label">Aplicar painel</label>
-                  <select name="panel" className="select" defaultValue="">
+                  <select name="panel" required className="select" defaultValue="">
                     <option value="" disabled>Escolher painel</option>
                     {EXAM_PANELS.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
                   </select>
@@ -156,7 +156,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
               {next && exam.status !== "reviewed" ? (
                 <form action={advanceExamStatus}><input type="hidden" name="id" value={exam.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Marcando...">Marcar {next === "collected" ? "coletado" : "aguardando resultado"}</SubmitButton></form>
               ) : null}
-              <form action={sendExamRequest}><input type="hidden" name="id" value={exam.id} /><input type="hidden" name="target" value="lab" /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando...">Enviar pedido ao laboratório</SubmitButton></form>
+              <form action={sendExamRequest}><input type="hidden" name="id" value={exam.id} /><input type="hidden" name="target" value="lab" /><SubmitButton className={`btn btn-sm ${exam.sentToLabAt ? "btn-ghost" : "btn-outline"}`} pendingLabel="Enviando...">{exam.sentToLabAt ? "Reenviar ao laboratório" : "Enviar pedido ao laboratório"}</SubmitButton></form>
               <form action={sendExamRequest}><input type="hidden" name="id" value={exam.id} /><input type="hidden" name="target" value="patient" /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando...">Enviar pedido ao paciente</SubmitButton></form>
             </div>
             {exam.sentToLabAt ? <p className="text-xs text-muted">Pedido enviado ao laboratório · {dtime(exam.sentToLabAt)}</p> : null}

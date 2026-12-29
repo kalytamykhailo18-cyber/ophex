@@ -1,5 +1,6 @@
 import { logoutAction } from "@/lib/actions/auth";
 import { IconActivity } from "@/components/icons";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export default function SuspendedLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -12,7 +13,7 @@ export default function SuspendedLayout({ children }: { children: React.ReactNod
           <span className="font-display text-base font-extrabold tracking-tight text-ink">Ophex</span>
         </div>
         <form action={logoutAction}>
-          <button type="submit" className="btn btn-ghost btn-sm">Sair</button>
+          <SubmitButton className="btn btn-ghost btn-sm" pendingLabel="Saindo...">Sair</SubmitButton>
         </form>
       </header>
       <main className="mx-auto w-full max-w-xl px-4 py-12 sm:px-6 sm:py-16">{children}</main>

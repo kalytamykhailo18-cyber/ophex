@@ -150,7 +150,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
               {editable ? (
                 <form action={removeRxItem}>
                   <input type="hidden" name="itemId" value={it.id} />
-                  <SubmitButton className="btn btn-sm btn-ghost" title="Remover"><IconX className="h-4 w-4" /></SubmitButton>
+                  <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="" title="Remover" aria-label="Remover item da receita"><IconX className="h-4 w-4" /></SubmitButton>
                 </form>
               ) : null}
             </li>
@@ -205,7 +205,7 @@ export default async function PrescriptionPage({ params }: { params: Promise<{ i
                     <input type="hidden" name="id" value={rx.id} />
                     <div className="flex-1">
                       <label className="label">Aplicar modelo</label>
-                      <select name="templateId" className="select" defaultValue="">
+                      <select name="templateId" required className="select" defaultValue="">
                         <option value="" disabled>Escolher modelo</option>
                         {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                       </select>

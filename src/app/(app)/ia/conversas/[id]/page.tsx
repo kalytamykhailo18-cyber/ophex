@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { aiConversations, aiConversationTurns, knowledgeCollections, knowledgeSources } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
@@ -44,7 +44,11 @@ export default async function ConversaDetailPage({ params }: { params: Promise<{
   let kbEntry:
     | { collectionId: string; collectionName: string; status: string; enabled: boolean; needsConsent: boolean }
     | null = null;
-  if (conv.resolvedToKnowledge && conv.unansweredQuestion) {
+  if (conv.resolvedToKnowledge && conv.unansweredQuestion && collections.length > 0) {
+    // Restrito às coleções visíveis desta clínica: sem isto, duas clínicas com a
+    // MESMA pergunta virada em FAQ poderiam fazer o `desc(createdAt).limit(1)`
+    // pegar a fonte da OUTRA clínica — nome cairia em "a coleção" e o botão
+    // "Abrir" apontaria para uma coleção que o usuário não acessa (404).
     const [src] = await db
       .select({
         collectionId: knowledgeSources.collectionId,
@@ -54,7 +58,7 @@ export default async function ConversaDetailPage({ params }: { params: Promise<{
         sensitiveConfirmed: knowledgeSources.sensitiveConfirmed,
       })
       .from(knowledgeSources)
-      .where(and(eq(knowledgeSources.companyId, user.companyId), eq(knowledgeSources.type, "faq"), eq(knowledgeSources.title, conv.unansweredQuestion)))
+      .where(and(eq(knowledgeSources.companyId, user.companyId), inArray(knowledgeSources.collectionId, collections.map((c) => c.id)), eq(knowledgeSources.type, "faq"), eq(knowledgeSources.title, conv.unansweredQuestion)))
       .orderBy(desc(knowledgeSources.createdAt))
       .limit(1);
     if (src) {

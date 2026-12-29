@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { and, count, desc, eq, gte, isNotNull, lt, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNotNull, lt, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { payments, patients } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { brl, paymentMethodLabel, paymentStatusLabel, paymentStatusBadge } from "@/lib/format";
-import { daysOverdue } from "@/lib/books";
+import { daysOverdue, AR_OPEN_STATUSES } from "@/lib/books";
 import { saoPauloMonthStart, saoPauloCalendarDateUtc } from "@/lib/tz";
 import { markPaid } from "@/lib/actions/payments";
 import PaymentForm from "@/components/PaymentForm";
@@ -15,6 +15,8 @@ import PageHeader from "@/components/PageHeader";
 import { IconWallet, IconClock, IconCheck, IconArrowRight, IconChevron } from "@/components/icons";
 import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 
+export const metadata = { title: "Financeiro" };
+
 export default async function FinanceiroPage({
   searchParams,
 }: {
@@ -23,10 +25,22 @@ export default async function FinanceiroPage({
   const user = await requireUser();
   await requireCap(user, "finance.view");
   const { status: statusParam, period: periodParam, pg } = await searchParams;
-  const status = ["pending", "overdue", "paid", "partially_paid", "canceled", "refunded", "partially_refunded"].includes(statusParam ?? "") ? statusParam! : "all";
+  const status = ["open", "pending", "overdue", "paid", "partially_paid", "canceled", "refunded", "partially_refunded"].includes(statusParam ?? "") ? statusParam! : "all";
   const period = ["month", "last"].includes(periodParam ?? "") ? periodParam! : "all";
 
   const base = tenantFilter(user, payments.companyId, payments.clinicId);
+
+  // Conjunto canônico de cobranças "em aberto" (a receber) — idêntico ao
+  // OPEN_STATUSES das ações de pagamento e ao AR_OPEN_STATUSES dos livros. Uma
+  // cobrança deixa de ser "só pendente" assim que o link é enviado (vira "sent"),
+  // mas continua a ser dinheiro a receber: o resumo e os filtros tratavam só
+  // "pending", então enviar o link fazia a cobrança sumir de "A receber" e dos
+  // filtros. Agora todo o fluxo em aberto conta junto.
+  const openList = sql.join(AR_OPEN_STATUSES.map((s) => sql`${s}`), sql`, `);
+  const openSet = new Set<string>(AR_OPEN_STATUSES);
+  // "Marcar pago" só nas abertas de saldo cheio; a parcial tem fluxo próprio de
+  // quitação no detalhe (não sobrescrever o valor já recebido num clique).
+  const canMarkPaid = (s: string) => openSet.has(s) && s !== "partially_paid";
 
   // "Hoje" no calendário de Brasília (a coluna dueDate é uma data YYYY-MM-DD; o
   // servidor roda em UTC, então a meia-noite local adiantava a virada ~3h). Mesmo
@@ -40,15 +54,15 @@ export default async function FinanceiroPage({
   // isOverdue para renderizar cada linha (mesma regra usada nas somas em SQL):
   // vencida quando a data de vencimento é anterior a hoje no fuso de Brasília.
   const isOverdue = (p: { status: string; dueDate: string | null }) =>
-    p.status === "pending" && p.dueDate != null && daysOverdue(new Date(`${p.dueDate}T00:00:00`)) > 0;
+    openSet.has(p.status) && p.dueDate != null && daysOverdue(new Date(`${p.dueDate}T00:00:00`)) > 0;
 
   // Resumo (posição da clínica, todo o período) direto no banco, sem carregar
-  // todas as cobranças na memória. overdue é um subconjunto de pending (vencidas).
+  // todas as cobranças na memória. overdue é um subconjunto das abertas (vencidas).
   const summaryPromise = db
     .select({
       received: sql<number>`coalesce(sum(case when ${payments.status} = 'paid' then ${payments.amountCents} else 0 end), 0)`,
-      pending: sql<number>`coalesce(sum(case when ${payments.status} = 'pending' then ${payments.amountCents} else 0 end), 0)`,
-      overdue: sql<number>`coalesce(sum(case when ${payments.status} = 'pending' and ${payments.dueDate} is not null and ${payments.dueDate} < ${todayStr} then ${payments.amountCents} else 0 end), 0)`,
+      receivable: sql<number>`coalesce(sum(case when ${payments.status} in (${openList}) then ${payments.amountCents} else 0 end), 0)`,
+      overdue: sql<number>`coalesce(sum(case when ${payments.status} in (${openList}) and ${payments.dueDate} is not null and ${payments.dueDate} < ${todayStr} then ${payments.amountCents} else 0 end), 0)`,
       refunded: sql<number>`coalesce(sum(case when ${payments.status} = 'refunded' then ${payments.amountCents} else 0 end), 0)`,
       total: count(),
     })
@@ -63,7 +77,8 @@ export default async function FinanceiroPage({
   const monthStart = saoPauloMonthStart(now);
   const lastMonthStart = saoPauloMonthStart(new Date(monthStart.getTime() - 1));
   const conds: SQL[] = [base];
-  if (status === "overdue") conds.push(eq(payments.status, "pending"), isNotNull(payments.dueDate), lt(payments.dueDate, todayStr));
+  if (status === "open") conds.push(inArray(payments.status, [...AR_OPEN_STATUSES]));
+  else if (status === "overdue") conds.push(inArray(payments.status, [...AR_OPEN_STATUSES]), isNotNull(payments.dueDate), lt(payments.dueDate, todayStr));
   else if (status !== "all") conds.push(eq(payments.status, status as "pending" | "paid" | "partially_paid" | "canceled" | "refunded" | "partially_refunded"));
   if (period === "month") conds.push(gte(payments.createdAt, monthStart));
   else if (period === "last") conds.push(and(gte(payments.createdAt, lastMonthStart), lt(payments.createdAt, monthStart))!);
@@ -83,7 +98,7 @@ export default async function FinanceiroPage({
   const [summaryRows, filteredRows, patientOpts] = await Promise.all([summaryPromise, filteredPromise, patientOptsPromise]);
 
   const received = Number(summaryRows[0]?.received ?? 0);
-  const pending = Number(summaryRows[0]?.pending ?? 0);
+  const receivable = Number(summaryRows[0]?.receivable ?? 0);
   const overdue = Number(summaryRows[0]?.overdue ?? 0);
   const refunded = Number(summaryRows[0]?.refunded ?? 0);
   const totalCount = Number(summaryRows[0]?.total ?? 0);
@@ -134,10 +149,10 @@ export default async function FinanceiroPage({
           "Vencido" leva direto às cobranças vencidas. Como o número é de todo o
           período, o link zera o filtro de período para a lista bater com o valor. */}
       <div className="stagger grid grid-cols-2 gap-4 xl:grid-cols-4">
-        <SummaryTile href="/financeiro?status=paid" active={status === "paid"} tone="success" Icon={IconWallet} value={brl(received)} label="Recebido" />
-        <SummaryTile href="/financeiro?status=pending" active={status === "pending"} tone="warn" Icon={IconClock} value={brl(pending)} label="A receber" />
-        <SummaryTile href="/financeiro?status=overdue" active={status === "overdue"} tone="danger" Icon={IconClock} value={brl(overdue)} label="Vencido" />
-        <SummaryTile href="/financeiro?status=refunded" active={status === "refunded"} tone="muted" Icon={IconWallet} value={brl(refunded)} label="Estornado" />
+        <SummaryTile statusKey="paid" active={status === "paid"} tone="success" Icon={IconWallet} value={brl(received)} label="Recebido" />
+        <SummaryTile statusKey="open" active={status === "open"} tone="warn" Icon={IconClock} value={brl(receivable)} label="A receber" />
+        <SummaryTile statusKey="overdue" active={status === "overdue"} tone="danger" Icon={IconClock} value={brl(overdue)} label="Vencido" />
+        <SummaryTile statusKey="refunded" active={status === "refunded"} tone="muted" Icon={IconWallet} value={brl(refunded)} label="Estornado" />
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -155,6 +170,9 @@ export default async function FinanceiroPage({
               <IconWallet className="mb-2 h-6 w-6 text-faint" />
               <p className="text-sm font-medium text-ink">Nenhuma cobrança neste filtro</p>
               <p className="mt-1 text-xs text-muted">Ajuste o status ou o período.</p>
+              {(status !== "all" || period !== "all") ? (
+                <Link href="/financeiro" className="btn btn-sm btn-outline mt-3" data-finance-clear>Ver todas as cobranças<LinkPending /></Link>
+              ) : null}
             </div>
           ) : (
             <>
@@ -191,7 +209,7 @@ export default async function FinanceiroPage({
                         </td>
                         <td className="text-right">
                           <div className="flex items-center justify-end gap-2">
-                            {p.status === "pending" ? (
+                            {canMarkPaid(p.status) ? (
                               <ConfirmSubmitButton
                                 action={markPaid}
                                 fields={{ id: p.id }}
@@ -235,7 +253,7 @@ export default async function FinanceiroPage({
                     <li key={p.id} className="card card-pad">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="truncate font-medium text-ink">{p.description}</div>
+                          <div className="truncate font-medium text-ink" title={p.description}>{p.description}</div>
                           <div className="text-xs text-faint">{p.patientName ?? "—"} · {paymentMethodLabel[p.method]}{p.appointmentId ? " · consulta" : ""}</div>
                         </div>
                         <div className="shrink-0 text-right font-semibold text-ink">{brl(p.amountCents)}</div>
@@ -251,7 +269,7 @@ export default async function FinanceiroPage({
                         </span>
                       </div>
                       <div className="mt-3 flex items-center gap-2">
-                        {p.status === "pending" ? (
+                        {canMarkPaid(p.status) ? (
                           <ConfirmSubmitButton
                             action={markPaid}
                             fields={{ id: p.id }}
@@ -266,7 +284,7 @@ export default async function FinanceiroPage({
                             successMessage="Recebimento registrado."
                           />
                         ) : null}
-                        <Link href={`/financeiro/${p.id}`} className={`btn btn-sm btn-outline ${p.status === "pending" ? "" : "flex-1"}`}>Detalhes <IconArrowRight className="h-4 w-4" /></Link>
+                        <Link href={`/financeiro/${p.id}`} className={`btn btn-sm btn-outline ${canMarkPaid(p.status) ? "" : "flex-1"}`}>Detalhes <IconArrowRight className="h-4 w-4" /></Link>
                       </div>
                     </li>
                   );
@@ -323,14 +341,14 @@ const TILE_TONE = {
 } as const;
 
 function SummaryTile({
-  href,
+  statusKey,
   active,
   tone,
   Icon,
   value,
   label,
 }: {
-  href: string;
+  statusKey: string;
   active: boolean;
   tone: keyof typeof TILE_TONE;
   Icon: (p: { className?: string }) => React.ReactNode;
@@ -338,11 +356,15 @@ function SummaryTile({
   label: string;
 }) {
   const t = TILE_TONE[tone];
+  // Alterna: clicar um cartão já ativo limpa o filtro (volta a "Todos") em vez de
+  // ser um clique morto na mesma URL — coerente com o selo "Filtrando".
+  const href = active ? "/financeiro" : `/financeiro?status=${statusKey}`;
   return (
     <Link
       href={href}
       aria-current={active || undefined}
       data-summary-tile={label}
+      title={active ? `Remover o filtro ${label}` : `Filtrar por ${label}`}
       className={`group card card-pad card-hover min-w-0 block ${active ? "border-brand ring-2 ring-brand" : ""}`}
     >
       <div className="mb-3 flex items-start justify-between gap-2">

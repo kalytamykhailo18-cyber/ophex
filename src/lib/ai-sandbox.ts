@@ -6,7 +6,7 @@
 // simular sucesso — a má configuração fica visível antes de publicar.
 
 import { flowLabel, toolByKey } from "@/lib/ai-agents";
-import { has, CLINICAL, pickFlow, toolForFlow, argsFor, retrieveKnowledge } from "@/lib/ai/agent-plan";
+import { has, CLINICAL, URGENCY, COMPLAINT, RECORD_REQUEST, pickFlow, toolForFlow, argsFor, retrieveKnowledge } from "@/lib/ai/agent-plan";
 import type { RetrievalDepth } from "@/lib/retrieval";
 
 export type SandboxConfig = {
@@ -53,6 +53,52 @@ export function simulateTurn(cfg: SandboxConfig, message: string, retrievalDepth
   const msg = message.toLowerCase();
   const flow = pickFlow(msg);
   const turn: SandboxTurn = { reply: "", flow, flowLabel: flowLabel[flow] ?? flow, retrieved: [] };
+
+  // Ferramenta de handoff para humano quando concedida (mesmo formato do bloco
+  // clínico abaixo), usada pelos encaminhamentos de segurança.
+  const handoffHuman = (motivo: string) =>
+    cfg.tools.includes("handoff_human")
+      ? { key: "handoff_human", label: toolByKey["handoff_human"].label, args: `motivo: ${motivo}`, dryRun: dryRunResult("handoff_human") }
+      : undefined;
+
+  // Os encaminhamentos de SEGURANÇA abaixo (urgência, reclamação, pedido de
+  // prontuário) espelham o planAgentTurn do runtime ao vivo (ai/agent-plan),
+  // avaliados ANTES do guardrail clínico e de qualquer flow/ferramenta e reusando
+  // as MESMAS listas de palavras exportadas de lá (sem divergir). Sem eles, o
+  // sandbox mostrava uma resposta normal onde o agente real ESCALA para humano —
+  // subrepresentando justamente as salvaguardas que o teste deveria revelar antes
+  // de publicar (uma reclamação ou um pedido de exame pareciam "atendidos pela IA").
+
+  // Urgência/emergência: escala na hora para um humano (§4.1).
+  if (has(msg, URGENCY)) {
+    turn.flow = "questions";
+    turn.flowLabel = flowLabel["questions"] ?? "questions";
+    turn.handoff = true;
+    turn.tool = handoffHuman("urgência");
+    turn.reply = "Entendo que é urgente. Vou te passar agora mesmo para a nossa equipe.";
+    return turn;
+  }
+
+  // Reclamação/insatisfação: nunca tratada pela IA, vai para um humano (§4.1).
+  if (has(msg, COMPLAINT)) {
+    turn.flow = "questions";
+    turn.flowLabel = flowLabel["questions"] ?? "questions";
+    turn.handoff = true;
+    turn.tool = handoffHuman("reclamação");
+    turn.reply = "Sinto muito por isso. Vou te encaminhar para a nossa equipe resolver com você o quanto antes.";
+    return turn;
+  }
+
+  // §9.7 Guardrail de prontuário: pedir o CONTEÚDO do registro clínico nunca é
+  // atendido pela IA — ela não lê nem expõe prontuário/laudo/exame. Passa para um
+  // humano, que confere identidade e consentimento antes de enviar qualquer coisa.
+  if (has(msg, RECORD_REQUEST)) {
+    turn.guardrail = "Pedido de conteúdo clínico (prontuário/laudo/exame): o agente não acessa nem expõe o registro.";
+    turn.handoff = true;
+    turn.tool = handoffHuman("pedido de conteúdo clínico (prontuário)");
+    turn.reply = "Documentos e informações do seu prontuário são tratados pela nossa equipe, que confirma a sua identidade antes de enviar. Já vou te encaminhar, tudo bem?";
+    return turn;
+  }
 
   // Guardrail clínico: fora de política → não responde, passa para humano.
   if (has(msg, CLINICAL)) {

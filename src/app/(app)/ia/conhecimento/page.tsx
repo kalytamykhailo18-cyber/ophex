@@ -8,6 +8,7 @@ import { sourceStatusLabel, sourceStatusBadge, sourceTypeLabel, sourceIsActive }
 import { PLANS, type PlanId } from "@/lib/billing";
 import PageHeader from "@/components/PageHeader";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import { FilterSubmit } from "@/components/ui/FilterSubmit";
 import { IconSparkles, IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Base de conhecimento" };
@@ -35,8 +36,12 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
   const atCap = used >= cap;
 
   const colName = new Map(collections.map((c) => [c.id, c.name]));
+  // `sources` vem filtrado só por empresa (a fonte não tem clinicId próprio);
+  // a visibilidade de clínica mora na coleção. Restringimos a busca às coleções
+  // visíveis (colName = conjunto já filtrado por clínica) para um usuário de
+  // clínica não ver títulos/trechos de fontes de outra clínica da mesma empresa.
   const matches = query
-    ? sources.filter((s) => (s.title + " " + s.content).toLowerCase().includes(query.toLowerCase())).slice(0, 20)
+    ? sources.filter((s) => colName.has(s.collectionId) && (s.title + " " + s.content).toLowerCase().includes(query.toLowerCase())).slice(0, 20)
     : [];
 
   return (
@@ -53,8 +58,9 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
 
       {/* Busca */}
       <form className="mb-5 flex items-center gap-2">
-        <input name="q" defaultValue={query} className="input flex-1" placeholder="Buscar na base de conhecimento…" />
-        <button className="btn btn-outline">Buscar</button>
+        <input name="q" defaultValue={query} className="input flex-1" placeholder="Buscar na base de conhecimento…" aria-label="Buscar na base de conhecimento" />
+        <FilterSubmit className="btn btn-outline" pendingLabel="Buscando...">Buscar</FilterSubmit>
+        {query ? <Link href="/ia/conhecimento" className="btn btn-ghost shrink-0" data-clear-search>Limpar</Link> : null}
       </form>
       {query ? (
         <div className="card card-pad mb-5">
@@ -80,6 +86,9 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
               })}
             </ul>
           )}
+          {matches.length === 20 ? (
+            <p className="mt-2 text-xs text-faint" data-knowledge-search-capped>Mostrando os 20 primeiros resultados. Refine a busca para encontrar outros.</p>
+          ) : null}
         </div>
       ) : null}
 

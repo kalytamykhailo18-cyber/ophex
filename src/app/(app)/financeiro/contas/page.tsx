@@ -27,7 +27,9 @@ import {
 } from "@/lib/actions/books";
 import PageHeader from "@/components/PageHeader";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import LinkPending from "@/components/ui/LinkPending";
 import ConfirmReasonButton from "@/components/ui/ConfirmReasonButton";
+import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import { IconArrowRight, IconWallet } from "@/components/icons";
 
 export const metadata = { title: "Contas e conciliação" };
@@ -89,7 +91,7 @@ export default async function ContasPage({ searchParams }: { searchParams: Promi
   ) : null;
 
   const tabLink = (t: Tab, label: string) => (
-    <Link href={`/financeiro/contas?tab=${t}`} role="tab" aria-selected={tab === t} aria-current={tab === t || undefined} className="vtab">{label}</Link>
+    <Link href={`/financeiro/contas?tab=${t}`} role="tab" aria-selected={tab === t} aria-current={tab === t || undefined} className="vtab">{label}{tab === t ? null : <LinkPending />}</Link>
   );
 
   return (
@@ -245,7 +247,19 @@ function PayablesTab({ rows, clinicSelect, overdueOnly }: { rows: (typeof payabl
                   <div className="mt-3 flex flex-wrap gap-2">
                     {p.status === "open" ? (
                       <>
-                        <form action={markPayablePaid}><input type="hidden" name="id" value={p.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Marcando...">Marcar paga</SubmitButton></form>
+                        <ConfirmSubmitButton
+                          action={markPayablePaid}
+                          fields={{ id: p.id }}
+                          danger={false}
+                          triggerLabel="Marcar paga"
+                          triggerClassName="btn btn-sm btn-outline"
+                          triggerProps={{ "data-pay-payable": p.id }}
+                          title="Registrar pagamento da conta?"
+                          description={<>Marcar a conta <strong>{p.description}</strong> de <strong>{brl(p.amountCents)}</strong> como paga? Ela entra no caixa como saída e não há como reabrir pela tela.</>}
+                          confirmLabel="Marcar paga"
+                          cancelLabel="Voltar"
+                          successMessage="Conta marcada como paga."
+                        />
                         <ConfirmReasonButton
                           action={cancelPayable}
                           fields={{ id: p.id }}

@@ -21,6 +21,16 @@ const STATUS_MSG: Record<ApptStatus, string> = {
   no_show: "Marcada como falta.",
 };
 
+// Retorno honesto quando a ação NÃO se aplicou (antes tudo virava "sucesso", mesmo
+// numa transição inválida ou numa corrida perdida). Regra RBAC+UX: todo caso visível.
+type FailReason = "invalid" | "forbidden" | "stale" | "notfound";
+const FAIL_MSG: Record<FailReason, string> = {
+  forbidden: "Só a gestão pode confirmar uma consulta antes do pagamento.",
+  stale: "A consulta mudou de situação em outro lugar. Atualizamos a tela.",
+  notfound: "Consulta não encontrada. Atualizamos a tela.",
+  invalid: "Essa mudança não é possível na situação atual da consulta.",
+};
+
 // Ações de uma consulta na agenda e no detalhe: mudança de situação, cancelar
 // (com confirmação + motivo, auditado) e registrar chegada. Dá retorno por
 // aviso (toast) e oferece "Desfazer" nas mudanças reversíveis (falta/cancelar),
@@ -49,6 +59,13 @@ export default function ApptActions({
   const [canceling, setCanceling] = useState(false);
   const btn = `btn btn-${size}`;
 
+  // Avisa o motivo de a ação não ter se aplicado: corrida perdida é benigna (info,
+  // já atualizamos a tela); falta de permissão / inválido é erro.
+  function notifyFail(reason: FailReason) {
+    if (reason === "stale") toast.info(FAIL_MSG[reason]);
+    else toast.error(FAIL_MSG[reason]);
+  }
+
   // Reverte para "agendada" (desfazer de falta/cancelamento). canceled->scheduled
   // e no_show->scheduled são transições válidas.
   function undoToScheduled() {
@@ -56,9 +73,14 @@ export default function ApptActions({
     fd.set("id", id);
     fd.set("status", "scheduled");
     startTransition(async () => {
-      await setAppointmentStatus(fd);
-      router.refresh();
-      toast.success("Consulta reaberta.");
+      try {
+        const res = await setAppointmentStatus(fd);
+        router.refresh();
+        if (res.ok) toast.success("Consulta reaberta.");
+        else notifyFail(res.reason);
+      } catch {
+        toast.error("Não foi possível reabrir a consulta. Tente novamente.");
+      }
     });
   }
 
@@ -68,14 +90,23 @@ export default function ApptActions({
     fd.set("id", id);
     fd.set("status", status);
     startTransition(async () => {
-      await setAppointmentStatus(fd);
-      router.refresh();
-      setRunning(null);
-      toast.toast({
-        message: STATUS_MSG[status],
-        kind: "success",
-        action: status === "no_show" ? { label: "Desfazer", onClick: undoToScheduled } : undefined,
-      });
+      try {
+        const res = await setAppointmentStatus(fd);
+        router.refresh();
+        if (res.ok) {
+          toast.toast({
+            message: STATUS_MSG[status],
+            kind: "success",
+            action: status === "no_show" ? { label: "Desfazer", onClick: undoToScheduled } : undefined,
+          });
+        } else {
+          notifyFail(res.reason);
+        }
+      } catch {
+        toast.error("Não foi possível atualizar a consulta. Tente novamente.");
+      } finally {
+        setRunning(null);
+      }
     });
   }
 
@@ -84,10 +115,16 @@ export default function ApptActions({
     const fd = new FormData();
     fd.set("id", id);
     startTransition(async () => {
-      await setCheckIn(fd);
-      router.refresh();
-      setRunning(null);
-      toast.success("Chegada registrada.");
+      try {
+        const res = await setCheckIn(fd);
+        router.refresh();
+        if (res.ok) toast.success("Chegada registrada.");
+        else notifyFail(res.reason);
+      } catch {
+        toast.error("Não foi possível registrar a chegada. Tente novamente.");
+      } finally {
+        setRunning(null);
+      }
     });
   }
 
@@ -97,12 +134,18 @@ export default function ApptActions({
     fd.set("id", id);
     fd.set("reason", reason);
     startTransition(async () => {
-      await cancelAppointment(fd);
-      router.refresh();
-      setCanceling(false);
-      setCancelOpen(false);
-      setReason("");
-      toast.toast({ message: "Consulta cancelada.", kind: "success", action: { label: "Desfazer", onClick: undoToScheduled } });
+      try {
+        const res = await cancelAppointment(fd);
+        router.refresh();
+        setCancelOpen(false);
+        setReason("");
+        if (res.ok) toast.toast({ message: "Consulta cancelada.", kind: "success", action: { label: "Desfazer", onClick: undoToScheduled } });
+        else notifyFail(res.reason);
+      } catch {
+        toast.error("Não foi possível cancelar a consulta. Tente novamente.");
+      } finally {
+        setCanceling(false);
+      }
     });
   }
 

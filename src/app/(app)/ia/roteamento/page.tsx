@@ -24,9 +24,10 @@ import { IconSparkles, IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Roteamento e custo de IA" };
 
-export default async function RoteamentoPage() {
+export default async function RoteamentoPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
   const user = await requireUser();
   await requireCap(user, "settings.view");
+  const { saved } = await searchParams;
 
   const [sub] = await db.select({ plan: subscriptions.plan }).from(subscriptions).where(eq(subscriptions.companyId, user.companyId)).limit(1);
   const plan: PlanId = (sub?.plan as PlanId) ?? "profissional";
@@ -63,6 +64,12 @@ export default async function RoteamentoPage() {
       >
         <Link href="/ia/uso" className="btn btn-outline">Ver uso e custo</Link>
       </PageHeader>
+
+      {saved === "1" && (
+        <div className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 p-3 text-sm text-success" data-routing-saved>
+          Ajuste fino salvo. O roteamento passa a valer nas próximas respostas da IA.
+        </div>
+      )}
 
       {clamped.length > 0 && (
         <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">

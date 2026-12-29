@@ -29,8 +29,15 @@ export default function PaymentForm({ patients }: { patients: Opt[] }) {
   const [state, action] = useActionState(createPayment, undefined);
   const toast = useToast();
   const [open, setOpen] = useState(false);
+  // Campos controlados: no React 19 o <form action> reseta ao concluir a ação
+  // (requestFormReset), inclusive quando ela retorna {error}. Sem estado próprio,
+  // um erro de servidor (ex.: paciente fora do acesso) apagaria tudo o preenchido.
+  const [patientId, setPatientId] = useState("");
+  const [description, setDescription] = useState("");
+  const [amount, setAmount] = useState("");
+  const [method, setMethod] = useState("pix");
   const { validateAll, reset: resetValidation, fieldProps, errorFor, formRef } = useInlineValidation(validators);
-  const { triggerRef } = useRevealFocus(open, formRef);
+  const { triggerRef } = useRevealFocus(open, formRef, { onClose: () => setOpen(false) });
   const lastShown = useRef<typeof state>(undefined);
 
   useEffect(() => {
@@ -40,6 +47,10 @@ export default function PaymentForm({ patients }: { patients: Opt[] }) {
       toast.success("Cobrança gerada.");
       formRef.current?.reset();
       resetValidation();
+      setPatientId("");
+      setDescription("");
+      setAmount("");
+      setMethod("pix");
       setOpen(false);
     } else if (state.error) {
       toast.error(state.error);
@@ -71,7 +82,7 @@ export default function PaymentForm({ patients }: { patients: Opt[] }) {
 
       <div>
         <label className="label">Paciente</label>
-        <select name="patientId" required defaultValue="" className="select" {...fieldProps("patientId")}>
+        <select name="patientId" required className="select" {...fieldProps("patientId")} value={patientId} onChange={(e) => { setPatientId(e.target.value); fieldProps("patientId").onChange?.(e); }}>
           <option value="" disabled>Selecione o paciente</option>
           {patients.map((p) => (
             <option key={p.id} value={p.id}>{p.name}</option>
@@ -82,19 +93,19 @@ export default function PaymentForm({ patients }: { patients: Opt[] }) {
 
       <div>
         <label className="label">Descrição</label>
-        <input name="description" required placeholder="Ex.: Consulta" className="input" {...fieldProps("description")} />
+        <input name="description" required placeholder="Ex.: Consulta" className="input" {...fieldProps("description")} value={description} onChange={(e) => { setDescription(e.target.value); fieldProps("description").onChange?.(e); }} />
         <FieldError id="description-error" message={errorFor("description")} />
       </div>
 
       <div className="flex gap-2">
         <div className="w-1/2">
           <label className="label">Valor (R$)</label>
-          <input name="amount" required inputMode="decimal" placeholder="350,00" className="input" {...fieldProps("amount")} />
+          <input name="amount" required inputMode="decimal" placeholder="350,00" className="input" {...fieldProps("amount")} value={amount} onChange={(e) => { setAmount(e.target.value); fieldProps("amount").onChange?.(e); }} />
           <FieldError id="amount-error" message={errorFor("amount")} />
         </div>
         <div className="w-1/2">
           <label className="label">Método</label>
-          <select name="method" defaultValue="pix" className="select">
+          <select name="method" value={method} onChange={(e) => setMethod(e.target.value)} className="select">
             <option value="pix">PIX</option>
             <option value="card">Cartão</option>
             <option value="boleto">Boleto</option>

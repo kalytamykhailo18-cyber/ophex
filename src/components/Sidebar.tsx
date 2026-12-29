@@ -5,6 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import NavPending from "@/components/NavPending";
 import HelpDrawer from "@/components/HelpDrawer";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { CmdKHint } from "@/components/ui/CmdKHint";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
 import { useDelayedUnmount } from "@/components/ui/useDelayedUnmount";
 import {
@@ -235,6 +237,14 @@ export default function Sidebar({
         ref={drawerRef}
         id="app-nav-drawer"
         data-app-chrome
+        // Mesmo elemento serve o drawer modal do mobile E a coluna fixa do desktop.
+        // `open` só é true no mobile, então só aí vira dialog/modal: sem aria-modal
+        // a armadilha de foco só prende o Tab — um leitor de tela (cursor virtual do
+        // VoiceOver/TalkBack) ainda vaza para o conteúdo atrás do backdrop (§143).
+        // No desktop fica sem esses atributos (é uma <aside> complementar normal).
+        role={open ? "dialog" : undefined}
+        aria-modal={open ? true : undefined}
+        aria-label={open ? "Menu de navegação" : undefined}
         className={`fixed inset-y-0 left-0 z-50 flex h-screen w-[17rem] max-w-[85vw] shrink-0 flex-col border-r border-line bg-surface transition-transform duration-300 lg:sticky lg:top-0 lg:z-auto lg:w-64 lg:max-w-none lg:translate-x-0 ${
           open ? "translate-x-0 shadow-2xl" : "-translate-x-full lg:shadow-none"
         }`}
@@ -272,7 +282,7 @@ export default function Sidebar({
           >
             <IconSearch className="h-4 w-4 shrink-0" />
             <span className="flex-1">Busca rápida</span>
-            <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] font-medium text-faint">⌘K</kbd>
+            <CmdKHint className="rounded border border-line bg-surface px-1.5 py-0.5 text-[10px] font-medium text-faint" />
           </button>
         </div>
 
@@ -338,12 +348,12 @@ export default function Sidebar({
               <IconLock className={`h-[18px] w-[18px] ${isActive("/conta") ? "text-white" : "text-[#475569]"}`} /> Minha conta
             </Link>
             <form action={logoutAction} className="mt-1">
-              <button
-                type="submit"
+              <SubmitButton
                 className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-muted transition-all hover:bg-danger-50 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+                pendingLabel="Saindo..."
               >
                 <IconLogout className="h-[18px] w-[18px] text-[#c23b3b]" /> Sair
-              </button>
+              </SubmitButton>
             </form>
           </nav>
         </div>

@@ -7,6 +7,7 @@ import { searchContacts } from "@/lib/actions/patients";
 import { IconSearch, IconUsers, IconArrowRight, IconPlus, IconClock } from "@/components/icons";
 import { Spinner } from "@/components/ui/SubmitButton";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
+import { CmdKHint } from "@/components/ui/CmdKHint";
 import { useDelayedUnmount } from "@/components/ui/useDelayedUnmount";
 import { RECENT_PATIENTS_KEY } from "@/components/pacientes/RecentPatientTracker";
 
@@ -82,7 +83,13 @@ export default function CommandPalette({ allowedCaps, role }: { allowedCaps: str
   const [pending, startTransition] = useTransition();
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
+  // Sequência de busca: o debounce reduz, mas não elimina, pedidos sobrepostos
+  // (uma pausa e seguir digitando enquanto um pedido lento está em voo). Sem isto,
+  // o resultado de um termo anterior pode resolver por último e cair sob o termo
+  // atual. Só aplicamos a resposta do último pedido disparado.
+  const reqSeq = useRef(0);
   // Options are driven by arrow keys + aria-activedescendant (tabindex=-1), so
   // the trap keeps Tab on the search input and never leaks to the page behind.
   useFocusTrap(open, panelRef);
@@ -151,11 +158,13 @@ export default function CommandPalette({ allowedCaps, role }: { allowedCaps: str
       return;
     }
     const handle = setTimeout(() => {
+      const seq = ++reqSeq.current;
       startTransition(async () => {
         try {
-          setContacts(await searchContacts(term));
+          const res = await searchContacts(term);
+          if (reqSeq.current === seq) setContacts(res);
         } catch {
-          setContacts([]);
+          if (reqSeq.current === seq) setContacts([]);
         }
       });
     }, 180);
@@ -177,9 +186,30 @@ export default function CommandPalette({ allowedCaps, role }: { allowedCaps: str
     setActive(0);
   }, [term]);
 
+  // A lista rola (max-h-[50vh]); ao navegar com as setas, mantém a opção ativa
+  // visível. Sem isto, descer além da dobra escondia o item destacado e a
+  // navegação por teclado "sumia". block:"nearest" não rola à toa e é instantâneo
+  // (sem behavior:smooth → respeita reduced-motion).
+  useEffect(() => {
+    if (!open) return;
+    const el = listRef.current?.querySelector<HTMLElement>(`#cmdk-opt-${active}`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [active, open, results.length]);
+
   const go = useCallback(
     (href: string) => {
       setOpen(false);
+      // Aciona a barra de progresso de topo para a navegação programática (router.push
+      // não dispara clique em <a>), só quando o destino é diferente do atual — assim o
+      // salto pela paleta dá o mesmo feedback de um link.
+      try {
+        const url = new URL(href, window.location.href);
+        if (url.pathname !== window.location.pathname || url.search !== window.location.search) {
+          window.dispatchEvent(new Event("ophex:nav-start"));
+        }
+      } catch {
+        /* href relativo inválido: segue sem barra */
+      }
       router.push(href);
     },
     [router],
@@ -243,7 +273,7 @@ export default function CommandPalette({ allowedCaps, role }: { allowedCaps: str
           {pending ? <Spinner className="shrink-0 text-faint" /> : null}
         </div>
 
-        <ul id="cmdk-list" role="listbox" className="max-h-[50vh] overflow-y-auto py-1" data-command-list>
+        <ul ref={listRef} id="cmdk-list" role="listbox" className="max-h-[50vh] overflow-y-auto py-1" data-command-list>
           {results.length === 0 ? (
             <li className="px-4 py-6 text-center text-sm text-faint">
               {term.length >= 2 ? "Nada encontrado." : "Digite para buscar um paciente ou página."}
@@ -291,7 +321,7 @@ export default function CommandPalette({ allowedCaps, role }: { allowedCaps: str
 
         <div className="flex items-center justify-between border-t border-line px-4 py-2 text-[11px] text-faint">
           <span>↑↓ navegar · Enter abrir · Esc fechar</span>
-          <span>⌘K</span>
+          <CmdKHint />
         </div>
       </div>
     </div>,

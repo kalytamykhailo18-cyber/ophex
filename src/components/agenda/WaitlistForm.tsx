@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useRef } from "react";
 import { addToWaitlist } from "@/lib/actions/waitlist";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 type Opt = { id: string; name: string };
 
@@ -70,7 +71,8 @@ export default function WaitlistForm({
       {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       {state?.ok ? <p className="anim-field rounded-lg bg-success-50 px-3 py-2 text-sm text-success">Adicionado à lista de espera.</p> : null}
 
-      <button type="submit" disabled={pending} className="btn btn-primary w-full">
+      <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-primary w-full">
+        {pending && <Spinner className="mr-2" />}
         {pending ? "Salvando..." : "Adicionar à lista"}
       </button>
     </form>

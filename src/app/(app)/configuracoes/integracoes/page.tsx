@@ -1,6 +1,7 @@
 import Link from "next/link";
 import PageHeader from "@/components/PageHeader";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 import { requireUser, requireCap } from "@/lib/guard";
 import { listIntegrations, type IntegrationView } from "@/lib/integrations-server";
 import { STATUS_LABEL, STATUS_BADGE, canManageIntegrations } from "@/lib/integrations";
@@ -65,7 +66,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             <form action={connectIntegration} className="flex flex-wrap items-end gap-2">
               <input type="hidden" name="key" value={it.key} />
               <label className="text-xs">{it.credentialLabel}
-                <input name="credential" type="password" required autoComplete="off" placeholder="cole aqui — não será exibida depois" className="input input-sm ml-1 w-64" />
+                <PasswordInput name="credential" required autoComplete="off" placeholder="cole aqui — não será exibida depois" className="input input-sm w-full" wrapperClassName="ml-1 inline-block w-64 align-middle" />
               </label>
               <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Conectando...">Conectar</SubmitButton>
             </form>
@@ -75,6 +76,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         {(it.status === "pending") && (
           <div className="flex flex-wrap items-center gap-2">
             <form action={testIntegration}><input type="hidden" name="key" value={it.key} /><SubmitButton className="btn btn-xs btn-outline" pendingLabel="Testando...">Testar conexão</SubmitButton></form>
+            <ReauthDetails it={it} />
             <DisconnectButton it={it} />
           </div>
         )}
@@ -82,6 +84,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         {(it.status === "connected") && (
           <div className="flex flex-wrap items-center gap-2">
             <form action={testIntegration}><input type="hidden" name="key" value={it.key} /><SubmitButton className="btn btn-xs btn-outline" pendingLabel="Testando...">Testar conexão</SubmitButton></form>
+            <ReauthDetails it={it} />
             <DisconnectButton it={it} />
           </div>
         )}
@@ -91,7 +94,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
             <form action={reauthIntegration} className="flex flex-wrap items-end gap-2">
               <input type="hidden" name="key" value={it.key} />
               <label className="text-xs">Nova {it.credentialLabel}
-                <input name="credential" type="password" autoComplete="off" className="input input-sm ml-1 w-64" />
+                <PasswordInput name="credential" required autoComplete="off" placeholder="cole a nova credencial" className="input input-sm w-full" wrapperClassName="ml-1 inline-block w-64 align-middle" />
               </label>
               <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Reautenticando...">Reautenticar</SubmitButton>
             </form>
@@ -109,12 +112,12 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     <div className="stagger mx-auto max-w-4xl">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Canais e integrações" subtitle="Conecte as plataformas externas. O estado de cada uma é honesto: o que falta você fornecer e o que aguarda aprovação da plataforma." />
 
-      {sp.ok && <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Integração atualizada.</div>}
-      {sp.off && <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Integração desconectada.</div>}
-      {sp.tested && <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Teste de conexão registrado.</div>}
-      {sp.err && <div className="mb-4 rounded-lg bg-danger-50 p-3 text-sm text-danger">Informe a credencial para conectar esta integração.</div>}
+      {sp.ok && <div className="anim-field mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Integração atualizada.</div>}
+      {sp.off && <div className="anim-field mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Integração desconectada.</div>}
+      {sp.tested && <div className="anim-field mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Teste de conexão registrado.</div>}
+      {sp.err && <div className="anim-field mb-4 rounded-lg bg-danger-50 p-3 text-sm text-danger">Informe a credencial para conectar esta integração.</div>}
       {sp.bloqueado && isFeatureKey(sp.bloqueado) && (
-        <div className="mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn" data-feature-blocked={sp.bloqueado}>
+        <div className="anim-field mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn" data-feature-blocked={sp.bloqueado}>
           {FEATURE_LABEL[sp.bloqueado]} faz parte do plano {PLANS[minPlanForFeature(sp.bloqueado)].name}.{" "}
           <Link href="/configuracoes/assinatura" className="rounded font-semibold underline transition-all hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current">Ver planos</Link> para liberar.
         </div>
@@ -131,6 +134,24 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         </section>
       ))}
     </div>
+  );
+}
+
+// Trocar a credencial de uma integração já conectada/pendente sem precisar
+// desconectar primeiro — cumpre a promessa do aviso ("basta enviar uma nova").
+// reauthIntegration aceita qualquer estado != not_connected (WHERE no servidor).
+function ReauthDetails({ it }: { it: IntegrationView }) {
+  return (
+    <details className="inline-block" data-reauth={it.key}>
+      <summary className="btn btn-xs btn-outline cursor-pointer list-none">Trocar credencial</summary>
+      <form action={reauthIntegration} className="anim-field mt-2 flex flex-wrap items-end gap-2 rounded-lg border border-line bg-surface-2 p-2">
+        <input type="hidden" name="key" value={it.key} />
+        <label className="text-xs">Nova {it.credentialLabel}
+          <PasswordInput name="credential" required autoComplete="off" placeholder="cole a nova credencial" className="input input-sm w-full" wrapperClassName="ml-1 inline-block w-56 align-middle" />
+        </label>
+        <SubmitButton className="btn btn-xs btn-primary" pendingLabel="Salvando...">Salvar</SubmitButton>
+      </form>
+    </details>
   );
 }
 

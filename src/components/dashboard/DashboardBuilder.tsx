@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { saveUserLayout, saveRoleDefault } from "@/lib/actions/dashboard";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import { useUnsavedGuard } from "@/components/ui/UnsavedGuard";
 import { IconX, IconPlus, IconChevron } from "@/components/icons";
 
 type Tile = { key: string; title: string; desc: string };
@@ -22,7 +23,12 @@ export default function DashboardBuilder({
   initial: string[];
   available: Tile[];
 }) {
-  const [order, setOrder] = useState<string[]>(initial.filter((k) => available.some((t) => t.key === k)));
+  const baseline = initial.filter((k) => available.some((t) => t.key === k));
+  const [order, setOrder] = useState<string[]>(baseline);
+  // Avisa ao sair da página com um arranjo de blocos ainda não salvo (mesmo
+  // padrão de LeadForm/ChangePasswordForm). O guard só intercepta cliques em
+  // links e fechar/recarregar a aba — não bloqueia o submit da server action.
+  useUnsavedGuard(order.join(",") !== baseline.join(","));
   const titleOf = (k: string) => available.find((t) => t.key === k)?.title ?? k;
   const selected = new Set(order);
   const notSelected = available.filter((t) => !selected.has(t.key));
@@ -54,8 +60,8 @@ export default function DashboardBuilder({
               <li key={k} data-tile={k} className="anim-field flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2">
                 <span className="text-sm font-medium text-ink">{titleOf(k)}</span>
                 <span className="flex items-center gap-1">
-                  <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Subir" className="btn btn-xs btn-ghost disabled:opacity-30"><IconChevron className="h-3.5 w-3.5 rotate-[-90deg]" /></button>
-                  <button type="button" onClick={() => move(i, 1)} disabled={i === order.length - 1} aria-label="Descer" className="btn btn-xs btn-ghost disabled:opacity-30"><IconChevron className="h-3.5 w-3.5 rotate-90" /></button>
+                  <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Subir ${titleOf(k)}`} className="btn btn-xs btn-ghost disabled:opacity-30"><IconChevron className="h-3.5 w-3.5 rotate-[-90deg]" /></button>
+                  <button type="button" onClick={() => move(i, 1)} disabled={i === order.length - 1} aria-label={`Descer ${titleOf(k)}`} className="btn btn-xs btn-ghost disabled:opacity-30"><IconChevron className="h-3.5 w-3.5 rotate-90" /></button>
                   <button type="button" onClick={() => remove(k)} aria-label={`Remover ${titleOf(k)}`} className="btn btn-xs btn-danger-ghost"><IconX className="h-3.5 w-3.5" /></button>
                 </span>
               </li>

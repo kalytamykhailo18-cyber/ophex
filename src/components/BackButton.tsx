@@ -18,6 +18,8 @@ export default function BackButton({
   const router = useRouter();
 
   const goBack = () => {
+    // Navegação programática: aciona a barra de topo (voltar não dispara clique em <a>).
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("ophex:nav-start"));
     if (typeof window !== "undefined" && window.history.length > 1) {
       router.back();
     } else {

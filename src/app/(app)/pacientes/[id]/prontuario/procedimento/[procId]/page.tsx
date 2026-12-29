@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { patients, clinics, procedures, procedureMaterials, stockItems, services, payments, users } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
+import { brl } from "@/lib/format";
 import {
   removeProcedureMaterial,
   sendProcedureInstructions,
@@ -184,7 +185,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
             {isAuthor ? (
               <form action={sendProcedureInstructions} className="border-t border-line pt-3">
                 <input type="hidden" name="id" value={proc.id} />
-                <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando...">Enviar instruções ao paciente</SubmitButton>
+                <SubmitButton className={`btn btn-sm ${proc.instructionsSentAt ? "btn-ghost" : "btn-outline"}`} pendingLabel="Enviando...">{proc.instructionsSentAt ? "Reenviar instruções ao paciente" : "Enviar instruções ao paciente"}</SubmitButton>
               </form>
             ) : null}
             {proc.instructionsSentAt ? <p className="text-xs text-success">Instruções enviadas · {dtime(proc.instructionsSentAt)}</p> : null}
@@ -206,7 +207,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
             <h2 className="text-sm font-semibold text-ink">Cobrança</h2>
             {charge ? (
               <div className="text-sm">
-                <p className="text-ink">R$ {(charge.amountCents / 100).toFixed(2)} · <span className="text-muted">{chargeLabel[charge.status] ?? charge.status}</span></p>
+                <p className="text-ink">{brl(charge.amountCents)} · <span className="text-muted">{chargeLabel[charge.status] ?? charge.status}</span></p>
                 <Link href="/financeiro" className="mt-1 inline-block link text-xs">Abrir no financeiro</Link>
               </div>
             ) : (
@@ -217,7 +218,7 @@ export default async function ProcedurePage({ params }: { params: Promise<{ id: 
                     <form action={generateProcedureCharge}>
                       <input type="hidden" name="id" value={proc.id} />
                       <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Gerando..." data-generate-charge="yes">
-                        Gerar cobrança (R$ {(chargeableCents / 100).toFixed(2)})
+                        Gerar cobrança ({brl(chargeableCents)})
                       </SubmitButton>
                     </form>
                   ) : (

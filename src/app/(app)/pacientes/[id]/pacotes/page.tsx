@@ -26,7 +26,7 @@ export default async function PacotesPage({
   const user = await requireUser();
   await requireCap(user, "patients.view");
   const { id } = await params;
-  const { err } = await searchParams;
+  const { err, ok } = await searchParams;
 
   const patRows = await db
     .select({ id: patients.id, name: patients.name })
@@ -75,12 +75,14 @@ export default async function PacotesPage({
     .orderBy(asc(services.name));
 
   const errMsg = err === "nome" ? "Informe um nome ou escolha um serviço." : err === "total" ? "O total de sessões deve ser pelo menos 1." : err === "esgotado" ? "Pacote sem sessões disponíveis." : null;
+  const okMsg = ok === "criado" ? "Pacote criado." : ok === "sessao" ? "Sessão registrada." : null;
 
   return (
     <div data-packages className="stagger">
       <PageHeader backHref={`/pacientes/${id}`} backLabel="Voltar ao contato" title="Pacotes de sessões" subtitle={patient.name} />
 
       {errMsg ? <p className="anim-field mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{errMsg}</p> : null}
+      {okMsg ? <p className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-sm text-success" data-package-ok>{okMsg}</p> : null}
 
       {/* Novo pacote */}
       <div className="card card-pad mb-5" data-package-new>

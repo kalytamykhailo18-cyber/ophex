@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useId, useState } from "react";
 import { publicConfirm, publicCancel, publicReschedule } from "@/lib/actions/public-booking";
-import { SubmitButton } from "@/components/ui/SubmitButton";
+import { SubmitButton, Spinner } from "@/components/ui/SubmitButton";
 
 type Slot = { iso: string; label: string };
 
@@ -29,6 +29,7 @@ export default function PublicManage({
   const [slots, setSlots] = useState<Slot[]>([]);
   const [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [rescheduledMsg, setRescheduledMsg] = useState<string | null>(null);
   const [rescheduleState, rescheduleAction, reschedulePending] = useActionState(publicReschedule, undefined);
 
@@ -41,6 +42,13 @@ export default function PublicManage({
       setRescheduledMsg(rescheduleState.ok);
       setOpenReschedule(false);
       setSelected("");
+    } else if (rescheduleState?.error) {
+      // O horário pode ter sido ocupado por outra pessoa entre a busca dos horários
+      // e o envio (o servidor recusa sob lock). Sem isto, a grade continuava com o
+      // horário indisponível ainda marcado e o paciente reenviava o mesmo slot morto,
+      // preso num loop de erro. Limpa a seleção e recarrega os horários livres do dia.
+      setSelected("");
+      setReloadKey((k) => k + 1);
     }
   }, [rescheduleState]);
 
@@ -55,7 +63,7 @@ export default function PublicManage({
       .catch(() => { if (active) setSlots([]); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [token, date, openReschedule]);
+  }, [token, date, openReschedule, reloadKey]);
 
   return (
     <div className="space-y-3">
@@ -106,8 +114,8 @@ export default function PublicManage({
                 </div>
               )}
               {rescheduleState?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{rescheduleState.error}</p> : null}
-              <button type="submit" disabled={reschedulePending || !selected} className="btn btn-primary w-full">
-                {reschedulePending ? "Remarcando..." : "Confirmar novo horário"}
+              <button type="submit" disabled={reschedulePending || !selected} aria-busy={reschedulePending || undefined} data-pending={reschedulePending ? "" : undefined} className="btn btn-primary w-full">
+                {reschedulePending ? <span className="inline-flex items-center justify-center gap-2"><Spinner /> Remarcando...</span> : "Confirmar novo horário"}
               </button>
             </form>
           ) : null}

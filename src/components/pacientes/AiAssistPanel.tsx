@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { captureRecordingConsent, generateAiDraft, acceptAiDraft, discardAiDraft, type AiAssistState } from "@/lib/actions/ai-clinical";
 import { IconSparkles } from "@/components/icons";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 type Draft = {
   consentCaptured: boolean;
@@ -117,7 +118,7 @@ export default function AiAssistPanel({
             <p className="mt-0.5 text-[11px] text-faint">Anexar/gravar áudio entra com o microfone e a chave de IA; a transcrição por texto já funciona.</p>
           </div>
           {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
-          <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Gerando..." : "Gerar rascunho com IA"}</button>
+          <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-primary">{pending && <Spinner className="mr-2" />}{pending ? "Gerando..." : "Gerar rascunho com IA"}</button>
         </form>
       )}
     </div>

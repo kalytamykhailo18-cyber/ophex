@@ -26,42 +26,50 @@ export default function DocumentAiActions({
     setSummary(null);
     setConfNote(null);
     startInterpret(async () => {
-      const r = await interpretAttachmentAction(documentId);
-      if (!r.ok || !r.interpretation) { setSummary(r.error ?? "Falha."); return; }
-      setSummary(r.interpretation.summary);
-      setConfNote(r.interpretation.confidenceNote);
+      try {
+        const r = await interpretAttachmentAction(documentId);
+        if (!r.ok || !r.interpretation) { setSummary(r.error ?? "Falha."); return; }
+        setSummary(r.interpretation.summary);
+        setConfNote(r.interpretation.confidenceNote);
+      } catch {
+        setSummary("Não foi possível interpretar o documento agora. Tente novamente.");
+      }
     });
   }
 
   function send() {
     setSendMsg(null);
     startSend(async () => {
-      const r = await sendDocumentToPatientAction(documentId, patientId);
-      setSendMsg(r.ok ? { ok: true, text: "Documento liberado ao paciente." } : { ok: false, text: r.error ?? "Falha." });
+      try {
+        const r = await sendDocumentToPatientAction(documentId, patientId);
+        setSendMsg(r.ok ? { ok: true, text: "Documento liberado ao paciente." } : { ok: false, text: r.error ?? "Falha." });
+      } catch {
+        setSendMsg({ ok: false, text: "Não foi possível liberar o documento agora. Tente novamente." });
+      }
     });
   }
 
   return (
     <div className="mt-1" data-doc-ai={documentId}>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={interpret} disabled={interpreting} className="btn btn-sm btn-ghost" data-doc-interpret>
+        <button type="button" onClick={interpret} disabled={interpreting} aria-busy={interpreting || undefined} data-pending={interpreting ? "" : undefined} className="btn btn-sm btn-ghost" data-doc-interpret>
           {interpreting ? "Interpretando..." : "Interpretar com IA"}
         </button>
         {administrative ? (
-          <button type="button" onClick={send} disabled={sending} className="btn btn-sm btn-ghost" data-doc-send>
+          <button type="button" onClick={send} disabled={sending} aria-busy={sending || undefined} data-pending={sending ? "" : undefined} className="btn btn-sm btn-ghost" data-doc-send>
             {sending ? "Enviando..." : "Enviar ao paciente"}
           </button>
         ) : null}
       </div>
       <div aria-live="polite">
         {summary ? (
-          <div className="mt-1 rounded-lg bg-surface-2 p-2 text-xs" data-doc-interpretation>
+          <div className="anim-field mt-1 rounded-lg bg-surface-2 p-2 text-xs" data-doc-interpretation>
             <p>{summary}</p>
             {confNote ? <p className="mt-1 text-faint" data-doc-confidence>{confNote}</p> : null}
           </div>
         ) : null}
         {sendMsg ? (
-          <p className={`mt-1 text-xs ${sendMsg.ok ? "text-success" : "text-danger"}`} data-doc-send-result data-doc-send-ok={sendMsg.ok ? "1" : "0"}>
+          <p className={`anim-field mt-1 text-xs ${sendMsg.ok ? "text-success" : "text-danger"}`} data-doc-send-result data-doc-send-ok={sendMsg.ok ? "1" : "0"}>
             {sendMsg.text}
           </p>
         ) : null}

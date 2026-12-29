@@ -127,7 +127,7 @@ export function ServiceForm({
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="label">Nome</label>
-          <input name="name" type="text" required defaultValue={service?.name ?? ""} placeholder="Ex.: Consulta ortopédica" className="input" {...fieldProps("name")} />
+          <input name="name" type="text" required autoFocus={editing} defaultValue={service?.name ?? ""} placeholder="Ex.: Consulta ortopédica" className="input" {...fieldProps("name")} />
           <FieldError id={errorId("name")} message={errorFor("name")} />
         </div>
         <div>

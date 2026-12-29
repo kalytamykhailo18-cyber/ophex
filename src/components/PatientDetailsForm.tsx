@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useId, useMemo, useRef, useState } from "react";
 import { updatePatientDetails, setConsent, type PatientState } from "@/lib/actions/patients";
-import { formatPhone } from "@/lib/format";
+import { formatPhone, clinicTodayISO } from "@/lib/format";
 import { useToast } from "@/components/ui/Toast";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { FieldError } from "@/components/ui/FieldError";
@@ -176,7 +176,7 @@ export default function PatientDetailsForm({ patient, canEdit }: { patient: Pati
           </div>
           <div>
             <label htmlFor="d-birth" className="label">Nascimento</label>
-            <input id="d-birth" name="birthDate" type="date" defaultValue={patient.birthDate ?? ""} className="input" />
+            <input id="d-birth" name="birthDate" type="date" max={clinicTodayISO()} defaultValue={patient.birthDate ?? ""} className="input" />
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">

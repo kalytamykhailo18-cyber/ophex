@@ -54,13 +54,19 @@ export default function DateNav({
       <Link href={`/agenda?date=${next}${vq}`} className="btn btn-sm btn-outline" aria-label={`Próximo(a) ${stepLabel}`}>
         <PendingIcon><IconChevron className="h-4 w-4" /></PendingIcon>
       </Link>
-      <Link
-        href={`/agenda?date=${today}${vq}`}
-        aria-disabled={isToday}
-        className={`btn btn-sm ${isToday ? "btn-outline pointer-events-none opacity-50" : "btn-outline"}`}
-      >
-        Hoje{isToday ? null : <LinkPending />}
-      </Link>
+      {isToday ? (
+        // Já estamos em "hoje": estado desabilitado honesto — fora da ordem de
+        // tabulação e sem ação. Um <Link> com pointer-events-none ainda recebia
+        // foco e Enter (parecia desabilitado mas operava), o que viola a regra de
+        // affordance (estado desabilitado precisa ser real, não só visual).
+        <span aria-disabled="true" className="btn btn-sm btn-outline cursor-default opacity-50">
+          Hoje
+        </span>
+      ) : (
+        <Link href={`/agenda?date=${today}${vq}`} className="btn btn-sm btn-outline">
+          Hoje<LinkPending />
+        </Link>
+      )}
       <input
         type="date"
         value={date}

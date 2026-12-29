@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { clinicalTemplates } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
-import { removeSection, removeVital, duplicateTemplate, setTemplateActive, setDefaultTemplate } from "@/lib/actions/templates";
+import { removeSection, removeVital, moveSection, moveVital, duplicateTemplate, setTemplateActive, setDefaultTemplate } from "@/lib/actions/templates";
 import { TemplateMetaForm, SectionForm, VitalForm } from "@/components/configuracoes/TemplateForms";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
@@ -104,17 +104,27 @@ export default async function TemplateEditorPage({ params }: { params: Promise<{
                       {s.defaultText ? <p className="mt-0.5 text-xs text-muted">Padrão: {s.defaultText}</p> : null}
                       {s.options && s.options.length ? <p className="mt-0.5 text-xs text-faint">Opções: {s.options.join(", ")}</p> : null}
                     </div>
-                    <ConfirmSubmitButton
-                      action={removeSection}
-                      fields={{ id: tpl.id, index: String(i) }}
-                      triggerLabel={<IconX className="h-4 w-4" />}
-                      triggerClassName="btn btn-sm btn-ghost"
-                      triggerProps={{ title: "Remover", "aria-label": `Remover seção ${s.label}` }}
-                      title="Remover esta seção do modelo?"
-                      description={<>A seção <strong>{s.label}</strong> sai deste modelo e não aparece mais em novos atendimentos que o usarem. Os registros já feitos não mudam. Não dá para desfazer.</>}
-                      confirmLabel="Remover seção"
-                      successMessage="Seção removida do modelo."
-                    />
+                    <div className="flex shrink-0 items-center gap-1">
+                      <form action={moveSection}>
+                        <input type="hidden" name="id" value={tpl.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="up" />
+                        <SubmitButton disabled={i === 0} pendingLabel="" aria-label={`Mover a seção ${s.label} para cima`} title="Mover para cima" className="btn btn-sm btn-ghost disabled:opacity-30">↑</SubmitButton>
+                      </form>
+                      <form action={moveSection}>
+                        <input type="hidden" name="id" value={tpl.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="down" />
+                        <SubmitButton disabled={i === tpl.sections.length - 1} pendingLabel="" aria-label={`Mover a seção ${s.label} para baixo`} title="Mover para baixo" className="btn btn-sm btn-ghost disabled:opacity-30">↓</SubmitButton>
+                      </form>
+                      <ConfirmSubmitButton
+                        action={removeSection}
+                        fields={{ id: tpl.id, index: String(i) }}
+                        triggerLabel={<IconX className="h-4 w-4" />}
+                        triggerClassName="btn btn-sm btn-ghost"
+                        triggerProps={{ title: "Remover", "aria-label": `Remover seção ${s.label}` }}
+                        title="Remover esta seção do modelo?"
+                        description={<>A seção <strong>{s.label}</strong> sai deste modelo e não aparece mais em novos atendimentos que o usarem. Os registros já feitos não mudam. Não dá para desfazer.</>}
+                        confirmLabel="Remover seção"
+                        successMessage="Seção removida do modelo."
+                      />
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -137,17 +147,27 @@ export default async function TemplateEditorPage({ params }: { params: Promise<{
                       {v.unit ? <span className="text-faint"> ({v.unit})</span> : null}
                       <span className="text-faint"> · normal {v.min ?? "–"}{v.max != null ? ` a ${v.max}` : "+"}</span>
                     </span>
-                    <ConfirmSubmitButton
-                      action={removeVital}
-                      fields={{ id: tpl.id, index: String(i) }}
-                      triggerLabel={<IconX className="h-4 w-4" />}
-                      triggerClassName="btn btn-sm btn-ghost"
-                      triggerProps={{ title: "Remover", "aria-label": `Remover sinal vital ${v.label}` }}
-                      title="Remover este sinal vital?"
-                      description={<>O sinal vital <strong>{v.label}</strong> sai do modelo, com a faixa de normalidade dele. Deixa de ser pedido e destacado nos atendimentos que usarem o modelo. Não dá para desfazer.</>}
-                      confirmLabel="Remover sinal vital"
-                      successMessage="Sinal vital removido."
-                    />
+                    <div className="flex shrink-0 items-center gap-1">
+                      <form action={moveVital}>
+                        <input type="hidden" name="id" value={tpl.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="up" />
+                        <SubmitButton disabled={i === 0} pendingLabel="" aria-label={`Mover o sinal vital ${v.label} para cima`} title="Mover para cima" className="btn btn-sm btn-ghost disabled:opacity-30">↑</SubmitButton>
+                      </form>
+                      <form action={moveVital}>
+                        <input type="hidden" name="id" value={tpl.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="down" />
+                        <SubmitButton disabled={i === tpl.vitals.length - 1} pendingLabel="" aria-label={`Mover o sinal vital ${v.label} para baixo`} title="Mover para baixo" className="btn btn-sm btn-ghost disabled:opacity-30">↓</SubmitButton>
+                      </form>
+                      <ConfirmSubmitButton
+                        action={removeVital}
+                        fields={{ id: tpl.id, index: String(i) }}
+                        triggerLabel={<IconX className="h-4 w-4" />}
+                        triggerClassName="btn btn-sm btn-ghost"
+                        triggerProps={{ title: "Remover", "aria-label": `Remover sinal vital ${v.label}` }}
+                        title="Remover este sinal vital?"
+                        description={<>O sinal vital <strong>{v.label}</strong> sai do modelo, com a faixa de normalidade dele. Deixa de ser pedido e destacado nos atendimentos que usarem o modelo. Não dá para desfazer.</>}
+                        confirmLabel="Remover sinal vital"
+                        successMessage="Sinal vital removido."
+                      />
+                    </div>
                   </li>
                 ))}
               </ul>

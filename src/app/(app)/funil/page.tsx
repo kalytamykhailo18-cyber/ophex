@@ -10,7 +10,9 @@ import { colorDot } from "@/lib/pipelines";
 import { listTags, tagsForPatients, patientIdsWithTag } from "@/lib/tags";
 import PageHeader from "@/components/PageHeader";
 import FunilBoard from "@/components/funil/FunilBoard";
-import { IconFunnel } from "@/components/icons";
+import { IconFunnel, IconMessage, IconPlus } from "@/components/icons";
+
+export const metadata = { title: "Funil de pacientes" };
 
 export default async function FunilPage({ searchParams }: { searchParams: Promise<{ p?: string; tag?: string; owner?: string }> }) {
   const user = await requireUser();
@@ -146,6 +148,23 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm" data-funil-filter-empty>
               <span className="text-muted">Nenhum contato corresponde aos filtros atuais.</span>
               <Link href={qp({ tag: "", owner: "" })} className="btn btn-sm btn-outline">Limpar filtros</Link>
+            </div>
+          ) : null}
+          {/* Funil genuinamente vazio (sem contatos E sem filtro ativo): um recém-
+              chegado via só colunas "Vazio" sem saber como um contato entra aqui.
+              Explica as duas origens automáticas (WhatsApp / agendamento online) e
+              oferece o cadastro manual, sem esconder o quadro (as etapas orientam). */}
+          {list.length === 0 && !activeTag && !activeOwner ? (
+            <div className="empty mb-4" data-funil-empty>
+              <IconFunnel className="mx-auto h-8 w-8 text-faint" />
+              <p className="mt-2 text-sm font-medium text-ink">Nenhum contato no funil ainda</p>
+              <p className="mx-auto mt-1 max-w-md text-xs text-faint">
+                Os contatos entram aqui sozinhos quando alguém chama no WhatsApp ou agenda pela página online. Você também pode cadastrar um paciente manualmente.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <Link href="/pacientes" className="btn btn-sm btn-primary"><IconPlus className="h-4 w-4" /> Cadastrar paciente</Link>
+                <Link href="/mensagens" className="btn btn-sm btn-outline"><IconMessage className="h-4 w-4" /> Ir para mensagens</Link>
+              </div>
             </div>
           ) : null}
           <FunilBoard initial={list} stages={stages} />

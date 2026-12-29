@@ -12,6 +12,7 @@ import { providerSend } from "@/lib/whatsapp/provider";
 import { connectedChannel, ensureConversation, renderTemplate } from "@/lib/automation/engine";
 import { clinicBookingUrl } from "@/lib/app-url";
 import { evaluateSegment } from "@/lib/segments-server";
+import { SEGMENT_MAX } from "@/lib/segments";
 
 const PER_TICK = 50; // teto de envios por tick — ritmo controlado, nunca em rajada
 
@@ -27,7 +28,7 @@ async function materializeRecipients(c: CampaignRow): Promise<void> {
     .where(eq(campaignRecipients.campaignId, c.id));
   if (n > 0) return; // já materializada
 
-  const { rows } = await evaluateSegment({ companyId: c.companyId, clinicId: c.clinicId }, c.segmentSnapshot ?? {}, { limit: 100000 });
+  const { rows } = await evaluateSegment({ companyId: c.companyId, clinicId: c.clinicId }, c.segmentSnapshot ?? {}, { limit: SEGMENT_MAX });
   if (rows.length === 0) return;
 
   // Estado de consentimento de cada contato, para marcar os opt-out na origem.

@@ -134,6 +134,19 @@ export function simulateAutomationRun(
 
     const patient = isPatientFacing(s);
 
+    // Opt-out encerra o FLUXO INTEIRO, não só as mensagens. No motor
+    // (sequences.ts) o opt-out é uma condição de saída LGPD avaliada por exitMet
+    // ANTES de cada passo e independentemente do exitOn configurado: um contato
+    // que pediu para sair tem a inscrição encerrada e nenhum passo roda — nem os
+    // internos (criar tarefa, mover etapa, avisar equipe). Antes o simulador
+    // mostrava só os passos ao paciente como "pulados" e os internos como
+    // "rodariam", dizendo errado que o CRM continuaria processando quem saiu.
+    if (scenario === "opted_out") {
+      steps.push({ label, status: "exit", note: "Sai do fluxo: o contato pediu para sair (opt-out encerra o fluxo inteiro — LGPD)." });
+      ended = true;
+      continue;
+    }
+
     // Saída pelo motivo resolvido: para no primeiro passo ao paciente.
     if (scenario === "rebooked" && patient && canExit) {
       steps.push({ label, status: "exit", note: "Sai do fluxo: o motivo já foi resolvido (condição de saída atingida)." });
@@ -148,10 +161,6 @@ export function simulateAutomationRun(
     }
 
     if (patient) {
-      if (scenario === "opted_out") {
-        steps.push({ label, status: "skipped", note: "Pulada: o contato pediu para não receber mensagens." });
-        continue;
-      }
       if (scenario === "quiet_hours" && a.quietHours) {
         steps.push({ label, status: "held", note: "Seguraria até o fim do horário de silêncio (não descarta)." });
         continue;
@@ -166,10 +175,10 @@ export function simulateAutomationRun(
   }
 
   const summary = ended
-    ? "Neste cenário o contato sairia do fluxo no meio, como esperado."
-    : scenario === "opted_out"
-      ? "Passos ao paciente seriam pulados; passos internos seguem."
-      : "Nenhuma execução real aconteceu. Este é apenas o que o fluxo faria.";
+    ? scenario === "opted_out"
+      ? "O contato pediu para sair: o fluxo inteiro é encerrado — nenhum passo roda, nem os internos (LGPD)."
+      : "Neste cenário o contato sairia do fluxo no meio, como esperado."
+    : "Nenhuma execução real aconteceu. Este é apenas o que o fluxo faria.";
   return { scenario, steps, summary };
 }
 

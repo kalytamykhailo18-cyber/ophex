@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { simulateAgentTurn } from "@/lib/actions/ai-agents";
+import { Spinner } from "@/components/ui/SubmitButton";
 import type { SandboxTurn } from "@/lib/ai-sandbox";
 
 type Msg = { who: "user" | "agent"; text: string; turn?: SandboxTurn; error?: boolean };
@@ -77,7 +78,7 @@ export default function SandboxChat({ agentId }: { agentId: string }) {
           placeholder="Mensagem do paciente…"
           className="input input-sm flex-1"
         />
-        <button type="button" onClick={() => send(text)} disabled={pending} className="btn btn-sm btn-primary">Enviar</button>
+        <button type="button" onClick={() => send(text)} disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-primary">{pending && <Spinner className="mr-2" />}Enviar</button>
       </div>
     </div>
   );

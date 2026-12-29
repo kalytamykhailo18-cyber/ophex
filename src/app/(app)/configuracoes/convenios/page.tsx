@@ -28,8 +28,8 @@ export default async function ConveniosPage({ searchParams }: { searchParams: Pr
     <div>
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Convênios" subtitle="Operadoras de saúde e planos aceitos pela clínica." />
 
-      {sp.err ? <div className="mb-4 rounded-lg bg-danger-50 p-3 text-sm text-danger">{ERR[sp.err] ?? "Não foi possível salvar."}</div> : null}
-      {sp.ok ? <div className="mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Salvo.</div> : null}
+      {sp.err ? <div className="anim-field mb-4 rounded-lg bg-danger-50 p-3 text-sm text-danger">{ERR[sp.err] ?? "Não foi possível salvar."}</div> : null}
+      {sp.ok ? <div className="anim-field mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Salvo.</div> : null}
 
       <div className="grid gap-5 lg:grid-cols-[320px_1fr]">
         {/* Nova operadora */}
@@ -94,8 +94,8 @@ export default async function ConveniosPage({ searchParams }: { searchParams: Pr
                         <ConfirmFormButton
                           action={setPlanActive}
                           fields={{ id: pl.id, active: "false" }}
-                          triggerLabel="arquivar"
-                          triggerClassName="text-[11px] text-faint hover:text-danger"
+                          triggerLabel="Arquivar"
+                          triggerClassName="btn btn-xs btn-ghost"
                           triggerProps={{ "data-plan-archive": pl.id }}
                           title="Arquivar este plano?"
                           description={<>{planUsed} paciente{planUsed === 1 ? " está" : "s estão"} no plano <strong>{pl.name}</strong>. Arquivar o esconde de novos cadastros e guias; os pacientes atuais mantêm o vínculo e você pode reativá-lo quando quiser.</>}
@@ -106,7 +106,7 @@ export default async function ConveniosPage({ searchParams }: { searchParams: Pr
                         <form action={setPlanActive}>
                           <input type="hidden" name="id" value={pl.id} />
                           <input type="hidden" name="active" value={pl.active ? "false" : "true"} />
-                          <SubmitButton className="text-[11px] text-faint hover:text-danger" pendingLabel={pl.active ? "arquivando..." : "reativando..."}>{pl.active ? "arquivar" : "reativar"}</SubmitButton>
+                          <SubmitButton className="btn btn-xs btn-ghost" pendingLabel={pl.active ? "Arquivando..." : "Reativando..."}>{pl.active ? "Arquivar" : "Reativar"}</SubmitButton>
                         </form>
                       )}
                     </li>

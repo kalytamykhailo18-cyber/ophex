@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { reorderPatients } from "@/lib/actions/patients";
 import { IconChevron } from "@/components/icons";
+import { Spinner } from "@/components/ui/SubmitButton";
 import { useToast } from "@/components/ui/Toast";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 
@@ -332,8 +333,13 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
     <>
       <div
         ref={boardRef}
-        className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2 lg:grid lg:grid-cols-5 lg:snap-none lg:overflow-visible lg:pb-0"
-        style={ghost ? { userSelect: "none" } : undefined}
+        // Desktop: uma coluna por etapa (não um grid fixo de 5). Um funil pode ter
+        // qualquer número de etapas (editor §14.4); com grid-cols-5 fixo, 6+ etapas
+        // quebravam para uma segunda linha e menos de 5 deixavam espaço morto à
+        // direita. repeat(N, ...) alinha sempre uma linha só; com muitas etapas as
+        // colunas respeitam uma largura mínima e o quadro rola na horizontal.
+        className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2 lg:grid lg:snap-none lg:pb-0 lg:[grid-template-columns:repeat(var(--funil-cols),minmax(180px,1fr))]"
+        style={{ ...(ghost ? { userSelect: "none" } : {}), "--funil-cols": String(stages.length) } as React.CSSProperties}
       >
         {stages.map((sd, i) => {
           const stage = sd.key;
@@ -374,11 +380,11 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
                     >
                       <a href={`/pacientes/${p.id}`} className="flex items-center gap-2.5" draggable={false}>
                         <span className="avatar h-8 w-8 text-[11px]">{initials(p.name)}</span>
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink group-hover:text-brand">
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink group-hover:text-brand" title={p.name}>
                           {p.name}
                         </span>
                       </a>
-                      <div className="mt-1.5 truncate pl-[42px] text-[11px] text-faint">
+                      <div className="mt-1.5 truncate pl-[42px] text-[11px] text-faint" title={p.source ? p.source : p.clinicName}>
                         {p.source ? p.source : p.clinicName}
                       </div>
                       {p.tags && p.tags.length > 0 ? (
@@ -400,7 +406,7 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
                             aria-label={`Mover ${p.name} para ${labelOf(prev)}`}
                             className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint transition-colors hover:border-brand-100 hover:bg-brand-50 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand disabled:opacity-50"
                           >
-                            <IconChevron className="h-4 w-4 rotate-180" />
+                            {busyId === p.id ? <Spinner className="h-4 w-4" /> : <IconChevron className="h-4 w-4 rotate-180" />}
                           </button>
                         ) : (
                           <span className="h-8 w-8" />
@@ -416,7 +422,7 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
                             aria-label={`Mover ${p.name} para ${labelOf(next)}`}
                             className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-faint transition-colors hover:border-brand-100 hover:bg-brand-50 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand disabled:opacity-50"
                           >
-                            <IconChevron className="h-4 w-4" />
+                            {busyId === p.id ? <Spinner className="h-4 w-4" /> : <IconChevron className="h-4 w-4" />}
                           </button>
                         ) : (
                           <span className="h-8 w-8" />

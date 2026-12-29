@@ -202,6 +202,18 @@ async function loadVisibleTask(user: CurrentUser, id: string) {
   if (!t) return null;
   if (canManageTeamTasks(user.role)) return t;
   if (t.assigneeId === user.id || t.createdBy === user.id) return t;
+  // Tarefa atribuída a uma EQUIPE do usuário: ele pode agir nela (é o sentido de
+  // atribuir a uma equipe — qualquer membro assume/conclui). Mesma regra da lista
+  // e da página de detalhe (INC1021); sem isto, um membro via e abria a tarefa da
+  // equipe mas Concluir/comentar/adiar não faziam nada (loadVisibleTask → null).
+  if (t.assignedTeamId) {
+    const mt = await db
+      .select({ teamId: teamMembers.teamId })
+      .from(teamMembers)
+      .where(and(eq(teamMembers.companyId, user.companyId), eq(teamMembers.userId, user.id), eq(teamMembers.teamId, t.assignedTeamId)))
+      .limit(1);
+    if (mt[0]) return t;
+  }
   const watch = await db
     .select({ id: taskWatchers.id })
     .from(taskWatchers)

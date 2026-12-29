@@ -21,6 +21,8 @@ const dateFmt = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", mon
 // bater com a agenda (mesma convenção do INC351). NÃO adicionar timeZone aqui.
 const dateTimeFmt = (d: Date) => d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
+export const metadata = { title: "Lista de espera" };
+
 export default async function WaitlistPage() {
   const user = await requireUser();
   await requireCap(user, "agenda.view");
@@ -85,12 +87,16 @@ export default async function WaitlistPage() {
                       ) : null}
                     </div>
                     <div className="flex shrink-0 flex-col gap-2">
-                      <Link href={`/agenda?espera=${e.id}`} className="btn btn-sm btn-primary">Agendar<LinkPending /></Link>
+                      <Link href={`/agenda?espera=${e.id}`} className="btn btn-sm btn-primary w-full">Agendar<LinkPending /></Link>
                       {offerLink ? (
                         <a href={offerLink} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-wa w-full" data-waitlist-offer={e.id}>
                           <IconPhone className="h-4 w-4" /> Avisar vaga
                         </a>
-                      ) : null}
+                      ) : (
+                        <span className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-line px-2 py-1.5 text-[11px] text-faint" title="Cadastre um telefone no perfil do paciente para avisar pelo WhatsApp" data-waitlist-nophone={e.id}>
+                          <IconPhone className="h-3.5 w-3.5" /> Sem telefone
+                        </span>
+                      )}
                       <ConfirmSubmitButton
                         action={removeFromWaitlist}
                         fields={{ id: e.id }}

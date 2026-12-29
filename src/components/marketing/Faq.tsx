@@ -20,6 +20,8 @@ export default function Faq({ items }: { items: Item[] }) {
             <button
               onClick={() => setOpen(isOpen ? null : i)}
               aria-expanded={isOpen}
+              aria-controls={`faq-panel-${i}`}
+              id={`faq-q-${i}`}
               className="group flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-brand-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
             >
               <span className="font-semibold text-ink transition-colors group-hover:text-brand">{it.q}</span>
@@ -28,6 +30,9 @@ export default function Faq({ items }: { items: Item[] }) {
               </span>
             </button>
             <div
+              id={`faq-panel-${i}`}
+              role="region"
+              aria-labelledby={`faq-q-${i}`}
               className="grid transition-all duration-300 ease-out"
               style={{ gridTemplateRows: isOpen ? "1fr" : "0fr" }}
             >

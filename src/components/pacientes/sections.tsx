@@ -8,6 +8,7 @@ import { saoPauloWallNow } from "@/lib/tz";
 import type { CurrentUser } from "@/lib/auth";
 import { apptStatusLabel, apptStatusBadge } from "@/lib/stages";
 import { formatPhone, brl } from "@/lib/format";
+import { AR_OPEN_STATUSES } from "@/lib/books";
 import { buildTimeline } from "@/lib/timeline";
 import { listFieldDefs } from "@/lib/custom-fields-server";
 import { setPatientCustomValues } from "@/lib/actions/custom-fields";
@@ -28,6 +29,17 @@ import { IconChevron, IconActivity, IconCalendar, IconMessage, IconUsers } from 
 // lenta mostra o próprio esqueleto e uma que falha não derruba o resto.
 
 const PAY_LIMIT = 50;
+
+// Saldo "em aberto" do paciente: soma do saldo restante (valor - recebido) de TODA
+// cobrança ainda aberta — não só "pending". Antes contava só status='pending' pelo
+// valor BRUTO, então enviar o link (pending→sent) zerava o em aberto do paciente e
+// um pagamento parcial não abatia o saldo. Mesma definição canônica do resto do
+// financeiro (AR_OPEN_STATUSES / lista status=open / relatório).
+const openBalanceExpr = () =>
+  sql<number>`coalesce(sum(${payments.amountCents} - ${payments.amountPaidCents}) filter (where ${payments.status} in (${sql.join(
+    AR_OPEN_STATUSES.map((s) => sql`${s}`),
+    sql`, `,
+  )})), 0)::int`;
 
 function initials(name: string) {
   const p = name.trim().split(/\s+/);
@@ -55,7 +67,7 @@ export async function QuickSummary({ user, patientId, showFinancial }: { user: C
   if (showFinancial) {
     const [agg] = await db
       .select({
-        open: sql<number>`coalesce(sum(${payments.amountCents}) filter (where ${payments.status} = 'pending'), 0)::int`,
+        open: openBalanceExpr(),
         paid: sql<number>`coalesce(sum(${payments.amountCents}) filter (where ${payments.status} = 'paid'), 0)::int`,
       })
       .from(payments)
@@ -180,6 +192,8 @@ export async function DetailsPanel({
   isManagement,
   cfErr,
   insErr,
+  cfOk,
+  insOk,
 }: {
   user: CurrentUser;
   patient: DetailsPatient;
@@ -187,6 +201,8 @@ export async function DetailsPanel({
   isManagement: boolean;
   cfErr?: string;
   insErr?: string;
+  cfOk?: string;
+  insOk?: string;
 }) {
   const [customFieldDefs, insurerOpts, planOpts] = await Promise.all([
     listFieldDefs(user, { activeOnly: true, for360: true }),
@@ -223,7 +239,7 @@ export async function DetailsPanel({
       />
 
       {customFieldDefs.length > 0 ? (
-        <CustomFieldsCard defs={customFieldDefs} values={patient.customValues ?? {}} canEdit={canEditDetails} action={setPatientCustomValues} hidden={{ name: "patientId", value: patient.id }} err={cfErr} />
+        <CustomFieldsCard defs={customFieldDefs} values={patient.customValues ?? {}} canEdit={canEditDetails} action={setPatientCustomValues} hidden={{ name: "patientId", value: patient.id }} err={cfErr} ok={cfOk === "1" ? "Campos personalizados salvos." : undefined} />
       ) : null}
 
       {/* Convênio (Fase 7 §2.1): operadora, plano e carteirinha do paciente. */}
@@ -235,6 +251,10 @@ export async function DetailsPanel({
             {insErr === "operadora" ? (
               <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger" role="alert" data-insurance-error>
                 Para marcar como Convênio, escolha um plano (que define a operadora). Selecione um plano ou volte a Particular.
+              </p>
+            ) : insOk === "1" ? (
+              <p className="anim-field rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-sm text-success" role="status" data-insurance-ok>
+                Convênio salvo.
               </p>
             ) : null}
             <label className="block text-xs">Tipo de pagador
@@ -378,14 +398,19 @@ export async function AppointmentsPanel({ user, patientId }: { user: CurrentUser
   return (
     <ul className="space-y-2">
       {appts.map((a) => (
-        <li key={a.id} className="card card-pad flex items-center justify-between gap-3">
-          <div>
-            <div className="text-sm font-semibold text-ink">
-              {a.startsAt.toLocaleDateString("pt-BR")} · {a.startsAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+        <li key={a.id}>
+          <Link href={`/agenda/${a.id}`} className="group card card-hover card-pad flex items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-semibold text-ink">
+                {a.startsAt.toLocaleDateString("pt-BR")} · {a.startsAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+              </div>
+              {a.reason ? <div className="mt-0.5 text-xs text-muted">{a.reason}</div> : null}
             </div>
-            {a.reason ? <div className="mt-0.5 text-xs text-muted">{a.reason}</div> : null}
-          </div>
-          <span className={`badge ${apptStatusBadge[a.status]}`}>{apptStatusLabel[a.status]}</span>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className={`badge ${apptStatusBadge[a.status]}`}>{apptStatusLabel[a.status]}</span>
+              <IconChevron className="h-4 w-4 text-faint transition-all duration-150 group-hover:translate-x-0.5 group-hover:text-brand" />
+            </div>
+          </Link>
         </li>
       ))}
     </ul>
@@ -403,7 +428,7 @@ export async function FinancialPanel({ user, patientId }: { user: CurrentUser; p
       .limit(PAY_LIMIT),
     db
       .select({
-        open: sql<number>`coalesce(sum(${payments.amountCents}) filter (where ${payments.status} = 'pending'), 0)::int`,
+        open: openBalanceExpr(),
         paid: sql<number>`coalesce(sum(${payments.amountCents}) filter (where ${payments.status} = 'paid'), 0)::int`,
         total: count(),
       })
@@ -434,15 +459,20 @@ export async function FinancialPanel({ user, patientId }: { user: CurrentUser; p
       ) : (
         <ul className="space-y-2" data-pays-list>
           {pays.map((p) => (
-            <li key={p.id} className="card card-pad flex items-center justify-between gap-3" data-pay-row>
-              <div>
-                <div className="text-sm font-semibold text-ink">{p.description}</div>
-                <div className="text-xs text-faint">
-                  {brl(p.amountCents)}
-                  {p.dueDate ? ` · vence ${new Date(p.dueDate).toLocaleDateString("pt-BR")}` : ""}
+            <li key={p.id} data-pay-row>
+              <Link href={`/financeiro/${p.id}`} className="group card card-hover card-pad flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-ink">{p.description}</div>
+                  <div className="text-xs text-faint">
+                    {brl(p.amountCents)}
+                    {p.dueDate ? ` · vence ${new Date(p.dueDate).toLocaleDateString("pt-BR")}` : ""}
+                  </div>
                 </div>
-              </div>
-              <span className={`badge ${payBadge[p.status]}`}>{payLabel[p.status]}</span>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className={`badge ${payBadge[p.status]}`}>{payLabel[p.status]}</span>
+                  <IconChevron className="h-4 w-4 text-faint transition-all duration-150 group-hover:translate-x-0.5 group-hover:text-brand" />
+                </div>
+              </Link>
             </li>
           ))}
           {payTotal > PAY_LIMIT ? (

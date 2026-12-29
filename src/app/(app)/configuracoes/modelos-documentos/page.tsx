@@ -19,7 +19,8 @@ export default async function ModelosDocumentosPage({ searchParams }: { searchPa
   const user = await requireUser();
   await requireCap(user, "settings.view");
   if (!MANAGEMENT.has(user.role)) redirect("/sem-permissao");
-  const { edit, err } = await searchParams;
+  const { edit, err, ok } = await searchParams;
+  const okMsg = ok === "criado" ? "Modelo criado." : ok === "salvo" ? "Modelo salvo." : null;
 
   const rows = await db
     .select({ id: documentTemplates.id, kind: documentTemplates.kind, title: documentTemplates.title, body: documentTemplates.body, active: documentTemplates.active })
@@ -34,6 +35,7 @@ export default async function ModelosDocumentosPage({ searchParams }: { searchPa
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Modelos de documentos" subtitle="Atestados, declarações e relatórios a partir de modelos editáveis." />
 
       {err === "dados" ? <p className="anim-field mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">Informe o título e o corpo do modelo.</p> : null}
+      {okMsg ? <p className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-sm text-success" data-template-ok>{okMsg}</p> : null}
 
       <div className="card card-pad mb-5">
         <h2 className="section-title mb-3">{editing ? "Editar modelo" : "Novo modelo"}</h2>
@@ -62,7 +64,7 @@ export default async function ModelosDocumentosPage({ searchParams }: { searchPa
       ) : (
         <div className="stagger-cards space-y-2" data-template-list>
           {rows.map((t) => (
-            <div key={t.id} className="card card-pad flex items-start justify-between gap-3" data-template-row data-template-active={t.active ? "1" : "0"}>
+            <div key={t.id} className={`card card-pad flex items-start justify-between gap-3 ${editing?.id === t.id ? "ring-2 ring-brand ring-offset-1 ring-offset-canvas" : ""}`} data-template-row data-template-active={t.active ? "1" : "0"} data-template-editing={editing?.id === t.id ? "1" : undefined}>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-ink">{t.title}</span>
@@ -72,7 +74,7 @@ export default async function ModelosDocumentosPage({ searchParams }: { searchPa
                 <p className="mt-1 line-clamp-2 text-xs text-muted">{t.body}</p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <Link href={`/configuracoes/modelos-documentos?edit=${t.id}`} className="btn btn-sm btn-outline">Editar</Link>
+                <Link href={`/configuracoes/modelos-documentos?edit=${t.id}`} aria-current={editing?.id === t.id ? "true" : undefined} className={`btn btn-sm ${editing?.id === t.id ? "btn-primary" : "btn-outline"}`}>{editing?.id === t.id ? "Editando" : "Editar"}</Link>
                 <form action={setDocTemplateActive}>
                   <input type="hidden" name="id" value={t.id} />
                   <input type="hidden" name="active" value={t.active ? "false" : "true"} />

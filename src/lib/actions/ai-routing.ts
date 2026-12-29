@@ -2,6 +2,7 @@
 
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { aiRoutingSettings, subscriptions } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
@@ -94,6 +95,10 @@ export async function applyRoutingPreset(formData: FormData): Promise<void> {
     targetLabel: preferenceLabel(pref),
     detail: `Definiu o roteamento de IA como "${preferenceLabel(pref)}"`,
   });
+  // Redireciona para o caminho limpo: o preset aplicado já se reflete no botão
+  // ativo, e isso evita que um ?saved=1 de um salvamento anterior fique preso na
+  // URL mostrando um aviso "salvo" desatualizado.
+  redirect("/ia/roteamento");
 }
 
 // Ajuste fino (para admins que querem os botões): níveis por tarefa, cache e
@@ -126,4 +131,5 @@ export async function saveAdvancedRouting(formData: FormData): Promise<void> {
     targetLabel: "Roteamento avançado",
     detail: `Ajustou o roteamento de IA (triagem ${config.simpleTier}, resposta ${config.replyTier}, complexo ${config.complexTier}, recuperação ${config.retrievalDepth}, cache ${config.cachingEnabled ? "ligado" : "desligado"})`,
   });
+  redirect("/ia/roteamento?saved=1");
 }

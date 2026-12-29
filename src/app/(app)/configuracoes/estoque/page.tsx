@@ -62,10 +62,10 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         </div>
       )}
 
-      {sp.err && <div className={`mb-4 rounded-lg p-3 text-sm ${sp.err === "negative" ? "bg-warn-50 text-warn" : "bg-danger-50 text-danger"}`}>{ERRORS[sp.err] ?? "Não foi possível salvar."}</div>}
+      {sp.err && <div className={`anim-field mb-4 rounded-lg p-3 text-sm ${sp.err === "negative" ? "bg-warn-50 text-warn" : "bg-danger-50 text-danger"}`}>{ERRORS[sp.err] ?? "Não foi possível salvar."}</div>}
 
       {low.length > 0 && (
-        <div className="mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn">
+        <div className="anim-field mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn">
           <strong>Estoque baixo:</strong> {low.map((i) => `${i.name} (${i.quantity}${i.unit ? " " + i.unit : ""})`).join(", ")}. Reponha ou revise o nível mínimo.
         </div>
       )}
@@ -93,7 +93,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                   <summary className="link w-fit cursor-pointer text-xs">Editar item</summary>
                   <form action={updateStockItem} className="anim-field mt-2 grid grid-cols-2 gap-2 border-t border-line pt-2 text-xs">
                     <input type="hidden" name="id" value={i.id} />
-                    <label>Nome<input name="name" defaultValue={i.name} className="input input-xs w-full" /></label>
+                    <label>Nome<input name="name" defaultValue={i.name} required className="input input-xs w-full" /></label>
                     <label>Unidade<input name="unit" defaultValue={i.unit ?? ""} className="input input-xs w-full" /></label>
                     <label>Nível mínimo<input name="lowStockThreshold" type="number" min="0" defaultValue={i.lowStockThreshold} className="input input-xs w-full" /></label>
                     <label>Fornecedor<input name="supplier" defaultValue={i.supplier ?? ""} className="input input-xs w-full" /></label>
@@ -127,7 +127,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
       {/* Histórico */}
       <section className="mt-8" aria-labelledby="estoque-mov-h">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h2 id="estoque-mov-h" className="text-sm font-semibold">
+          <h2 id="estoque-mov-h" className="scroll-mt-24 text-sm font-semibold">
             {selectedItem ? <>Movimentações · <span data-history-item>{selectedItem.name}</span></> : "Movimentações recentes"}
           </h2>
           {selectedItem && (
@@ -137,7 +137,27 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         {movements.length === 0 ? (
           <p className="text-sm text-muted" data-history-empty>{selectedItem ? `Nenhuma movimentação registrada para ${selectedItem.name} ainda.` : "Sem movimentações ainda."}</p>
         ) : (
-          <div className="card overflow-x-auto">
+          <>
+          {/* Mobile: cartões (evita tabela de 7 colunas rolando no celular) */}
+          <ul className="space-y-2 md:hidden" data-history-cards>
+            {movements.map((m) => (
+              <li key={m.id} className="card p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-ink">{m.itemName}</p>
+                    <p className="mt-0.5 text-xs text-faint">{m.kind === "consumption" ? "Consumo" : movementKindLabel(m.kind)}</p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className={`text-sm font-semibold tabular-nums ${m.delta < 0 ? "text-danger" : "text-success"}`}>{deltaLabel(m.delta)}</p>
+                    <p className={`text-[11px] tabular-nums ${m.resultingLevel !== null && m.resultingLevel < 0 ? "font-semibold text-danger" : "text-faint"}`}>saldo {m.resultingLevel ?? "—"}</p>
+                  </div>
+                </div>
+                {m.reason ? <p className="mt-1 text-xs text-muted">{m.reason}</p> : null}
+                <p className="mt-1 text-[11px] text-faint">{m.actorName} · {fmtDateTime(m.createdAt)}</p>
+              </li>
+            ))}
+          </ul>
+          <div className="card hidden overflow-x-auto md:block">
             <table className="w-full text-sm">
               <thead><tr className="text-left text-xs text-faint"><th className="p-3 font-medium">Item</th><th className="p-3 font-medium">Tipo</th><th className="p-3 text-right font-medium">Qtd.</th><th className="p-3 text-right font-medium">Saldo</th><th className="p-3 font-medium">Motivo</th><th className="p-3 font-medium">Por</th><th className="p-3 font-medium">Quando</th></tr></thead>
               <tbody>
@@ -155,6 +175,10 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
               </tbody>
             </table>
           </div>
+          {movements.length === 40 ? (
+            <p className="mt-3 text-center text-xs text-faint" data-stock-mov-capped>Mostrando as 40 movimentações mais recentes. Exporte o CSV para ver o histórico completo.</p>
+          ) : null}
+          </>
         )}
       </section>
     </div>

@@ -82,7 +82,7 @@ export function DeleteDocumentButton({ documentId, fileName }: { documentId: str
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="btn btn-sm btn-ghost text-danger"
+        className="btn btn-sm btn-danger-ghost"
         title="Excluir (retido)"
         aria-label="Excluir documento"
         aria-haspopup="dialog"

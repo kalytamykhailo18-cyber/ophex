@@ -59,6 +59,11 @@ function weekBounds(d: Date) {
 type AgendaView = "day" | "week" | "professional" | "grade";
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const hhmm = (d: Date) => d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+// checkInAt é um instante REAL (new Date() na chegada), não a parede flutuante da
+// consulta: formata no fuso da clínica (SP), senão num servidor UTC o "Chegou"
+// sairia ~3h adiantado. Horários de consulta (startsAt/endsAt) seguem flutuantes
+// via hhmm — não trocar.
+const hhmmReal = (d: Date) => d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 
 // Situações oferecidas no filtro e na legenda de cores (spec §376).
 const STATUS_LEGEND: { value: ApptStatus; label: string }[] = (
@@ -96,6 +101,8 @@ function actionsFor(status: ApptStatus, isManagement: boolean): { status: ApptSt
   }
 }
 
+export const metadata = { title: "Agenda" };
+
 export default async function AgendaPage({
   searchParams,
 }: {
@@ -130,7 +137,13 @@ export default async function AgendaPage({
 
   const selected = parseDate(date);
   const selISO = toISODate(selected);
-  const todayISO = toISODate(new Date());
+  // "Hoje" no fuso da clínica (SP), não no do servidor (UTC): entre 21h e 23h59
+  // de SP o servidor já virou o dia e, comparado a selISO (que já abre no hoje de
+  // SP), o isToday daria falso — some o "Hoje ·" do subtítulo e o botão/destaque
+  // "Hoje" do DateNav apontaria para amanhã. Mesmo cálculo de dígitos de parede
+  // que o default de parseDate usa, para baterem.
+  const spNow = saoPauloWallNow();
+  const todayISO = toISODate(new Date(spNow.getFullYear(), spNow.getMonth(), spNow.getDate()));
   const isToday = selISO === todayISO;
   const step = view === "week" ? 7 : 1;
   const prevISO = toISODate(new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() - step));
@@ -266,8 +279,8 @@ export default async function AgendaPage({
           <span className="font-semibold text-ink transition-colors group-hover/appt:text-brand">{hhmm(a.startsAt)}</span>
           <span className={`badge ${apptStatusBadge[a.status]} text-[10px]`}>{apptStatusLabel[a.status]}</span>
         </div>
-        <div className="mt-0.5 truncate font-medium text-ink">{a.patientName}</div>
-        {a.serviceName ? <div className="truncate text-faint">{a.serviceName}</div> : null}
+        <div className="mt-0.5 truncate font-medium text-ink" title={a.patientName}>{a.patientName}</div>
+        {a.serviceName ? <div className="truncate text-faint" title={a.serviceName}>{a.serviceName}</div> : null}
       </Link>
     );
   };
@@ -433,7 +446,7 @@ export default async function AgendaPage({
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold text-ink">{a.patientName}</span>
                           <span className={`badge ${apptStatusBadge[a.status]}`}><span className="dot" /> {apptStatusLabel[a.status]}</span>
-                          {a.checkInAt ? <span className="badge badge-success"><span className="dot" /> Chegou {hhmm(a.checkInAt)}</span> : null}
+                          {a.checkInAt ? <span className="badge badge-success"><span className="dot" /> Chegou {hhmmReal(a.checkInAt)}</span> : null}
                         </div>
                         {a.serviceName || a.reason ? (
                           <div className="mt-0.5 text-sm text-muted">

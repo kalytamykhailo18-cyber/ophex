@@ -88,13 +88,19 @@ export async function runImport(input: ImportInput): Promise<ImportResult> {
 
   // Toda gravação é presa à empresa da sessão (nunca a um companyId do cliente).
   const companyId = user.companyId;
+  // Clínica-alvo: paridade com createPatient (patients.ts) — um usuário preso a uma
+  // clínica (user.clinicId) importa PARA a clínica dele, não para a mais antiga da
+  // empresa. Sem isto, um gerente de clínica com Administração+Pacientes gravava os
+  // contatos importados na clínica errada (a mais antiga), onde o próprio
+  // tenantFilter depois os esconderia da lista dele — some do importador e polui
+  // outra clínica. Dono/admin (sem clinicId) seguem no padrão da empresa.
   const clinicRow = await db
     .select({ id: clinics.id })
     .from(clinics)
     .where(eq(clinics.companyId, companyId))
     .orderBy(asc(clinics.createdAt))
     .limit(1);
-  const clinicId = clinicRow[0]?.id ?? null;
+  const clinicId = user.clinicId ?? clinicRow[0]?.id ?? null;
 
   const skipped: RowIssue[] = [];
   const failed: RowIssue[] = [];

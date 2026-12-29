@@ -4,6 +4,8 @@ import { useActionState, useEffect, useState, type ComponentProps } from "react"
 import { changeOwnPassword, type AccountState } from "@/lib/actions/account";
 import { IconLock, IconCheck } from "@/components/icons";
 import { FieldError } from "@/components/ui/FieldError";
+import { PasswordInput } from "@/components/ui/PasswordInput";
+import { Spinner } from "@/components/ui/SubmitButton";
 import { useInlineValidation, type FieldValidators } from "@/components/ui/useInlineValidation";
 import { useUnsavedGuard } from "@/components/ui/UnsavedGuard";
 
@@ -23,7 +25,9 @@ const validators: FieldValidators = {
   },
 };
 
-// Campo de senha com botão de mostrar/ocultar (olho), conforme a especificação de UX.
+// Campo de senha rotulado: reusa o ui/PasswordInput (mostrar/ocultar) e acrescenta
+// rótulo + FieldError. Antes este arquivo tinha um toggle de olho próprio (duplicado
+// do PasswordInput); agora há uma única fonte da verdade para o affordance de senha.
 function PasswordField({
   name,
   label,
@@ -37,45 +41,21 @@ function PasswordField({
   fieldProps?: ComponentProps<"input">;
   error?: string | null;
 }) {
-  const [show, setShow] = useState(false);
   return (
     <div>
       <label htmlFor={name} className="label">
         {label}
       </label>
-      <div className="relative">
-        <input
-          id={name}
-          name={name}
-          type={show ? "text" : "password"}
-          autoComplete={autoComplete}
-          required
-          className="input pr-10"
-          placeholder="••••••••"
-          {...fieldProps}
-        />
-        <button
-          type="button"
-          onClick={() => setShow((s) => !s)}
-          aria-label={show ? "Ocultar senha" : "Mostrar senha"}
-          aria-pressed={show}
-          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-faint transition-colors hover:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
-        >
-          <EyeIcon off={show} />
-        </button>
-      </div>
+      <PasswordInput
+        id={name}
+        name={name}
+        autoComplete={autoComplete}
+        required
+        placeholder="••••••••"
+        {...fieldProps}
+      />
       <FieldError id={`${name}-error`} message={error ?? undefined} />
     </div>
-  );
-}
-
-function EyeIcon({ off }: { off: boolean }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-[18px] w-[18px]">
-      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="12" cy="12" r="3" />
-      {off ? <path d="M4 4l16 16" strokeLinecap="round" /> : null}
-    </svg>
   );
 }
 
@@ -121,12 +101,13 @@ export default function ChangePasswordForm() {
         <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p>
       ) : null}
       {state?.ok ? (
-        <p className="flex items-center gap-1.5 rounded-lg bg-success-50 px-3 py-2 text-sm text-success">
+        <p className="anim-field flex items-center gap-1.5 rounded-lg bg-success-50 px-3 py-2 text-sm text-success">
           <IconCheck className="h-4 w-4" /> Senha alterada.
         </p>
       ) : null}
 
-      <button type="submit" disabled={pending} className="btn btn-primary">
+      <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-primary">
+        {pending && <Spinner className="mr-2" />}
         {pending ? "Salvando..." : "Alterar senha"}
       </button>
     </form>

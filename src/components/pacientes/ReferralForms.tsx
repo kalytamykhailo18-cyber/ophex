@@ -2,7 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { createReferral, sendExternalReferral, declineReferral, type ReferralState } from "@/lib/actions/referrals";
-import { SubmitButton } from "@/components/ui/SubmitButton";
+import { SubmitButton, Spinner } from "@/components/ui/SubmitButton";
 import { IconPlus } from "@/components/icons";
 import { useRevealFocus } from "@/components/ui/useRevealFocus";
 
@@ -21,7 +21,7 @@ export function NewReferralButton({
 }) {
   const [open, setOpen] = useState(false);
   const [type, setType] = useState<"internal" | "external">("internal");
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
 
   if (!open) {
     return (
@@ -31,7 +31,7 @@ export function NewReferralButton({
     );
   }
   return (
-    <form ref={panelRef} action={createReferral} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3 text-left">
+    <form ref={panelRef} action={createReferral} className="anim-field space-y-2 rounded-xl border border-line bg-surface-2 p-3 text-left">
       <input type="hidden" name="patientId" value={patientId} />
       {encounterId ? <input type="hidden" name="encounterId" value={encounterId} /> : null}
       <input type="hidden" name="type" value={type} />
@@ -111,7 +111,8 @@ export function SendExternalForm({ referralId }: { referralId: string }) {
       <input type="hidden" name="referralId" value={referralId} />
       {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       {state?.ok ? <p className="anim-field rounded-lg bg-success-50 px-3 py-2 text-sm text-success">{state.info}</p> : null}
-      <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
+      <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-primary">
+        {pending && <Spinner className="mr-2" />}
         {pending ? "Liberando..." : "Confirmar consentimento e liberar documento"}
       </button>
     </form>
@@ -129,7 +130,7 @@ export function DeclineReferralForm({ referralId }: { referralId: string }) {
     );
   }
   return (
-    <form action={declineReferral} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form action={declineReferral} className="anim-field space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="referralId" value={referralId} />
       <div>
         <label className="label">Motivo</label>

@@ -5,12 +5,14 @@ import { addProblem, addMedication, updateSafety } from "@/lib/actions/clinical"
 import { useToast } from "@/components/ui/Toast";
 import { IconPlus } from "@/components/icons";
 import { useRevealFocus } from "@/components/ui/useRevealFocus";
+import { Spinner } from "@/components/ui/SubmitButton";
+import { clinicTodayISO } from "@/lib/format";
 
 // Formulário para adicionar um problema/condição à lista de problemas (spec 8.1).
 export function ProblemForm({ patientId }: { patientId: string }) {
   const [state, action, pending] = useActionState(addProblem, undefined);
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
   const toast = useToast();
 
   useEffect(() => {
@@ -30,7 +32,7 @@ export function ProblemForm({ patientId }: { patientId: string }) {
   }
 
   return (
-    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="anim-field space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="patientId" value={patientId} />
       <div>
         <label className="label">Problema / condição</label>
@@ -43,12 +45,13 @@ export function ProblemForm({ patientId }: { patientId: string }) {
         </div>
         <div>
           <label className="label">Início</label>
-          <input name="onsetDate" type="date" className="input" />
+          <input name="onsetDate" type="date" max={clinicTodayISO()} className="input" />
         </div>
       </div>
       {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-primary">
+          {pending && <Spinner className="mr-2" />}
           {pending ? "Salvando..." : "Salvar"}
         </button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>
@@ -61,7 +64,7 @@ export function ProblemForm({ patientId }: { patientId: string }) {
 export function MedicationForm({ patientId }: { patientId: string }) {
   const [state, action, pending] = useActionState(addMedication, undefined);
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
   const toast = useToast();
 
   useEffect(() => {
@@ -81,7 +84,7 @@ export function MedicationForm({ patientId }: { patientId: string }) {
   }
 
   return (
-    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="anim-field space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="patientId" value={patientId} />
       <div>
         <label className="label">Medicação</label>
@@ -99,7 +102,8 @@ export function MedicationForm({ patientId }: { patientId: string }) {
       </div>
       {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-primary">
+          {pending && <Spinner className="mr-2" />}
           {pending ? "Salvando..." : "Salvar"}
         </button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>
@@ -122,7 +126,7 @@ export function SafetyForm({
 }) {
   const [state, action, pending] = useActionState(updateSafety, undefined);
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
   const toast = useToast();
 
   useEffect(() => {
@@ -141,7 +145,7 @@ export function SafetyForm({
   }
 
   return (
-    <form ref={panelRef} action={action} className="mt-3 space-y-2 rounded-xl border border-line bg-surface p-3">
+    <form ref={panelRef} action={action} className="anim-field mt-3 space-y-2 rounded-xl border border-line bg-surface p-3">
       <input type="hidden" name="patientId" value={patientId} />
       <div>
         <label className="label">Alergias conhecidas</label>
@@ -162,7 +166,8 @@ export function SafetyForm({
       </div>
       {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-sm btn-primary">
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-primary">
+          {pending && <Spinner className="mr-2" />}
           {pending ? "Salvando..." : "Salvar"}
         </button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>

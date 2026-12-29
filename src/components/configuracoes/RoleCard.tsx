@@ -21,7 +21,7 @@ export default function RoleCard({ role, grantable }: { role?: CustomRole; grant
   );
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLFormElement>(null);
-  const { triggerRef, panelRef } = useRevealFocus(open, ref);
+  const { triggerRef, panelRef } = useRevealFocus(open, ref, { onClose: () => setOpen(false) });
   const toast = useToast();
   const lastShown = useRef<RoleState>(undefined);
 
@@ -105,7 +105,7 @@ export default function RoleCard({ role, grantable }: { role?: CustomRole; grant
 
   // Formulário aberto (criar ou editar).
   return (
-    <form ref={panelRef} action={action} className="card card-pad space-y-4">
+    <form ref={panelRef} action={action} className="anim-field card card-pad space-y-4">
       {editing ? <input type="hidden" name="id" value={role!.id} /> : null}
       <div className="flex items-center gap-2">
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand">

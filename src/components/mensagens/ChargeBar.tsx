@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { operatorSendCharge, operatorConfirmCharge } from "@/lib/actions/conversations";
 import { useToast } from "@/components/ui/Toast";
 import { Spinner } from "@/components/ui/SubmitButton";
+import { brl } from "@/lib/format";
 
 // Barra de cobrança dentro da conversa (Fase 8 §4): gerar o link de pagamento e
 // confirmar o pagamento sem sair do thread. Antes eram forms sem retorno nenhum;
@@ -31,10 +32,15 @@ export default function ChargeBar({
     const fd = new FormData(e.currentTarget);
     setRunning("send");
     startTransition(async () => {
-      await operatorSendCharge(fd);
-      router.refresh();
-      setRunning(null);
-      toast.success("Cobrança enviada na conversa.");
+      try {
+        await operatorSendCharge(fd);
+        router.refresh();
+        toast.success("Cobrança enviada na conversa.");
+      } catch {
+        toast.error("Não foi possível enviar a cobrança. Tente novamente.");
+      } finally {
+        setRunning(null);
+      }
     });
   }
 
@@ -43,10 +49,15 @@ export default function ChargeBar({
     const fd = new FormData(e.currentTarget);
     setRunning("confirm");
     startTransition(async () => {
-      await operatorConfirmCharge(fd);
-      router.refresh();
-      setRunning(null);
-      toast.success("Pagamento confirmado.");
+      try {
+        await operatorConfirmCharge(fd);
+        router.refresh();
+        toast.success("Pagamento confirmado.");
+      } catch {
+        toast.error("Não foi possível confirmar o pagamento. Tente novamente.");
+      } finally {
+        setRunning(null);
+      }
     });
   }
 
@@ -85,7 +96,7 @@ export default function ChargeBar({
             data-pending={running === "confirm" ? "" : undefined}
           >
             {running === "confirm" ? <Spinner className="mr-1" /> : null}
-            Confirmar pagamento (R$ {(openCharge.amountCents / 100).toFixed(2).replace(".", ",")})
+            Confirmar pagamento ({brl(openCharge.amountCents)})
           </button>
         </form>
       ) : null}

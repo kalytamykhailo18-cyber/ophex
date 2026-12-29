@@ -92,10 +92,14 @@ export function BulkBar({
     fd.set("ids", ids.join(","));
     for (const [k, v] of Object.entries(fields)) fd.set(k, v);
     startTransition(async () => {
-      await bulkConversationOp(fd);
-      router.refresh();
-      clear();
-      toast.success(`${ids.length} ${ids.length === 1 ? "conversa atualizada" : "conversas atualizadas"} · ${done}`);
+      try {
+        await bulkConversationOp(fd);
+        router.refresh();
+        clear();
+        toast.success(`${ids.length} ${ids.length === 1 ? "conversa atualizada" : "conversas atualizadas"} · ${done}`);
+      } catch {
+        toast.error("Não foi possível atualizar as conversas. Tente novamente.");
+      }
     });
   }
 
@@ -108,6 +112,7 @@ export function BulkBar({
   return (
     <div
       data-bulk-bar
+      aria-busy={isPending || undefined}
       className="anim-sheet absolute inset-x-2 bottom-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2.5 text-xs shadow-[var(--shadow-pop)]"
     >
       <span className="font-semibold text-brand" data-bulk-count>{count} selecionada(s)</span>

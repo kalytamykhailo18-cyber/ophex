@@ -43,6 +43,7 @@ import {
   rollbackAutomation,
 } from "@/lib/actions/automations";
 import AutomationTester from "@/components/ia/AutomationTester";
+import ConditionValueFields from "@/components/automacoes/ConditionValueFields";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
 import PageHeader from "@/components/PageHeader";
@@ -154,13 +155,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
             )}
             <form action={addCondition} className="mt-3 flex flex-wrap items-end gap-2 border-t border-line pt-3">
               <input type="hidden" name="id" value={a.id} />
-              <select name="field" className="input input-sm w-44" aria-label="Campo">
-                {CONDITION_FIELDS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
-              </select>
-              <select name="op" className="input input-sm w-24" aria-label="Operador">
-                {CONDITION_OPS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
-              </select>
-              <input name="value" placeholder="valor" className="input input-sm w-40" aria-label="Valor" />
+              <ConditionValueFields fields={CONDITION_FIELDS} ops={CONDITION_OPS} />
               <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Adicionando...">Adicionar condição</SubmitButton>
             </form>
           </div>
@@ -184,8 +179,8 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
                           {blocked && <span className="badge badge-danger">acima do plano</span>}
                         </span>
                         <span className="flex items-center gap-1">
-                          <form action={moveStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="up" /><SubmitButton className="btn btn-xs btn-ghost" disabled={i === 0}>↑</SubmitButton></form>
-                          <form action={moveStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="down" /><SubmitButton className="btn btn-xs btn-ghost" disabled={i === a.actions.length - 1}>↓</SubmitButton></form>
+                          <form action={moveStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="up" /><SubmitButton className="btn btn-xs btn-ghost" disabled={i === 0} pendingLabel="" aria-label={`Mover o passo ${i + 1} para cima`} title="Mover para cima">↑</SubmitButton></form>
+                          <form action={moveStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><input type="hidden" name="dir" value="down" /><SubmitButton className="btn btn-xs btn-ghost" disabled={i === a.actions.length - 1} pendingLabel="" aria-label={`Mover o passo ${i + 1} para baixo`} title="Mover para baixo">↓</SubmitButton></form>
                           <form action={removeStep}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="index" value={i} /><SubmitButton className="btn btn-xs btn-ghost">remover</SubmitButton></form>
                         </span>
                       </div>
@@ -204,7 +199,7 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
                             ) : null}
                           </span>
                         )}
-                        <SubmitButton className="btn btn-xs btn-ghost">salvar</SubmitButton>
+                        <SubmitButton className="btn btn-xs btn-ghost" aria-label={`Salvar o passo ${i + 1}`}>salvar</SubmitButton>
                       </form>
                     </li>
                   );
@@ -323,6 +318,9 @@ export default async function AutomacaoBuilderPage({ params }: { params: Promise
                   </li>
                   );
                 })}
+                {versions.length === 10 ? (
+                  <li className="pt-2 text-[11px] text-faint" data-versions-capped>Mostrando as 10 versões mais recentes.</li>
+                ) : null}
               </ul>
             )}
           </div>

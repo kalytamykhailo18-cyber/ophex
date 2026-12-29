@@ -48,7 +48,7 @@ export default function TeamForm({
   const [open, setOpen] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
   const ref = useRef<HTMLFormElement>(null);
-  const { triggerRef, panelRef } = useRevealFocus(open, ref);
+  const { triggerRef, panelRef } = useRevealFocus(open, ref, { onClose: () => { setOpen(false); setDirty(false); } });
   const toast = useToast();
   const lastShown = useRef<TeamState>(undefined);
   const [dirty, setDirty] = useState(false);
@@ -84,7 +84,7 @@ export default function TeamForm({
   }
 
   return (
-    <form ref={panelRef} action={action} onChange={() => { if (!dirty) setDirty(true); }} className="card card-pad space-y-4">
+    <form ref={panelRef} action={action} onChange={() => { if (!dirty) setDirty(true); }} className="anim-field card card-pad space-y-4">
       {editing ? <input type="hidden" name="id" value={team!.id} /> : null}
       <div className="flex items-center gap-2">
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand">
@@ -209,7 +209,7 @@ export default function TeamForm({
                 </span>
               </div>
             ) : (
-              <button type="button" onClick={() => setConfirmDel(true)} className="btn btn-ghost text-danger">
+              <button type="button" onClick={() => setConfirmDel(true)} className="btn btn-danger-ghost">
                 Excluir equipe
               </button>
             )}

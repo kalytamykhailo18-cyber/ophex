@@ -186,7 +186,7 @@ export default async function ConversasPage({
                   <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2">
                     <div
                       className="bar-grow h-full rounded-full"
-                      style={{ width: `${c.pct}%`, backgroundImage: "var(--grad-brand)" }}
+                      style={{ width: `${c.count > 0 ? Math.max(2, c.pct) : 0}%`, backgroundImage: "var(--grad-brand)" }}
                     />
                   </div>
                 </li>
@@ -255,7 +255,12 @@ export default async function ConversasPage({
           ) : null}
           <div className="stagger-cards card divide-y divide-line" data-conversas-list>
             {list.length === 0 ? (
-              <p className="p-6 text-center text-sm text-faint">Nenhuma conversa com esses filtros.</p>
+              <div className="p-6 text-center">
+                <p className="text-sm text-faint">Nenhuma conversa com esses filtros.</p>
+                {(outcomeF || channelF || onlyFlagged) ? (
+                  <Link href={qs({ outcome: undefined, channel: undefined, flagged: undefined })} className="btn btn-sm btn-outline mt-3" data-clear-filters>Limpar filtros</Link>
+                ) : null}
+              </div>
             ) : (
               pageList.map((c) => (
                 <Link

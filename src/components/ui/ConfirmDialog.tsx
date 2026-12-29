@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Spinner } from "@/components/ui/SubmitButton";
 import { useFocusTrap } from "@/components/ui/useFocusTrap";
@@ -39,6 +39,11 @@ export default function ConfirmDialog({
   const panelRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef<HTMLElement | null>(null);
+  // Ids únicos (podem coexistir dois diálogos no DOM durante a animação de saída):
+  // leitor de tela anuncia o título E a consequência (aria-describedby) ao abrir.
+  const uid = useId();
+  const titleId = `confirm-dialog-title-${uid}`;
+  const descId = `confirm-dialog-desc-${uid}`;
   // Segura o diálogo montado por um instante no fechamento p/ tocar a saída.
   const { mounted, leaving } = useDelayedUnmount(open);
 
@@ -85,14 +90,15 @@ export default function ConfirmDialog({
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="confirm-dialog-title"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descId : undefined}
         aria-hidden={leaving || undefined}
         className={`w-full max-w-md rounded-t-2xl border border-line bg-surface p-5 shadow-xl sm:rounded-2xl ${
           leaving ? "anim-dialog-out" : "anim-dialog"
         }`}
       >
-        <h2 id="confirm-dialog-title" className="text-base font-semibold text-ink">{title}</h2>
-        {description ? <div className="mt-2 text-sm text-muted">{description}</div> : null}
+        <h2 id={titleId} className="text-base font-semibold text-ink">{title}</h2>
+        {description ? <div id={descId} className="mt-2 text-sm text-muted">{description}</div> : null}
         {children ? <div className="mt-3">{children}</div> : null}
         <div className="mt-5 flex items-center justify-end gap-2">
           <button type="button" onClick={onClose} disabled={pending} className="btn btn-sm btn-ghost">

@@ -5,6 +5,7 @@ import { createAutomation } from "@/lib/actions/automations";
 import { triggerLabel } from "@/lib/format";
 import { IconPlus, IconBolt } from "@/components/icons";
 import { useRevealFocus } from "@/components/ui/useRevealFocus";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 const TRIGGERS = [
   "appointment_reminder",
@@ -21,7 +22,7 @@ const TRIGGERS = [
 export default function AutomationForm() {
   const [state, action, pending] = useActionState(createAutomation, undefined);
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
 
   useEffect(() => {
     if (state?.ok) {
@@ -39,7 +40,7 @@ export default function AutomationForm() {
   }
 
   return (
-    <form ref={panelRef} action={action} className="card card-pad space-y-3">
+    <form ref={panelRef} action={action} className="anim-field card card-pad space-y-3">
       <div className="flex items-center gap-2">
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand"><IconBolt className="h-4 w-4" /></span>
         <h2 className="text-sm font-semibold text-ink">Nova automação</h2>
@@ -73,7 +74,8 @@ export default function AutomationForm() {
       {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
 
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-primary flex-1">
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-primary flex-1">
+          {pending && <Spinner className="mr-2" />}
           {pending ? "Salvando..." : "Criar"}
         </button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-outline">Cancelar</button>

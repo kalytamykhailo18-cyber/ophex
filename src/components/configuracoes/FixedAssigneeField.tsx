@@ -65,11 +65,13 @@ export default function FixedAssigneeField({
           <option key={e.id} value={e.id}>{e.name}</option>
         ))}
       </select>
-      <p className="mt-1 text-xs text-muted" data-fixed-hint>
+      <p className={`mt-1 text-xs ${needsPerson ? "text-danger" : "text-muted"}`} data-fixed-hint>
         {isFixed
-          ? needsPerson
-            ? "Escolha quem vai receber todo lead novo."
-            : "Todo lead novo vai para esta pessoa."
+          ? eligible.length === 0
+            ? "Nenhuma pessoa elegível ainda. Cadastre e ative um usuário para usar esta regra."
+            : needsPerson
+              ? "Escolha quem vai receber todo lead novo."
+              : "Todo lead novo vai para esta pessoa."
           : "Disponível quando a regra for \u201cSempre a mesma pessoa\u201d."}
       </p>
     </div>

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -19,7 +20,9 @@ import CustomFieldsCard from "@/components/CustomFieldsCard";
 import RescheduleForm from "@/components/agenda/RescheduleForm";
 import ApptActions, { type Act } from "@/components/agenda/ApptActions";
 import ToastForm from "@/components/ui/ToastForm";
+import AppointmentBillingFields from "@/components/agenda/AppointmentBillingFields";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import { FilterSubmit } from "@/components/ui/FilterSubmit";
 import { IconArrowRight, IconPhone } from "@/components/icons";
 import CopyLinkButton from "@/components/ui/CopyLinkButton";
 
@@ -28,6 +31,11 @@ export const metadata = { title: "Consulta" };
 const MANAGEMENT = new Set(["owner", "admin", "manager"]);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const hhmm = (d: Date) => d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+// checkInAt é um instante REAL (new Date() gravado na chegada), não a parede
+// flutuante da consulta: formata no fuso da clínica (SP). Num servidor UTC, usar
+// hhmm (sem timeZone) deixaria "Chegou às" ~3h adiantado (14:00 SP gravado como
+// 17:00Z apareceria como 17:00). Mesma convenção dos instantes reais do produto.
+const hhmmReal = (d: Date) => d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 
 function parseDate(s?: string): Date | null {
   if (s && /^\d{4}-\d{2}-\d{2}$/.test(s)) {
@@ -61,12 +69,12 @@ export default async function AppointmentDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ rdate?: string; cfErr?: string }>;
+  searchParams: Promise<{ rdate?: string; cfErr?: string; cfOk?: string }>;
 }) {
   const user = await requireUser();
   await requireCap(user, "agenda.view");
   const { id } = await params;
-  const { rdate, cfErr } = await searchParams;
+  const { rdate, cfErr, cfOk } = await searchParams;
 
   const rows = await db
     .select({
@@ -106,6 +114,14 @@ export default async function AppointmentDetailPage({
 
   const a = rows[0];
   if (!a) notFound();
+
+  // Link de autoatendimento que a recepção envia ao paciente (WhatsApp): precisa
+  // ser ABSOLUTO para abrir fora do app. Copiar só /consulta/token gera um link
+  // quebrado quando colado numa conversa (mesmo bug do link público da clínica).
+  const h = await headers();
+  const linkHost = h.get("x-forwarded-host") ?? h.get("host") ?? "";
+  const linkProto = h.get("x-forwarded-proto") ?? "https";
+  const patientLinkUrl = a.publicToken && linkHost ? `${linkProto}://${linkHost}/consulta/${a.publicToken}` : null;
 
   // Convênios ativos para marcar a consulta como particular x convênio (Fase 7 §2.2).
   const [insurerOpts, planOpts] = await Promise.all([listInsurers(user, { activeOnly: true }), listPlans(user, { activeOnly: true })]);
@@ -169,7 +185,7 @@ export default async function AppointmentDetailPage({
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <span className={`badge ${apptStatusBadge[a.status]}`}><span className="dot" /> {apptStatusLabel[a.status]}</span>
-        {a.checkInAt ? <span className="badge badge-success"><span className="dot" /> Chegou às {hhmm(a.checkInAt)}</span> : null}
+        {a.checkInAt ? <span className="badge badge-success"><span className="dot" /> Chegou às {hhmmReal(a.checkInAt)}</span> : null}
       </div>
 
       {a.status === "canceled" && a.canceledReason ? (
@@ -195,7 +211,7 @@ export default async function AppointmentDetailPage({
             </dl>
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
               <Link href={`/pacientes/${a.patientId}`} className="btn btn-sm btn-outline">Ver contato 360 <IconArrowRight className="h-4 w-4" /></Link>
-              {isDoctor ? <Link href={`/pacientes/${a.patientId}`} className="btn btn-sm btn-outline">Abrir prontuário</Link> : null}
+              {isDoctor ? <Link href={`/pacientes/${a.patientId}/prontuario`} className="btn btn-sm btn-outline">Abrir prontuário</Link> : null}
               {link ? <a href={link} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-wa"><IconPhone className="h-4 w-4" /> Mensagem no WhatsApp</a> : null}
               {reactivateLink ? <a href={reactivateLink} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-wa" data-reactivate-wa><IconPhone className="h-4 w-4" /> Reagendar no WhatsApp</a> : null}
             </div>
@@ -204,7 +220,7 @@ export default async function AppointmentDetailPage({
                 <p className="text-xs text-faint">Link de autoatendimento do paciente</p>
                 <p className="mt-0.5 text-sm text-muted">Para o paciente confirmar, remarcar, cancelar ou adicionar à agenda.</p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <CopyLinkButton value={`/consulta/${a.publicToken}`} label="Copiar link do paciente" />
+                  <CopyLinkButton value={patientLinkUrl ?? `/consulta/${a.publicToken}`} label="Copiar link do paciente" />
                   <a href={`/consulta/${a.publicToken}`} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-outline">Abrir <IconArrowRight className="h-4 w-4" /></a>
                 </div>
               </div>
@@ -236,24 +252,12 @@ export default async function AppointmentDetailPage({
             <h2 className="section-title mb-3">Faturamento</h2>
             <ToastForm action={setAppointmentInsurance} className="space-y-3" data-appt-insurance-form>
               <input type="hidden" name="id" value={a.id} />
-              <label className="block text-xs">Como esta consulta é cobrada
-                <select name="payerType" defaultValue={a.payerType} className="select select-sm w-full" data-appt-payer>
-                  <option value="private">Particular</option>
-                  <option value="insurance">Convênio</option>
-                </select>
-              </label>
-              <label className="block text-xs">Plano (se convênio)
-                <select name="insurancePlanId" defaultValue={a.insurancePlanId ?? ""} className="select select-sm w-full" data-appt-plan>
-                  <option value="">Sem plano específico</option>
-                  {planOpts.map((pl) => {
-                    const ins = insurerOpts.find((i) => i.id === pl.insurerId);
-                    return <option key={pl.id} value={pl.id}>{(ins?.name ?? "") + " — " + pl.name}</option>;
-                  })}
-                </select>
-              </label>
-              <label className="block text-xs">Autorização (guia/senha)
-                <input name="authorizationCode" defaultValue={a.authorizationCode ?? ""} maxLength={60} placeholder="Nº de autorização do convênio" className="input input-sm w-full" data-appt-authorization />
-              </label>
+              <AppointmentBillingFields
+                defaultPayerType={a.payerType}
+                defaultPlanId={a.insurancePlanId ?? ""}
+                defaultAuth={a.authorizationCode ?? ""}
+                plans={planOpts.map((pl) => ({ id: pl.id, label: (insurerOpts.find((i) => i.id === pl.insurerId)?.name ?? "") + " — " + pl.name }))}
+              />
               <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar faturamento</SubmitButton>
             </ToastForm>
 
@@ -297,6 +301,7 @@ export default async function AppointmentDetailPage({
               action={setAppointmentCustomValues}
               hidden={{ name: "appointmentId", value: a.id }}
               err={cfErr}
+              ok={cfOk === "1" ? "Campos personalizados salvos." : undefined}
               title="Campos personalizados do agendamento"
             />
           ) : null}
@@ -337,7 +342,7 @@ export default async function AppointmentDetailPage({
                   <label htmlFor="rdate" className="label">Dia</label>
                   <input id="rdate" name="rdate" type="date" defaultValue={toISODate(rDate)} className="input" />
                 </div>
-                <button type="submit" className="btn btn-sm btn-outline">Ver horários</button>
+                <FilterSubmit className="btn btn-sm btn-outline" pendingLabel="Buscando...">Ver horários</FilterSubmit>
               </form>
               <RescheduleForm apptId={a.id} slots={rSlots} rooms={roomOpts} currentRoomId={a.roomId} dateLabel={rDateLabel} />
             </div>

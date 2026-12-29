@@ -5,6 +5,7 @@ import Link from "next/link";
 import { signupAction } from "@/lib/actions/signup";
 import { IconActivity, IconCheck } from "@/components/icons";
 import { Spinner } from "@/components/ui/SubmitButton";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 
 function strength(pw: string): { score: number; label: string; cls: string } {
   let s = 0;
@@ -80,28 +81,26 @@ export default function SignupPage() {
           <form action={action} className="mt-6 space-y-4">
             <div>
               <label htmlFor="clinicName" className="label">Nome da clínica</label>
-              <input id="clinicName" name="clinicName" required minLength={2} className="input" placeholder="Clínica Vida" />
+              <input id="clinicName" name="clinicName" autoFocus required minLength={2} maxLength={80} defaultValue={state?.values?.clinicName ?? ""} className="input" placeholder="Clínica Vida" />
             </div>
             <div>
               <label htmlFor="ownerName" className="label">Seu nome</label>
-              <input id="ownerName" name="ownerName" required minLength={2} className="input" placeholder="Seu nome completo" />
+              <input id="ownerName" name="ownerName" required minLength={2} maxLength={80} defaultValue={state?.values?.ownerName ?? ""} className="input" placeholder="Seu nome completo" />
             </div>
             <div>
               <label htmlFor="email" className="label">Email</label>
-              <input id="email" name="email" type="email" autoComplete="username" required className="input" placeholder="voce@clinica.com" />
+              <input id="email" name="email" type="email" autoComplete="username" required defaultValue={state?.values?.email ?? ""} className="input" placeholder="voce@clinica.com" />
             </div>
             <div>
               <label htmlFor="password" className="label">Senha</label>
-              <input
+              <PasswordInput
                 id="password"
                 name="password"
-                type="password"
                 autoComplete="new-password"
                 required
                 minLength={8}
                 value={pw}
                 onChange={(e) => setPw(e.target.value)}
-                className="input"
                 placeholder="Ao menos 8 caracteres"
                 aria-describedby="pwhint"
               />

@@ -32,7 +32,7 @@ function useResultToast(state: TemplateState, successMessage: string) {
 export function TemplateCreateForm() {
   const [state, action] = useActionState(createTemplate, undefined);
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
   useResultToast(state, "Modelo criado.");
   if (!open) {
     return (
@@ -42,7 +42,7 @@ export function TemplateCreateForm() {
     );
   }
   return (
-    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="anim-field space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <div className="grid gap-2 sm:grid-cols-2">
         <div>
           <label className="label">Nome</label>
@@ -131,7 +131,10 @@ export function SectionForm({ templateId }: { templateId: string }) {
       {type === "select" ? (
         <div>
           <label className="label">Opções (separadas por vírgula)</label>
-          <input name="options" placeholder="Ex.: Leve, Moderada, Intensa" className="input" />
+          {/* required só existe no DOM quando o tipo é "select": sem isto dava
+              pra criar uma lista de opções SEM nenhuma opção (o servidor grava
+              options:undefined e o campo vira um dropdown vazio no atendimento). */}
+          <input name="options" required placeholder="Ex.: Leve, Moderada, Intensa" className="input" />
         </div>
       ) : null}
       <div>

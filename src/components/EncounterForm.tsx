@@ -4,11 +4,12 @@ import { useActionState, useEffect, useState } from "react";
 import { createEncounter } from "@/lib/actions/encounters";
 import { IconPlus } from "@/components/icons";
 import { useRevealFocus } from "@/components/ui/useRevealFocus";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 export default function EncounterForm({ patientId }: { patientId: string }) {
   const [state, action, pending] = useActionState(createEncounter, undefined);
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
 
   useEffect(() => {
     if (state?.ok) {
@@ -26,7 +27,7 @@ export default function EncounterForm({ patientId }: { patientId: string }) {
   }
 
   return (
-    <form ref={panelRef} action={action} className="card card-pad w-full space-y-3">
+    <form ref={panelRef} action={action} className="anim-field card card-pad w-full space-y-3">
       <input type="hidden" name="patientId" value={patientId} />
       <h3 className="text-sm font-semibold text-ink">Registrar atendimento</h3>
 
@@ -46,7 +47,8 @@ export default function EncounterForm({ patientId }: { patientId: string }) {
       {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
 
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-primary">
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-primary">
+          {pending && <Spinner className="mr-2" />}
           {pending ? "Salvando..." : "Salvar atendimento"}
         </button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-outline">Cancelar</button>

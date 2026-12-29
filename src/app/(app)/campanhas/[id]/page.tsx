@@ -224,7 +224,7 @@ function StatLink({
       data-campaign-filter={filter ?? "all"}
       data-active={active ? "1" : undefined}
       className={`card card-hover card-pad block text-left ${active ? "border-brand ring-2 ring-brand/50" : ""}`}
-      aria-pressed={active}
+      aria-current={active ? "true" : undefined}
     >
       <div className="flex items-center gap-1.5">
         <span className={`text-2xl font-bold ${color}`}>{value}</span>

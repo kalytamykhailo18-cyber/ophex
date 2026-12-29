@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 
 // Formulário de conexão de número com o modo reativo: ao escolher "Número real
 // (live)" as credenciais da Meta aparecem já marcadas como obrigatórias, em vez
@@ -57,7 +58,7 @@ export default function WhatsAppConnectForm({
           <div className="grid gap-3 sm:grid-cols-3">
             <label>phone_number_id<input name="phoneNumberId" required className="input input-sm mt-1 w-full" /></label>
             <label>WABA ID<input name="wabaId" className="input input-sm mt-1 w-full" /></label>
-            <label>Token permanente<input name="token" type="password" autoComplete="off" required className="input input-sm mt-1 w-full" /></label>
+            <label>Token permanente<PasswordInput name="token" autoComplete="off" required className="input input-sm w-full" wrapperClassName="mt-1 w-full" /></label>
           </div>
           <p className="mt-2 text-faint">A Meta precisa aprovar o número e a conta comercial antes de ele enviar mensagens.</p>
         </div>

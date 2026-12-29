@@ -50,7 +50,10 @@ const bookSchema = z.object({
   email: z.string().trim().email("E-mail inválido.").optional().or(z.literal("")),
 });
 
-export type PublicBookState = { error?: string } | undefined;
+// slotTaken: a falha veio da re-checagem de disponibilidade sob o lock (o horário
+// escolhido foi ocupado entre a busca dos slots e o envio). O formulário usa isso
+// para recarregar só a grade de horários, sem apagar os dados já preenchidos.
+export type PublicBookState = { error?: string; slotTaken?: boolean } | undefined;
 
 // Agendamento online do paciente (spec 8.x). Sem autenticação: valida a clínica
 // pública, o profissional, o serviço e o horário pelas MESMAS regras da agenda,
@@ -182,7 +185,7 @@ export async function publicBook(_prev: PublicBookState, formData: FormData): Pr
       .returning({ id: appointments.id });
     return { ok: true as const, id: row.id };
   });
-  if (!reserved.ok) return { error: reserved.reason };
+  if (!reserved.ok) return { error: reserved.reason, slotTaken: true };
   const appt = { id: reserved.id };
 
   // Fase 7 §1.4: agendamento online também espelha na agenda do Google do profissional.

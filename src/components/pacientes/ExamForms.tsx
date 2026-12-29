@@ -5,12 +5,13 @@ import { addExamItem, updateExamRequest, uploadExamResult } from "@/lib/actions/
 import { COMMON_EXAMS } from "@/lib/exams";
 import { IconPlus } from "@/components/icons";
 import { useRevealFocus } from "@/components/ui/useRevealFocus";
+import { Spinner } from "@/components/ui/SubmitButton";
 
 // Adiciona um exame ao pedido (spec 8.4).
 export function ExamItemForm({ examId }: { examId: string }) {
   const [state, action, pending] = useActionState(addExamItem, undefined);
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
   useEffect(() => {
     if (state?.ok) panelRef.current?.reset();
   }, [state, panelRef]);
@@ -23,7 +24,7 @@ export function ExamItemForm({ examId }: { examId: string }) {
     );
   }
   return (
-    <form ref={panelRef} action={action} className="flex items-end gap-2">
+    <form ref={panelRef} action={action} className="anim-field flex items-end gap-2">
       <input type="hidden" name="id" value={examId} />
       <datalist id="common-exams">
         {COMMON_EXAMS.map((e) => <option key={e} value={e} />)}
@@ -32,7 +33,7 @@ export function ExamItemForm({ examId }: { examId: string }) {
         <label className="label">Exame</label>
         <input name="name" list="common-exams" required placeholder="Ex.: Hemograma completo" className="input" />
       </div>
-      <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "..." : "Adicionar"}</button>
+      <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-primary">{pending && <Spinner className="mr-2" />}{pending ? "Adicionando..." : "Adicionar"}</button>
       <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Fechar</button>
       {state?.error ? <p className="w-full rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
     </form>
@@ -58,8 +59,8 @@ export function ExamMetaForm({ examId, indication, priority }: { examId: string;
             <option value="urgent">Urgente</option>
           </select>
         </div>
-        <button type="submit" disabled={pending} className="btn btn-sm btn-outline">{pending ? "Salvando..." : "Salvar"}</button>
-        {state?.ok ? <span className="text-xs text-success">Salvo</span> : null}
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-outline">{pending && <Spinner className="mr-2" />}{pending ? "Salvando..." : "Salvar"}</button>
+        {state?.ok ? <span className="anim-field text-xs text-success">Salvo</span> : null}
       </div>
     </form>
   );
@@ -69,7 +70,7 @@ export function ExamMetaForm({ examId, indication, priority }: { examId: string;
 export function ExamResultUpload({ examId }: { examId: string }) {
   const [state, action, pending] = useActionState(uploadExamResult, undefined);
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
   useEffect(() => {
     if (state?.ok) {
       panelRef.current?.reset();
@@ -81,7 +82,7 @@ export function ExamResultUpload({ examId }: { examId: string }) {
     return <button ref={triggerRef} onClick={() => setOpen(true)} className="btn btn-sm btn-primary">Anexar resultado</button>;
   }
   return (
-    <form ref={panelRef} action={action} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+    <form ref={panelRef} action={action} className="anim-field space-y-2 rounded-xl border border-line bg-surface-2 p-3">
       <input type="hidden" name="id" value={examId} />
       <div>
         <label className="label">Arquivo do resultado</label>
@@ -98,7 +99,7 @@ export function ExamResultUpload({ examId }: { examId: string }) {
       </label>
       {state?.error ? <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">{state.error}</p> : null}
       <div className="flex gap-2">
-        <button type="submit" disabled={pending} className="btn btn-sm btn-primary">{pending ? "Anexando..." : "Anexar"}</button>
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-sm btn-primary">{pending && <Spinner className="mr-2" />}{pending ? "Anexando..." : "Anexar"}</button>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>
       </div>
     </form>

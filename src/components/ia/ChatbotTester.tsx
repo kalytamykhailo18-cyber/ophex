@@ -13,47 +13,61 @@ type Step = { from: "bot" | "patient"; text: string; note?: string };
 export default function ChatbotTester({ nodes, startNodeId, fallback }: { nodes: FlowNode[]; startNodeId: string | null; fallback: string }) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const start = startNodeId && byId.has(startNodeId) ? startNodeId : null;
-  const [current, setCurrent] = useState<string | null>(start);
-  const [steps, setSteps] = useState<Step[]>(start ? [{ from: "bot", text: byId.get(start)!.message || byId.get(start)!.title }] : []);
+
+  // Espelha advanceInto() do runtime (ai/chatbot-runtime.ts): a partir de um nó,
+  // encadeia mensagens e ações sequenciais num só avanço e PÁRA no primeiro nó
+  // que espera resposta (menu com opções) ou encerra (handoff / sem saída),
+  // igual ao atendimento real, que concatena as mensagens numa só resposta. Sem
+  // isto o testador travava num fluxo sequencial (mensagem → próximo nó, sem
+  // menu): não mostrava botão, não encerrava, e os nós seguintes ficavam sem
+  // como serem testados — divergindo do que o paciente veria de verdade. Cap de
+  // profundidade 6 igual ao runtime, para um ciclo não rodar para sempre.
+  function walkFrom(node: FlowNode | null): { steps: Step[]; rest: string | null; ended: boolean } {
+    const out: Step[] = [];
+    let cur: FlowNode | null = node;
+    let depth = 0;
+    for (;;) {
+      if (!cur || depth > 6) {
+        if (depth > 6) out.push({ from: "bot", text: "Vou te passar para um atendente.", note: "Encadeamento longo demais; no atendimento real, passaria para um humano." });
+        return { steps: out, rest: null, ended: true };
+      }
+      if (cur.kind === "handoff") {
+        out.push({ from: "bot", text: cur.message || "Vou te passar para um atendente.", note: "Passaria para um humano." });
+        return { steps: out, rest: null, ended: true };
+      }
+      if (cur.kind === "action") {
+        const t = cur.action ? toolByKey[cur.action] : null;
+        out.push({ from: "bot", text: cur.message || t?.label || "Processando…", note: `Ação (dry-run): ${t?.label ?? cur.action ?? "—"}. Nada real é executado.` });
+        cur = cur.nextNodeId ? byId.get(cur.nextNodeId) ?? null : null;
+        depth++;
+        continue;
+      }
+      // mensagem / menu
+      out.push({ from: "bot", text: cur.message || cur.title });
+      if (cur.options.length > 0) return { steps: out, rest: cur.id, ended: false };
+      if (cur.nextNodeId) { cur = byId.get(cur.nextNodeId) ?? null; depth++; continue; }
+      return { steps: out, rest: null, ended: true };
+    }
+  }
+
+  const [current, setCurrent] = useState<string | null>(() => (start ? walkFrom(byId.get(start)!).rest : null));
+  const [steps, setSteps] = useState<Step[]>(() => (start ? walkFrom(byId.get(start)!).steps : []));
+  const [ended, setEnded] = useState<boolean>(() => (start ? walkFrom(byId.get(start)!).ended : false));
   const [text, setText] = useState("");
-  const [ended, setEnded] = useState(false);
 
   const node = current ? byId.get(current) : null;
 
   function go(targetId: string | null, pick?: string) {
-    const next = targetId && byId.has(targetId) ? byId.get(targetId)! : null;
+    const res = targetId != null && byId.has(targetId) ? walkFrom(byId.get(targetId)!) : null;
     setSteps((prev) => {
       const out = [...prev];
       if (pick) out.push({ from: "patient", text: pick });
-      if (!next) { out.push({ from: "bot", text: "(sem destino — ajuste o fluxo)" }); return out; }
-      if (next.kind === "action") {
-        const t = next.action ? toolByKey[next.action] : null;
-        out.push({ from: "bot", text: next.message || t?.label || "Processando…", note: `Ação (dry-run): ${t?.label ?? next.action ?? "—"}. Nada real é executado.` });
-      } else if (next.kind === "handoff") {
-        out.push({ from: "bot", text: next.message || "Vou te passar para um atendente.", note: "Passaria para um humano." });
-      } else {
-        out.push({ from: "bot", text: next.message || next.title });
-      }
-      return out;
+      if (!res) { out.push({ from: "bot", text: "(sem destino — ajuste o fluxo)" }); return out; }
+      return [...out, ...res.steps];
     });
-    if (!next) { setEnded(true); setCurrent(null); return; }
-    if (next.kind === "handoff") { setEnded(true); setCurrent(next.id); return; }
-    if (next.kind === "action") {
-      // Ação segue para o próximo nó automaticamente (ou encerra).
-      if (next.nextNodeId && byId.has(next.nextNodeId)) { setCurrent(next.nextNodeId); setStepsAfterAction(next.nextNodeId); }
-      else { setEnded(true); setCurrent(next.id); }
-      return;
-    }
-    setCurrent(next.id);
-    if (next.options.length === 0 && !next.nextNodeId) setEnded(true);
-  }
-
-  // Após uma ação, emite a mensagem do próximo nó.
-  function setStepsAfterAction(nextId: string) {
-    const n = byId.get(nextId);
-    if (!n) return;
-    setSteps((prev) => [...prev, { from: "bot", text: n.message || n.title }]);
-    if (n.options.length === 0 && !n.nextNodeId && n.kind !== "action") setEnded(true);
+    if (!res) { setEnded(true); setCurrent(null); return; }
+    setCurrent(res.rest);
+    setEnded(res.ended);
   }
 
   function sendFree() {
@@ -65,9 +79,10 @@ export default function ChatbotTester({ nodes, startNodeId, fallback }: { nodes:
   }
 
   function reset() {
-    setCurrent(start);
-    setSteps(start ? [{ from: "bot", text: byId.get(start)!.message || byId.get(start)!.title }] : []);
-    setEnded(false);
+    const r = start ? walkFrom(byId.get(start)!) : { steps: [] as Step[], rest: null, ended: false };
+    setSteps(r.steps);
+    setCurrent(r.rest);
+    setEnded(r.ended);
   }
 
   if (!start) return <p className="text-sm text-faint">Defina o nó inicial para testar o fluxo.</p>;

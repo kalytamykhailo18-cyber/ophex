@@ -54,7 +54,7 @@ export default function CancelPrescriptionButton({ prescriptionId }: { prescript
           data-rx-cancel-reason
           aria-invalid={err || undefined}
         />
-        {err ? <p className="mt-0.5 text-[11px] text-danger">Informe o motivo para cancelar.</p> : null}
+        {err ? <p className="anim-field mt-0.5 text-[11px] text-danger">Informe o motivo para cancelar.</p> : null}
       </div>
       <button type="button" onClick={openConfirm} aria-haspopup="dialog" className="btn btn-sm btn-danger-ghost" data-rx-cancel>Cancelar</button>
       <ConfirmDialog

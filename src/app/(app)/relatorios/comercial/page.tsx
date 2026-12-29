@@ -164,7 +164,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
       {/* Funil por etapa */}
       <div className="card mt-5 p-5">
         <h2 className="text-sm font-medium">Por etapa</h2>
-        <p className="mt-1 text-xs text-faint">Quantos contatos estão em cada etapa do funil, e a participação no total. Clique para ver os contatos na etapa.</p>
+        <p className="mt-1 text-xs text-faint">Quantos contatos estão em cada etapa do funil, e a participação no total.{selected.isDefault ? " Clique para ver os contatos na etapa." : ""}</p>
         {rows.length === 0 ? (
           <p className="mt-3 text-xs text-faint">Este funil ainda não tem etapas ativas.</p>
         ) : (
@@ -172,18 +172,32 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
             {rows.map((st) => (
               <li key={st.key} data-stage-key={st.key}>
                 <div className="flex items-center justify-between text-sm">
-                  <Link href={`/pacientes?stage=${st.key}`} className="group inline-flex items-center">
-                    <span className="link group-hover:decoration-brand">{st.label}</span>
-                    {st.kind === "won" && <span className="badge badge-success ml-2">ganho</span>}
-                    {st.kind === "lost" && <span className="badge badge-danger ml-2">perda</span>}
-                  </Link>
+                  {selected.isDefault ? (
+                    <Link href={`/pacientes?stage=${st.key}`} className="group inline-flex items-center">
+                      <span className="link group-hover:decoration-brand">{st.label}</span>
+                      {st.kind === "won" && <span className="badge badge-success ml-2">ganho</span>}
+                      {st.kind === "lost" && <span className="badge badge-danger ml-2">perda</span>}
+                    </Link>
+                  ) : (
+                    // A lista de pacientes só filtra por etapa do funil PADRÃO; para um
+                    // funil não-padrão, /pacientes?stage= cairia numa lista SEM filtro
+                    // (etapa ignorada silenciosamente). Então o rótulo não vira link.
+                    <span className="inline-flex items-center" data-stage-nolink={st.key}>
+                      <span className="text-ink">{st.label}</span>
+                      {st.kind === "won" && <span className="badge badge-success ml-2">ganho</span>}
+                      {st.kind === "lost" && <span className="badge badge-danger ml-2">perda</span>}
+                    </span>
+                  )}
                   <span className="tabular-nums">
                     <span className="font-semibold" data-stage-count>{st.count}</span>
                     <span className="ml-2 text-xs text-faint">{pct(st.count, total)}% do total</span>
                   </span>
                 </div>
                 <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2">
-                  <div className={`h-full rounded-full ${colorDot(st.color)}`} style={{ width: `${pct(st.count, maxCount)}%` }} />
+                  {/* count>0 garante uma faixa minima visivel: uma etapa com 1 de
+                      um maximo de 100 renderizaria ~1% e pareceria vazia (mesma
+                      regra das barras do painel). */}
+                  <div className={`h-full rounded-full ${colorDot(st.color)}`} style={{ width: `${st.count > 0 ? Math.max(6, pct(st.count, maxCount)) : 0}%` }} />
                 </div>
               </li>
             ))}

@@ -14,6 +14,8 @@ import {
 } from "@/lib/actions/onboarding";
 import { SPECIALTIES, ONBOARDING_STEPS } from "@/lib/onboarding";
 import { IconCheck } from "@/components/icons";
+import { Spinner, SubmitButton } from "@/components/ui/SubmitButton";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 
 type Clinic = { id: string; name: string; phone: string | null; addressText: string | null; timezone: string };
 type Member = { id: string; name: string; email: string; role: string };
@@ -44,19 +46,19 @@ function Nav({ step, canSkip, continueLabel }: { step: number; canSkip?: boolean
       {step > 0 ? (
         <form action={goToStep}>
           <input type="hidden" name="to" value={step - 1} />
-          <button type="submit" className="btn btn-outline">Voltar</button>
+          <SubmitButton className="btn btn-outline" pendingLabel="Voltando...">Voltar</SubmitButton>
         </form>
       ) : null}
       <div className="ml-auto flex gap-2">
         {canSkip ? (
           <form action={goToStep}>
             <input type="hidden" name="to" value={step + 1} />
-            <button type="submit" className="btn btn-ghost">Pular</button>
+            <SubmitButton className="btn btn-ghost" pendingLabel="Pulando...">Pular</SubmitButton>
           </form>
         ) : null}
         <form action={goToStep}>
           <input type="hidden" name="to" value={step + 1} />
-          <button type="submit" className="btn btn-primary">{continueLabel ?? "Continuar"}</button>
+          <SubmitButton className="btn btn-primary" pendingLabel="Abrindo...">{continueLabel ?? "Continuar"}</SubmitButton>
         </form>
       </div>
     </div>
@@ -144,7 +146,8 @@ function ClinicStep({ clinic }: { clinic: Clinic }) {
       </div>
       <ErrorBanner state={state} />
       <div className="flex justify-end border-t border-line pt-4">
-        <button type="submit" disabled={pending} className="btn btn-primary">
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-primary">
+          {pending && <Spinner className="mr-2" />}
           {pending ? "Salvando..." : "Salvar e continuar"}
         </button>
       </div>
@@ -171,11 +174,13 @@ function SpecialtyStep({ specialty }: { specialty: string | null }) {
       </div>
       <ErrorBanner state={state} />
       <div className="flex justify-between border-t border-line pt-4">
-        <form action={goToStep}>
-          <input type="hidden" name="to" value={0} />
-          <button type="submit" className="btn btn-outline">Voltar</button>
-        </form>
-        <button type="submit" disabled={pending} className="btn btn-primary">
+        {/* Botão "Voltar" DENTRO do mesmo form (forms aninhados são HTML
+            inválido: no SSR o parser desmonta o form interno). formAction troca
+            o destino p/ goToStep, name/value carregam o passo e formNoValidate
+            pula o required do rádio (não se deve preencher p/ voltar). */}
+        <button type="submit" formAction={goToStep} formNoValidate name="to" value="0" className="btn btn-outline">Voltar</button>
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-primary">
+          {pending && <Spinner className="mr-2" />}
           {pending ? "Salvando..." : "Salvar e continuar"}
         </button>
       </div>
@@ -202,7 +207,7 @@ function UsersStep({ invited }: { invited: Member[] }) {
       {invited.length > 0 ? (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {invited.map((m) => (
-            <li key={m.id} className="flex items-center justify-between px-3 py-2 text-sm">
+            <li key={m.id} className="anim-field flex items-center justify-between px-3 py-2 text-sm">
               <span className="min-w-0 truncate text-ink">{m.name} <span className="text-faint">· {m.email}</span></span>
               <span className="shrink-0 badge badge-muted">{roleLabel[m.role] ?? m.role}</span>
             </li>
@@ -224,10 +229,11 @@ function UsersStep({ invited }: { invited: Member[] }) {
               <option value="secretary">Secretária</option>
             </select>
           </div>
-          <div><label className="label">Senha provisória</label><input name="password" type="password" minLength={8} required className="input" placeholder="Ao menos 8 caracteres" /></div>
+          <div><label className="label">Senha provisória</label><PasswordInput name="password" minLength={8} required placeholder="Ao menos 8 caracteres" /></div>
         </div>
         <ErrorBanner state={state} />
-        <button type="submit" disabled={pending} className="btn btn-outline">
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-outline">
+          {pending && <Spinner className="mr-2" />}
           {pending ? "Adicionando..." : "Adicionar pessoa"}
         </button>
       </form>
@@ -260,7 +266,7 @@ function ServicesStep({ services, specialty }: { services: Service[]; specialty:
       {services.length > 0 ? (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {services.map((s) => (
-            <li key={s.id} className="flex items-center justify-between px-3 py-2 text-sm">
+            <li key={s.id} className="anim-field flex items-center justify-between px-3 py-2 text-sm">
               <span className="text-ink">{s.name} <span className="text-faint">· {s.durationMin} min</span></span>
               <span className="shrink-0 text-muted">{brl(s.priceCents)}</span>
             </li>
@@ -275,7 +281,8 @@ function ServicesStep({ services, specialty }: { services: Service[]; specialty:
           <div><label className="label">Preço (R$)</label><input name="price" type="number" min={0} step="0.01" defaultValue={0} required className="input" /></div>
         </div>
         <ErrorBanner state={state} />
-        <button type="submit" disabled={pending} className="btn btn-outline">
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-outline">
+          {pending && <Spinner className="mr-2" />}
           {pending ? "Adicionando..." : "Adicionar serviço"}
         </button>
       </form>
@@ -304,7 +311,7 @@ function ProfessionalsStep({ professionals }: { professionals: Member[] }) {
       {professionals.length > 0 ? (
         <ul className="divide-y divide-line rounded-lg border border-line">
           {professionals.map((m) => (
-            <li key={m.id} className="flex items-center justify-between px-3 py-2 text-sm">
+            <li key={m.id} className="anim-field flex items-center justify-between px-3 py-2 text-sm">
               <span className="min-w-0 truncate text-ink">{m.name} <span className="text-faint">· {m.email}</span></span>
               <span className="shrink-0 badge badge-muted">Médico</span>
             </li>
@@ -319,14 +326,15 @@ function ProfessionalsStep({ professionals }: { professionals: Member[] }) {
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div><label className="label">Especialidade (opcional)</label><input name="specialty" className="input" placeholder="Ex.: Ortopedia" /></div>
-          <div><label className="label">Senha provisória</label><input name="password" type="password" minLength={8} required className="input" placeholder="Ao menos 8 caracteres" /></div>
+          <div><label className="label">Senha provisória</label><PasswordInput name="password" minLength={8} required placeholder="Ao menos 8 caracteres" /></div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div><label className="label">Início do expediente (opcional)</label><input name="start" type="time" className="input" /></div>
           <div><label className="label">Fim do expediente (opcional)</label><input name="end" type="time" className="input" /></div>
         </div>
         <ErrorBanner state={state} />
-        <button type="submit" disabled={pending} className="btn btn-outline">
+        <button type="submit" disabled={pending} aria-busy={pending || undefined} data-pending={pending ? "" : undefined} className="btn btn-outline">
+          {pending && <Spinner className="mr-2" />}
           {pending ? "Adicionando..." : "Adicionar profissional"}
         </button>
       </form>
@@ -348,10 +356,10 @@ function FinishStep() {
       <div className="flex justify-between border-t border-line pt-4">
         <form action={goToStep}>
           <input type="hidden" name="to" value={4} />
-          <button type="submit" className="btn btn-outline">Voltar</button>
+          <SubmitButton className="btn btn-outline" pendingLabel="Voltando...">Voltar</SubmitButton>
         </form>
         <form action={finishOnboarding}>
-          <button type="submit" className="btn btn-primary">Concluir configuração</button>
+          <SubmitButton className="btn btn-primary" pendingLabel="Concluindo...">Concluir configuração</SubmitButton>
         </form>
       </div>
     </div>

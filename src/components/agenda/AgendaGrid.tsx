@@ -157,8 +157,8 @@ function GridRow({
                 <span className="font-semibold text-ink">{hhmm(a.startsAt)}</span>
                 <span className={`badge ${apptStatusBadge[a.status]} text-[9px]`}>{apptStatusLabel[a.status]}</span>
               </div>
-              <div className="truncate font-medium text-ink">{a.patientName}</div>
-              {a.serviceName ? <div className="truncate text-faint">{a.serviceName}</div> : null}
+              <div className="truncate font-medium text-ink" title={a.patientName}>{a.patientName}</div>
+              {a.serviceName ? <div className="truncate text-faint" title={a.serviceName}>{a.serviceName}</div> : null}
             </Link>
           );
         }

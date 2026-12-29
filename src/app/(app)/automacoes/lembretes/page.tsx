@@ -65,6 +65,11 @@ export default async function LembretesPage() {
           const def = rules.find((r) => r.type === t.key && r.isDefault);
           const overrides = rules.filter((r) => r.type === t.key && !r.isDefault);
           if (!def) return null;
+          // Serviços que já têm ajuste próprio: fora do select de "adicionar", senão
+          // dá para criar um segundo ajuste de serviço único para o mesmo serviço
+          // (dois cartões, precedência ambígua). Um ajuste por serviço, por tipo.
+          const coveredIds = new Set(overrides.flatMap((o) => o.serviceScope));
+          const availableServices = services.filter((s) => !coveredIds.has(s.id));
           return (
             <div key={t.key} className="card p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -105,7 +110,7 @@ export default async function LembretesPage() {
                                 action={deleteReminderOverride}
                                 fields={{ id: o.id }}
                                 triggerLabel="remover ajuste"
-                                triggerClassName="btn btn-xs btn-ghost text-danger"
+                                triggerClassName="btn btn-xs btn-danger-ghost"
                                 triggerProps={{ "data-remove-override": o.id }}
                                 title="Remover este ajuste por serviço?"
                                 description="O horário e o modelo personalizados deste ajuste serão descartados. O serviço volta a seguir a regra geral do lembrete."
@@ -119,15 +124,17 @@ export default async function LembretesPage() {
                         ))}
                       </ul>
                     )}
-                    {services.length > 0 && (
+                    {availableServices.length > 0 ? (
                       <form action={addReminderOverride} className="mt-3 flex flex-wrap items-center gap-2">
                         <input type="hidden" name="type" value={t.key} />
                         <select name="service" className="input input-sm w-56" aria-label="Serviço do ajuste">
-                          {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                          {availableServices.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                         </select>
                         <SubmitButton className="btn btn-sm btn-ghost" pendingLabel="Adicionando...">Adicionar ajuste por serviço</SubmitButton>
                       </form>
-                    )}
+                    ) : services.length > 0 ? (
+                      <p className="mt-3 text-xs text-faint">Todos os serviços ativos já têm ajuste próprio para este lembrete.</p>
+                    ) : null}
                   </div>
                 </>
               )}

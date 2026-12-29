@@ -157,7 +157,7 @@ function ReportTile({
         {r.available && (
           <form action={pinned ? unpinReport : pinReport}>
             <input type="hidden" name="key" value={r.key} />
-            <SubmitButton aria-label={pinned ? "Desafixar" : "Fixar"} className={`shrink-0 rounded-lg p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${pinned ? "text-amber-500 hover:bg-warn-50" : "text-faint hover:bg-warn-50 hover:text-amber-500"}`}>
+            <SubmitButton pendingLabel="" aria-label={pinned ? "Desafixar" : "Fixar"} className={`shrink-0 rounded-lg p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${pinned ? "text-amber-500 hover:bg-warn-50" : "text-faint hover:bg-warn-50 hover:text-amber-500"}`}>
               <IconStar className="h-4 w-4" />
             </SubmitButton>
           </form>

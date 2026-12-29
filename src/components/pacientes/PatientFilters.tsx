@@ -76,6 +76,17 @@ export default function PatientFilters({
           </option>
         ))}
       </select>
+      {q || stage || owner ? (
+        <button
+          type="button"
+          onClick={() => { setText(""); go({ q: "", stage: "", owner: "" }); }}
+          disabled={pending}
+          className="btn btn-sm btn-ghost anim-field"
+          data-patient-filters-clear
+        >
+          Limpar
+        </button>
+      ) : null}
       {pending ? (
         <span className="flex items-center gap-1.5 text-xs text-muted anim-field" role="status" data-patient-filters-pending>
           <Spinner /> Atualizando…

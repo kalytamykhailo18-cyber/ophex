@@ -87,7 +87,7 @@ export default async function TemplatesPage() {
                 {meds.map((f) => (
                   <li key={f.id} className="flex items-center justify-between gap-2 text-sm">
                     <span className="text-ink">{f.name}{f.detail ? <span className="text-faint"> · {f.detail}</span> : null}</span>
-                    <form action={removeFavorite}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-sm btn-ghost" title="Remover" aria-label={`Remover ${f.name}`}><IconX className="h-4 w-4" /></SubmitButton></form>
+                    <form action={removeFavorite}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-sm btn-ghost" pendingLabel="" title="Remover" aria-label={`Remover ${f.name}`}><IconX className="h-4 w-4" /></SubmitButton></form>
                   </li>
                 ))}
               </ul>
@@ -101,7 +101,7 @@ export default async function TemplatesPage() {
                 {procs.map((f) => (
                   <li key={f.id} className="flex items-center justify-between gap-2 text-sm">
                     <span className="text-ink">{f.name}{f.detail ? <span className="text-faint"> · {f.detail}</span> : null}</span>
-                    <form action={removeFavorite}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-sm btn-ghost" title="Remover" aria-label={`Remover ${f.name}`}><IconX className="h-4 w-4" /></SubmitButton></form>
+                    <form action={removeFavorite}><input type="hidden" name="id" value={f.id} /><SubmitButton className="btn btn-sm btn-ghost" pendingLabel="" title="Remover" aria-label={`Remover ${f.name}`}><IconX className="h-4 w-4" /></SubmitButton></form>
                   </li>
                 ))}
               </ul>

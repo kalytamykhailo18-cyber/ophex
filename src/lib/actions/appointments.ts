@@ -281,10 +281,24 @@ export async function createAppointment(
 const statusSchema = z.enum(apptStatusEnum.enumValues);
 const MANAGEMENT = new Set(["owner", "admin", "manager"]);
 
+// Resultado das ações de situação da consulta. Antes todas devolviam void tanto no
+// sucesso quanto nas falhas silenciosas (transição inválida, override de gestão
+// negado, corrida perdida), então o cliente mostrava "sucesso" para algo que não
+// aconteceu — ex.: confirmar uma consulta que outra aba acabou de cancelar exibia
+// "Consulta confirmada" com a linha ainda cancelada. O resultado deixa o cliente
+// dar o retorno certo (regra RBAC+UX: todo caso visível ao usuário).
+//   invalid   = transição não permitida a partir do estado atual / dados inválidos
+//   forbidden = o papel não tem permissão para esta mudança específica
+//   stale     = o estado mudou entre a leitura e a escrita (outra aba/pessoa)
+//   notfound  = consulta fora do acesso / inexistente
+export type ApptActionResult =
+  | { ok: true }
+  | { ok: false; reason: "invalid" | "forbidden" | "stale" | "notfound" };
+
 // Lê uma consulta no escopo do usuário (ou null). Base de todas as ações 7.2.
 async function loadAppt(user: Awaited<ReturnType<typeof requireUser>>, id: string) {
   const rows = await db
-    .select({ id: appointments.id, status: appointments.status, doctorId: appointments.doctorId, patientId: appointments.patientId, startsAt: appointments.startsAt, endsAt: appointments.endsAt, roomId: appointments.roomId })
+    .select({ id: appointments.id, status: appointments.status, doctorId: appointments.doctorId, patientId: appointments.patientId, startsAt: appointments.startsAt, endsAt: appointments.endsAt, roomId: appointments.roomId, checkInAt: appointments.checkInAt })
     .from(appointments)
     .where(and(eq(appointments.id, id), tenantFilter(user, appointments.companyId, appointments.clinicId)))
     .limit(1);
@@ -296,12 +310,12 @@ function revalidateAppt() {
   revalidatePath("/dashboard");
 }
 
-export async function setAppointmentStatus(formData: FormData): Promise<void> {
+export async function setAppointmentStatus(formData: FormData): Promise<ApptActionResult> {
   const user = await requireUser();
   await assertCap(user, "agenda.view");
   const id = String(formData.get("id") ?? "");
   const status = statusSchema.safeParse(formData.get("status"));
-  if (!id || !status.success) return;
+  if (!id || !status.success) return { ok: false, reason: "invalid" };
 
   // Lê o estado atual (no escopo) para validar a transição.
   const cur = await db
@@ -310,15 +324,15 @@ export async function setAppointmentStatus(formData: FormData): Promise<void> {
     .where(and(eq(appointments.id, id), tenantFilter(user, appointments.companyId, appointments.clinicId)))
     .limit(1);
   const current = cur[0]?.status;
-  if (!current) return;
+  if (!current) return { ok: false, reason: "notfound" };
 
   // Só transições válidas a partir do estado atual.
-  if (!VALID_TRANSITIONS[current].includes(status.data)) return;
+  if (!VALID_TRANSITIONS[current].includes(status.data)) return { ok: false, reason: "invalid" };
 
   // Confirmar um "pendente de pagamento" à mão é um override de gestão; a
   // secretária não força a confirmação antes do pagamento (spec 7.1).
   if (current === "pending_payment" && status.data === "confirmed" && !MANAGEMENT.has(user.role)) {
-    return;
+    return { ok: false, reason: "forbidden" };
   }
 
   // Transição atômica: condiciona ao conjunto de estados de origem que permitem
@@ -334,7 +348,7 @@ export async function setAppointmentStatus(formData: FormData): Promise<void> {
     .returning({ id: appointments.id });
   if (!done[0]) {
     revalidateAppt();
-    return;
+    return { ok: false, reason: "stale" };
   }
 
   // Cancelar aqui também devolve à fila de espera quem havia sido encaixado nesta
@@ -360,18 +374,25 @@ export async function setAppointmentStatus(formData: FormData): Promise<void> {
   }
 
   revalidateAppt();
+  return { ok: true };
+}
+
+// Variante void para uso como action nativa de <form> (sem JS, ex.: dashboard):
+// o resultado é ignorado e a re-renderização já reflete o estado real.
+export async function setAppointmentStatusForm(formData: FormData): Promise<void> {
+  await setAppointmentStatus(formData);
 }
 
 // ---- Cancel with a captured reason (spec 7.2) ---------------------------
-export async function cancelAppointment(formData: FormData): Promise<void> {
+export async function cancelAppointment(formData: FormData): Promise<ApptActionResult> {
   const user = await requireUser();
   await assertCap(user, "agenda.view");
   const id = String(formData.get("id") ?? "");
   const reason = String(formData.get("reason") ?? "").trim();
-  if (!id) return;
+  if (!id) return { ok: false, reason: "invalid" };
   const appt = await loadAppt(user, id);
-  if (!appt) return;
-  if (!VALID_TRANSITIONS[appt.status].includes("canceled")) return;
+  if (!appt) return { ok: false, reason: "notfound" };
+  if (!VALID_TRANSITIONS[appt.status].includes("canceled")) return { ok: false, reason: "invalid" };
 
   // Cancelamento atômico (RETURNING): só o vencedor registra auditoria e roda a
   // cadeia de efeitos (fila/calendário/cobrança). Antes, dois cancelamentos
@@ -384,7 +405,7 @@ export async function cancelAppointment(formData: FormData): Promise<void> {
     .returning({ id: appointments.id });
   if (!done[0]) {
     revalidateAppt();
-    return;
+    return { ok: false, reason: "stale" };
   }
 
   await logAudit(
@@ -400,6 +421,7 @@ export async function cancelAppointment(formData: FormData): Promise<void> {
   // por um horário cancelado (espelho do cancelCharge, que já libera a consulta).
   await cancelOpenChargesForAppointment(user.companyId, id, reason ? `Consulta cancelada: ${reason}` : "Consulta cancelada");
   revalidateAppt();
+  return { ok: true };
 }
 
 // ---- Reschedule (validated against availability/conflicts) --------------
@@ -487,14 +509,16 @@ export async function rescheduleAppointment(_prev: ApptState, formData: FormData
 }
 
 // ---- Check-in / arrival -------------------------------------------------
-export async function setCheckIn(formData: FormData): Promise<void> {
+export async function setCheckIn(formData: FormData): Promise<ApptActionResult> {
   const user = await requireUser();
   await assertCap(user, "agenda.view");
   const id = String(formData.get("id") ?? "");
-  if (!id) return;
+  if (!id) return { ok: false, reason: "invalid" };
   const appt = await loadAppt(user, id);
-  if (!appt) return;
-  if (appt.status === "canceled" || appt.status === "no_show") return;
+  if (!appt) return { ok: false, reason: "notfound" };
+  // Chegada numa consulta já cancelada/falta não faz sentido (antes devolvia void e
+  // o cliente mostrava "Chegada registrada" para algo que não gravou).
+  if (appt.status === "canceled" || appt.status === "no_show") return { ok: false, reason: "invalid" };
   // Condiciona a escrita ao status AINDA registrável (não cancelada/falta), em vez de
   // confiar só no status lido acima (anterior à escrita). Sem isto, um cancelamento/
   // falta concorrente (outra aba/secretária) entre o load e o UPDATE deixava a chegada
@@ -507,11 +531,17 @@ export async function setCheckIn(formData: FormData): Promise<void> {
   // ou outra secretária) sobrescrevia o checkInAt já gravado por um horário mais
   // tarde, perdendo a chegada real que a chegada em um toque e a grade do dia exibem.
   // Não há caminho que limpe o checkInAt aqui, então o guard só evita o reescrever.
-  await db
+  const done = await db
     .update(appointments)
     .set({ checkInAt: new Date() })
-    .where(and(eq(appointments.id, id), tenantFilter(user, appointments.companyId, appointments.clinicId), inArray(appointments.status, CHECKINABLE), isNull(appointments.checkInAt)));
+    .where(and(eq(appointments.id, id), tenantFilter(user, appointments.companyId, appointments.clinicId), inArray(appointments.status, CHECKINABLE), isNull(appointments.checkInAt)))
+    .returning({ id: appointments.id });
   revalidateAppt();
+  // Gravou agora, ou já estava registrada (re-toque idempotente): sucesso. Zero
+  // linhas sem chegada prévia = a consulta virou cancelada/falta entre a leitura e
+  // a escrita (outra aba/pessoa): não registrou, avisa em vez de dizer "registrada".
+  if (done[0] || appt.checkInAt) return { ok: true };
+  return { ok: false, reason: "stale" };
 }
 
 // ---- Faturamento: particular x convênio por consulta (Fase 7 §2.2) -------

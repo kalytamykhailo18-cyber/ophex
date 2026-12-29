@@ -46,6 +46,26 @@ export default function TopProgress() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Navegações programáticas (router.push) não disparam clique em <a>, então não
+  // acionavam a barra — ex.: saltar por um resultado da paleta de comandos deixava
+  // um "tempo morto" sem feedback em páginas pesadas. Qualquer componente pode
+  // emitir este evento antes de navegar para que a barra apareça como nos links.
+  useEffect(() => {
+    const onNav = () => start();
+    // nav-end: retrai a barra quando uma navegação começou (ex.: clique num link) mas
+    // foi cancelada antes de trocar de rota — ex.: o guard de "sair sem salvar"
+    // intercepta o clique e mostra o diálogo; sem isto a barra ficaria pendurada até
+    // a rede de segurança de 12s.
+    const onEnd = () => finish();
+    window.addEventListener("ophex:nav-start", onNav);
+    window.addEventListener("ophex:nav-end", onEnd);
+    return () => {
+      window.removeEventListener("ophex:nav-start", onNav);
+      window.removeEventListener("ophex:nav-end", onEnd);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function start() {
     clearTimers();
     setActive(true);

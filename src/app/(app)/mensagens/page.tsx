@@ -56,6 +56,8 @@ function convSubtitle(cv: { platform: string; phone: string | null; externalId: 
   return cv.phone ?? "";
 }
 
+export const metadata = { title: "Mensagens" };
+
 export default async function MensagensPage({ searchParams }: { searchParams: Promise<{ c?: string; filter?: string; q?: string; tag?: string; saved?: string; err?: string; conflict?: string; want?: string }> }) {
   const { c, filter: filterRaw, q: qRaw, tag: tagRaw, saved, err, conflict, want } = await searchParams;
   const user = await requireUser();
@@ -286,13 +288,13 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                     <span className="avatar">{initials(cv.contactName)}</span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-semibold text-ink">{cv.contactName}</span>
+                        <span className="truncate text-sm font-semibold text-ink" title={cv.contactName}>{cv.contactName}</span>
                         {cv.platform !== "whatsapp" ? <span data-platform={cv.platform} className="badge badge-muted text-[9px]">{platformLabel(cv.platform)}</span> : null}
                         {cv.unread ? <span className="h-2 w-2 shrink-0 rounded-full bg-wa" /> : null}
                         {cv.status === "resolved" ? <span data-conv-status="resolved" className="badge badge-muted text-[9px]">Resolvida</span> : null}
                       </div>
-                      <div className="truncate text-xs text-faint">{convSubtitle(cv)}</div>
-                      <div className="truncate text-[11px] text-faint" data-assignee={cv.assigneeId ?? ""}>
+                      <div className="truncate text-xs text-faint" title={convSubtitle(cv)}>{convSubtitle(cv)}</div>
+                      <div className="truncate text-[11px] text-faint" data-assignee={cv.assigneeId ?? ""} title={cv.assigneeId ? `Resp.: ${nameMap.get(cv.assigneeId) ?? "—"}` : "Sem responsável"}>
                         {cv.assigneeId ? `Resp.: ${nameMap.get(cv.assigneeId) ?? "—"}` : "Sem responsável"}
                       </div>
                       {cvTags.length > 0 ? (
@@ -356,11 +358,11 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                   <span className="avatar shrink-0">{initials(selected.contactName)}</span>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-semibold text-ink">{selected.contactName}</span>
+                      <span className="truncate text-sm font-semibold text-ink" title={selected.contactName}>{selected.contactName}</span>
                       {selected.platform !== "whatsapp" ? <span data-thread-platform={selected.platform} className="badge badge-muted text-[9px]">{platformLabel(selected.platform)}</span> : null}
                       {selected.status === "resolved" ? <span data-thread-status="resolved" className="badge badge-muted text-[9px]">Resolvida</span> : null}
                     </div>
-                    <div className="truncate text-xs text-faint">{convSubtitle(selected)}</div>
+                    <div className="truncate text-xs text-faint" title={convSubtitle(selected)}>{convSubtitle(selected)}</div>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">

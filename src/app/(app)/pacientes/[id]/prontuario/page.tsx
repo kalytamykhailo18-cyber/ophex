@@ -20,6 +20,7 @@ import {
   users,
 } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { clinicDate } from "@/lib/format";
 import { logAudit } from "@/lib/audit";
 import SafetyHeader from "@/components/pacientes/SafetyHeader";
 import { ProblemForm, MedicationForm, SafetyForm } from "@/components/pacientes/ClinicalForms";
@@ -32,6 +33,7 @@ import { referralStatusLabel, referralStatusBadge, referralTypeLabel } from "@/l
 import { examStatusLabel, examStatusBadge } from "@/lib/exams";
 import { ClinicalToggle } from "@/components/pacientes/ClinicalListActions";
 import PrintRecordButton from "@/components/pacientes/PrintRecordButton";
+import { FilterSubmit } from "@/components/ui/FilterSubmit";
 import RecordSummaryButton from "@/components/pacientes/RecordSummaryButton";
 import { saoPauloWallNow } from "@/lib/tz";
 import {
@@ -475,7 +477,10 @@ export default async function ProntuarioPage({
               className="input w-auto flex-1"
             />
             {activeType !== "all" ? <input type="hidden" name="type" value={activeType} /> : null}
-            <button type="submit" className="btn btn-sm btn-outline">Buscar</button>
+            <FilterSubmit className="btn btn-sm btn-outline" pendingLabel="Buscando...">Buscar</FilterSubmit>
+            {activeType !== "all" || q ? (
+              <Link href="?" className="btn btn-sm btn-ghost" data-timeline-clear>Limpar</Link>
+            ) : null}
           </form>
 
           {/* §8c — resumo do prontuário por IA, para apoio da equipe (acesso logado). */}
@@ -493,6 +498,7 @@ export default async function ProntuarioPage({
             <div className="empty">
               <p className="text-sm font-medium text-ink">Nada neste filtro</p>
               <p className="mt-1 text-xs text-muted">Ajuste o tipo ou a busca.</p>
+              <Link href="?" className="mt-3 text-xs link" data-timeline-clear-empty>Limpar filtros</Link>
             </div>
           ) : (
             <ul className="stagger-cards space-y-3" data-timeline>
@@ -539,6 +545,9 @@ export default async function ProntuarioPage({
                       <span className="text-faint">{dtime(a.createdAt)}</span>
                     </li>
                   ))}
+                  {accessRows.length > 15 ? (
+                    <li className="pt-1 text-[11px] text-faint" data-access-capped>Mostrando os 15 acessos mais recentes de {accessRows.length}.</li>
+                  ) : null}
                 </ul>
               )}
             </div>
@@ -621,7 +630,7 @@ export default async function ProntuarioPage({
                   <li key={r.id}>
                     <Link href={`/pacientes/${id}/prontuario/receita/${r.id}`} className="group -mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                       <span className="text-ink transition-colors group-hover:text-brand">
-                        {r.createdAt.toLocaleDateString("pt-BR")}
+                        {clinicDate(r.createdAt)}
                         {r.controlled ? <span className="ml-1 text-[11px] text-danger">controlada</span> : null}
                       </span>
                       <span className="flex shrink-0 items-center gap-1.5">
@@ -649,7 +658,7 @@ export default async function ProntuarioPage({
                   <li key={e.id}>
                     <Link href={`/pacientes/${id}/prontuario/exame/${e.id}`} className="group -mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand">
                       <span className="text-ink transition-colors group-hover:text-brand">
-                        {e.createdAt.toLocaleDateString("pt-BR")}
+                        {clinicDate(e.createdAt)}
                         {e.critical ? <span className="ml-1 text-[11px] text-danger">crítico</span> : e.abnormal ? <span className="ml-1 text-[11px] text-warn">alterado</span> : null}
                       </span>
                       <span className="flex shrink-0 items-center gap-1.5">
@@ -681,7 +690,7 @@ export default async function ProntuarioPage({
                         {p.requiresConsent && !p.consentAttached ? <span className="ml-1 text-[11px] text-warn">sem termo</span> : null}
                       </span>
                       <span className="flex shrink-0 items-center gap-1.5">
-                        <span className="text-[11px] text-faint">{p.performedAt.toLocaleDateString("pt-BR")}</span>
+                        <span className="text-[11px] text-faint">{clinicDate(p.performedAt)}</span>
                         <IconChevron className="h-3.5 w-3.5 text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-brand" />
                       </span>
                     </Link>
@@ -704,7 +713,7 @@ export default async function ProntuarioPage({
                 {docRows.slice(0, 6).map((d) => (
                   <li key={d.id} className="flex items-center justify-between gap-2 text-sm">
                     <span className="truncate text-ink">{d.fileName}</span>
-                    <span className="shrink-0 text-[11px] text-faint">{d.createdAt.toLocaleDateString("pt-BR")}</span>
+                    <span className="shrink-0 text-[11px] text-faint">{clinicDate(d.createdAt)}</span>
                   </li>
                 ))}
               </ul>

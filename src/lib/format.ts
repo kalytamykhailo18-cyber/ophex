@@ -33,7 +33,29 @@ export function timeAgo(d: Date): string {
   if (mins < 60) return `${mins} min`;
   const h = Math.round(mins / 60);
   if (h < 24) return `${h} h`;
-  return d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
+  return clinicDate(d);
+}
+
+// Formatação de um INSTANTE REAL (coluna timestamp: createdAt, performedAt etc.)
+// no fuso da clínica (Brasília). O servidor roda em UTC, então formatar sem fuso
+// mostra o dia/hora de UTC — perto da meia-noite o dia do calendário sai errado
+// (ex.: registro às 22h BRT = 01h UTC do dia seguinte apareceria no dia seguinte).
+// NÃO usar para horário de consulta (startsAt/endsAt), que é flutuante e deve ser
+// renderizado SEM fuso para bater com a grade da agenda.
+export function clinicDate(d: Date, opts: Intl.DateTimeFormatOptions = {}): string {
+  return d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", ...opts });
+}
+
+export function clinicDateTime(d: Date, opts: Intl.DateTimeFormatOptions = {}): string {
+  return d.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", ...opts });
+}
+
+// Data de HOJE no fuso da clínica como "YYYY-MM-DD" (formato aceito por <input
+// type="date">). en-CA produz a ordem ISO. Útil p/ max/min de campos de data —
+// ex.: nascimento e início de sintoma não podem estar no futuro. Estável entre
+// SSR (servidor UTC) e hidratação: ambos forçam o fuso da clínica.
+export function clinicTodayISO(d: Date = new Date()): string {
+  return d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
 }
 
 export const paymentMethodLabel: Record<string, string> = {

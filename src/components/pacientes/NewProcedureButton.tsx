@@ -4,6 +4,7 @@ import { useState } from "react";
 import { recordProcedure } from "@/lib/actions/procedures";
 import { IconPlus } from "@/components/icons";
 import { useRevealFocus } from "@/components/ui/useRevealFocus";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 type ServiceOption = { id: string; name: string; requiresConsent: boolean };
 
@@ -19,7 +20,7 @@ export default function NewProcedureButton({
   services: ServiceOption[];
 }) {
   const [open, setOpen] = useState(false);
-  const { triggerRef, panelRef } = useRevealFocus(open);
+  const { triggerRef, panelRef } = useRevealFocus(open, undefined, { onClose: () => setOpen(false) });
 
   if (!open) {
     return (
@@ -29,7 +30,7 @@ export default function NewProcedureButton({
     );
   }
   return (
-    <form ref={panelRef} action={recordProcedure} className="space-y-2 rounded-xl border border-line bg-surface-2 p-3 text-left">
+    <form ref={panelRef} action={recordProcedure} className="anim-field space-y-2 rounded-xl border border-line bg-surface-2 p-3 text-left">
       <input type="hidden" name="patientId" value={patientId} />
       {encounterId ? <input type="hidden" name="encounterId" value={encounterId} /> : null}
       <div>
@@ -49,7 +50,7 @@ export default function NewProcedureButton({
         <input name="name" placeholder="Ex.: Infiltração guiada" className="input" />
       </div>
       <div className="flex gap-2">
-        <button type="submit" className="btn btn-sm btn-primary">Registrar</button>
+        <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Registrando...">Registrar</SubmitButton>
         <button type="button" onClick={() => setOpen(false)} className="btn btn-sm btn-outline">Cancelar</button>
       </div>
     </form>

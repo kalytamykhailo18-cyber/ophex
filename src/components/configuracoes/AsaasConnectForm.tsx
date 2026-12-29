@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 
 // Formulário de conexão do Asaas com o ambiente reativo: o servidor
 // (connectAsaas) só exige a chave de API no modo "produção (live)"; aqui o
@@ -39,13 +40,13 @@ export default function AsaasConnectForm({
         </label>
         <label className="block text-xs text-muted">
           Chave de API do Asaas {live ? <span className="text-danger">*</span> : <span className="text-faint">(opcional no sandbox)</span>}
-          <input
+          <PasswordInput
             name="credential"
-            type="password"
             autoComplete="off"
             required={live}
             placeholder={live ? "obrigatória no modo produção" : "opcional no sandbox"}
-            className="input input-sm mt-1 w-full"
+            className="input input-sm w-full"
+            wrapperClassName="mt-1 w-full"
             data-asaas-credential
           />
         </label>

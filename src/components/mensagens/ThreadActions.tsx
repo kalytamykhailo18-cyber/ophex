@@ -44,10 +44,15 @@ export default function ThreadActions({
     const fd = new FormData();
     for (const [k, v] of Object.entries(fields)) fd.set(k, v);
     startTransition(async () => {
-      await action(fd);
-      router.refresh();
-      setRunning(null);
-      toast.success(success);
+      try {
+        await action(fd);
+        router.refresh();
+        toast.success(success);
+      } catch {
+        toast.error("Não foi possível concluir a ação. Tente novamente.");
+      } finally {
+        setRunning(null);
+      }
     });
   }
 
@@ -56,7 +61,17 @@ export default function ThreadActions({
   const snoozedDate = snoozedUntil ? new Date(snoozedUntil) : null;
   const isSnoozed = !!snoozedDate && !Number.isNaN(snoozedDate.getTime()) && snoozedDate.getTime() > Date.now();
 
+  // O servidor só aceita um horário entre agora e 60 dias (senão ignora em
+  // silêncio). Validamos aqui, onde o horário é montado: sem isto, escolher uma
+  // data no passado ou além de 60 dias mostrava "Conversa adiada até ..." sem a
+  // conversa ter sido adiada de fato (regra RBAC+UX: todo caso visível ao usuário).
+  const MAX_SNOOZE_MS = 60 * 24 * 60 * 60 * 1000;
   function snooze(untilIso: string, label: string) {
+    const t = new Date(untilIso).getTime();
+    if (Number.isNaN(t) || t <= Date.now() || t > Date.now() + MAX_SNOOZE_MS) {
+      toast.error("Escolha um horário entre agora e 60 dias à frente.");
+      return; // mantém o painel aberto para o usuário corrigir
+    }
     run("snooze", snoozeConversation, { conversationId, until: untilIso }, `Conversa adiada ${label}.`);
     setShowSnooze(false);
     setSnoozeAt("");

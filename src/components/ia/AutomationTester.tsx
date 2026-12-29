@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { dryRunAutomation } from "@/lib/actions/automations";
+import { Spinner } from "@/components/ui/SubmitButton";
 import { SCENARIOS, type DryRunResult, type StepResult } from "@/lib/automation-builder";
 
 const STATUS_STYLE: Record<StepResult["status"], string> = {
@@ -20,15 +21,22 @@ const STATUS_WORD: Record<StepResult["status"], string> = {
 };
 
 export default function AutomationTester({ id }: { id: string }) {
-  const [scenario, setScenario] = useState("normal");
+  const [scenario, setScenario] = useState("");
   const [result, setResult] = useState<DryRunResult | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
   const run = (sc: string) => {
     setScenario(sc);
+    setErr(null);
     start(async () => {
-      const r = await dryRunAutomation(id, sc);
-      setResult(r);
+      try {
+        const r = await dryRunAutomation(id, sc);
+        setResult(r);
+      } catch {
+        setResult(null);
+        setErr("Não foi possível simular agora. Tente de novo.");
+      }
     });
   };
 
@@ -44,8 +52,11 @@ export default function AutomationTester({ id }: { id: string }) {
             type="button"
             onClick={() => run(s.key)}
             disabled={pending}
-            className={`block w-full rounded-lg border px-3 py-2 text-left text-sm shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-wait ${scenario === s.key ? "border-[1.5px] border-brand bg-brand-50" : "border-line bg-surface hover:border-brand hover:bg-brand-50/40"}`}
+            aria-pressed={scenario === s.key}
+            aria-busy={(pending && scenario === s.key) || undefined}
+            className={`flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-wait ${scenario === s.key ? "border-[1.5px] border-brand bg-brand-50" : "border-line bg-surface hover:border-brand hover:bg-brand-50/40"}`}
           >
+            {pending && scenario === s.key ? <Spinner className="shrink-0" /> : null}
             {s.label}
           </button>
         ))}
@@ -53,6 +64,8 @@ export default function AutomationTester({ id }: { id: string }) {
 
       <div aria-live="polite">
         {pending && <p className="mt-3 text-xs text-muted">Simulando…</p>}
+
+        {err && !pending && <p className="mt-3 rounded-lg border border-danger/30 bg-danger-50 p-2 text-xs text-danger">{err}</p>}
 
         {result && !pending && (
           <div className="mt-4">

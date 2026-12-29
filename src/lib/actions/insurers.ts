@@ -178,5 +178,5 @@ export async function setPatientInsurance(formData: FormData): Promise<void> {
   }
   await logAudit(user, { action: "patient.insurance_update", targetType: "patient", targetId: patientId, detail: `Atualizou os dados de convênio do paciente (${payerType}).` });
   revalidatePath(`/pacientes/${patientId}`);
-  redirect(`/pacientes/${patientId}`);
+  redirect(`/pacientes/${patientId}?insOk=1`);
 }

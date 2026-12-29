@@ -76,7 +76,10 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
     .select({ id: knowledgeCollections.id, name: knowledgeCollections.name, scope: knowledgeCollections.scope, assignedAgent: knowledgeCollectionAgents.agentId })
     .from(knowledgeCollections)
     .leftJoin(knowledgeCollectionAgents, and(eq(knowledgeCollectionAgents.collectionId, knowledgeCollections.id), eq(knowledgeCollectionAgents.agentId, id)))
-    .where(eq(knowledgeCollections.companyId, user.companyId));
+    // Escopo de clínica como na lista /ia/conhecimento: sem `tenantFilter` um
+    // usuário de clínica via (e "atribuía" no texto) coleções `scope=tenant` de
+    // OUTRAS clínicas da empresa — vazamento de nome e lista enganosa.
+    .where(tenantFilter(user, knowledgeCollections.companyId, knowledgeCollections.clinicId));
   const attachedCollections = kbCollections.filter((k) => k.scope === "tenant" || k.assignedAgent === id);
 
   const issues = validateForPublish({ role: a.role, instructions: a.instructions, disclaimer: a.disclaimer, handoffWhen: a.handoffWhen, tools: a.tools, knowledgeNote: a.knowledgeNote });
@@ -153,7 +156,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
           <form id="agent-config-form" action={updateAgentConfig} className="space-y-5">
             <input type="hidden" name="id" value={a.id} />
 
-            <section id="identidade" className="card card-pad space-y-3" aria-labelledby="identidade-h">
+            <section id="identidade" className="card card-pad space-y-3 scroll-mt-24" aria-labelledby="identidade-h">
               <h2 id="identidade-h" className="section-title">Identidade</h2>
               <div><label className="label">Papel</label>
                 <select name="role" defaultValue={a.role} className="select">
@@ -166,13 +169,13 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               </div>
             </section>
 
-            <section id="instrucoes" className="card card-pad space-y-3" aria-labelledby="instrucoes-h">
+            <section id="instrucoes" className="card card-pad space-y-3 scroll-mt-24" aria-labelledby="instrucoes-h">
               <h2 id="instrucoes-h" className="section-title">Instruções e objetivos</h2>
               <p className="text-xs text-faint">Em linguagem simples: para que serve este agente e o que ele deve priorizar.</p>
               <textarea name="instructions" rows={5} defaultValue={a.instructions} className="input" placeholder="Ex.: Receber o paciente, entender o que precisa e ajudar a marcar a consulta. Não dar orientação clínica." />
             </section>
 
-            <section id="restricoes" className="card card-pad space-y-3" aria-labelledby="restricoes-h">
+            <section id="restricoes" className="card card-pad space-y-3 scroll-mt-24" aria-labelledby="restricoes-h">
               <h2 id="restricoes-h" className="section-title">Restrições e aviso obrigatório</h2>
               <div><label className="label">O que o agente nunca deve fazer ou dizer</label>
                 <textarea name="guardrails" rows={3} defaultValue={a.guardrails} className="input" placeholder="Ex.: Nunca dar diagnóstico. Nunca prometer resultado. Não informar preço fora do conhecimento." />
@@ -182,7 +185,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               </div>
             </section>
 
-            <section id="vendas" className="card card-pad space-y-3" aria-labelledby="vendas-h">
+            <section id="vendas" className="card card-pad space-y-3 scroll-mt-24" aria-labelledby="vendas-h">
               <h2 id="vendas-h" className="section-title">Comportamento de vendas</h2>
               <p className="text-xs text-faint">Como apresentar serviços e conduzir objeções e o agendamento. (Mais importante para o papel de Vendas.)</p>
               <textarea name="salesBehavior" rows={3} defaultValue={a.salesBehavior} className="input" placeholder="Ex.: Apresentar pelo benefício. Diante de objeção de preço, reforçar valor e oferecer opção. Nunca pressionar." />
@@ -193,7 +196,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               </div>
             </section>
 
-            <section id="flows" className="card card-pad space-y-3" aria-labelledby="flows-h">
+            <section id="flows" className="card card-pad space-y-3 scroll-mt-24" aria-labelledby="flows-h">
               <h2 id="flows-h" className="section-title">Situações</h2>
               <p className="text-xs text-faint">Ligue as situações que este agente cobre e dê uma instrução por situação.</p>
               {FLOW_KEYS.map((key) => {
@@ -210,7 +213,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               })}
             </section>
 
-            <section id="conhecimento" className="card card-pad space-y-3" aria-labelledby="conhecimento-h">
+            <section id="conhecimento" className="card card-pad space-y-3 scroll-mt-24" aria-labelledby="conhecimento-h">
               <h2 id="conhecimento-h" className="section-title">Conhecimento</h2>
               <p className="text-xs text-faint">O que o agente pode usar para responder (serviços, preços, horários).</p>
               <div className="rounded-lg border border-line p-3">
@@ -230,7 +233,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               <textarea name="knowledgeNote" rows={3} defaultValue={a.knowledgeNote} className="input" placeholder="Ex.: Consulta ortopédica R$ 350. Atendemos de seg a sex, 8h-18h. Endereço: ..." />
             </section>
 
-            <section id="canais" className="card card-pad space-y-3" aria-labelledby="canais-h">
+            <section id="canais" className="card card-pad space-y-3 scroll-mt-24" aria-labelledby="canais-h">
               <h2 id="canais-h" className="section-title">Canais</h2>
               <p className="text-xs text-faint">Onde este agente responde. Para a grade completa de cobertura por horário (comercial e fora dele), use <a href="/ia/canais" className="link">Canais e cobertura</a>.</p>
               <div className="flex flex-wrap gap-3">
@@ -243,7 +246,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               </div>
             </section>
 
-            <section id="handoff" className="card card-pad space-y-3" aria-labelledby="handoff-h">
+            <section id="handoff" className="card card-pad space-y-3 scroll-mt-24" aria-labelledby="handoff-h">
               <h2 id="handoff-h" className="section-title">Passagem para humano (handoff)</h2>
               <div><label className="label">Quando passar para um humano</label>
                 <textarea name="handoffWhen" rows={2} defaultValue={a.handoffWhen} className="input" placeholder="Ex.: Dúvida clínica, reclamação, pedido fora do script, ou a pedido do paciente." />
@@ -256,7 +259,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
               </div>
             </section>
 
-            <section id="custo" className="card card-pad space-y-3" aria-labelledby="custo-h">
+            <section id="custo" className="card card-pad space-y-3 scroll-mt-24" aria-labelledby="custo-h">
               <h2 id="custo-h" className="section-title">Modelo e custo</h2>
               <p className="text-xs text-faint">Uma escolha simples de qualidade vs. custo; nós cuidamos do resto por baixo dos panos.</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -286,7 +289,7 @@ export default async function AgentBuilderPage({ params }: { params: Promise<{ i
           </form>
 
           {/* Ferramentas: concessão individual (plano + least privilege + auditoria) */}
-          <section id="ferramentas" className="card card-pad mt-5 space-y-2" aria-labelledby="ferramentas-h">
+          <section id="ferramentas" className="card card-pad mt-5 space-y-2 scroll-mt-24" aria-labelledby="ferramentas-h">
             <h2 id="ferramentas-h" className="section-title">Ferramentas (ações)</h2>
             <p className="text-xs text-faint">O que o agente pode fazer. A IA nunca grava a partir de texto livre: ela pede uma destas ações e o backend valida. Ações de dinheiro e sensíveis vêm desligadas.</p>
             <ul className="space-y-2">

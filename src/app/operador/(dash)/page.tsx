@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireOperator } from "@/lib/platform/auth";
 import { listTenants, type TenantHealth } from "@/lib/platform/tenants";
 import { PLANS, subStatusLabel, subStatusBadge } from "@/lib/billing";
+import { IconUsers } from "@/components/icons";
 
 export const metadata = { title: "Inquilinos — Ophex" };
 
@@ -32,6 +33,13 @@ export default async function TenantsPage() {
         <p className="text-sm text-muted">As clínicas que usam o Ophex. {tenants.length} no total, {active} ativas, {trialing} em teste, {attention} pedindo atenção.</p>
       </div>
 
+      {tenants.length === 0 ? (
+        <div className="empty" data-no-tenants>
+          <IconUsers className="mx-auto h-8 w-8 text-faint" />
+          <p className="mt-2 text-sm font-medium text-ink">Nenhuma clínica ainda</p>
+          <p className="text-xs text-faint">As clínicas aparecem aqui assim que a primeira conta é criada na plataforma.</p>
+        </div>
+      ) : (
       <div className="overflow-x-auto rounded-xl border border-line">
         <table className="w-full min-w-[720px] text-sm">
           <thead>
@@ -69,6 +77,7 @@ export default async function TenantsPage() {
           </tbody>
         </table>
       </div>
+      )}
     </div>
   );
 }

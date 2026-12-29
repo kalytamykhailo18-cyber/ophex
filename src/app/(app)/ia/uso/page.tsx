@@ -18,6 +18,7 @@ import { setAiAlertThreshold } from "@/lib/actions/ai-usage";
 import { saoPauloMonthStart } from "@/lib/tz";
 import PageHeader from "@/components/PageHeader";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import ToastForm from "@/components/ui/ToastForm";
 import { IconChart, IconSparkles } from "@/components/icons";
 
 export const metadata = { title: "Uso e custo de IA" };
@@ -147,13 +148,14 @@ export default async function UsoPage() {
           )}
 
           {/* Limiar de alerta */}
-          <form action={setAiAlertThreshold} className="mt-4 flex flex-wrap items-end gap-3 border-t border-line-strong pt-4" data-ai-alert-form>
+          <ToastForm action={setAiAlertThreshold} className="mt-4 flex flex-wrap items-end gap-3 border-t border-line-strong pt-4" data-ai-alert-form>
             <label className="text-sm">
               <span className="mb-1 block text-muted">Avisar ao atingir</span>
               <div className="flex items-center gap-2">
                 <input
                   type="number"
                   name="threshold"
+                  required
                   min={1}
                   max={100}
                   defaultValue={threshold}
@@ -163,7 +165,7 @@ export default async function UsoPage() {
               </div>
             </label>
             <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar alerta</SubmitButton>
-          </form>
+          </ToastForm>
         </div>
 
         {!hasUsage ? (
@@ -197,7 +199,7 @@ export default async function UsoPage() {
                       </span>
                     </div>
                     <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-surface-2">
-                      <div className="bar-grow h-full rounded-full" style={{ width: `${t.requestPct}%`, backgroundImage: "var(--grad-brand)" }} />
+                      <div className="bar-grow h-full rounded-full" style={{ width: `${t.requests > 0 ? Math.max(2, t.requestPct) : 0}%`, backgroundImage: "var(--grad-brand)" }} />
                     </div>
                   </li>
                 ))}

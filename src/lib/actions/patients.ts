@@ -12,7 +12,6 @@ import {
   payments,
   waConversations,
   contactEvents,
-  pipelineStages,
   users,
   procedures,
   dentalEntries,
@@ -31,13 +30,14 @@ import {
   medications,
   campaignRecipients,
   tasks,
+  automationRuns,
 } from "@/db/schema";
 import { requireUser, assertCap, assertClinicInScope, tenantFilter } from "@/lib/guard";
 import { likeContains } from "@/lib/sql-like";
 import { hasCap } from "@/lib/rbac";
 import { logContactEvent } from "@/lib/contact-events";
 import { logAudit } from "@/lib/audit";
-import { activeStageKeys, stageLabelMap, getDefaultPipeline } from "@/lib/pipelines-server";
+import { activeStagesForPipeline, stageLabelMap, getDefaultPipeline, defaultIntakeStageKey } from "@/lib/pipelines-server";
 
 // Chave de etapa: slug minúsculo (casa com pipeline_stages.key).
 const stageSlug = z.string().min(1).max(40).regex(/^[a-z0-9_]+$/);
@@ -92,6 +92,17 @@ export async function createPatient(
   const digitsPhone = (parsed.data.phone ?? "").replace(/\D/g, "");
   const force = String(formData.get("force") ?? "") === "1";
   if (digitsPhone && !force) {
+    // Casa pelos ÚLTIMOS 8 dígitos quando há pelo menos 8 (mesma convenção do
+    // matchPatient do inbox e do indicador de duplicados): um lead do WhatsApp
+    // guarda o número com o código do país (55…) e um cadastro manual costuma vir
+    // sem — por igualdade exata, o aviso não disparava justo no caso mais comum
+    // (re-cadastro de um lead que já chegou pelo WhatsApp), criando a duplicata
+    // que esta guarda existe para evitar. É confirmação (não bloqueio) com a
+    // saída "cadastrar mesmo assim", então um aviso a mais é barato.
+    const phoneDupCond =
+      digitsPhone.length >= 8
+        ? sql`right(regexp_replace(coalesce(${patients.phone}, ''), '[^0-9]', '', 'g'), 8) = ${digitsPhone.slice(-8)}`
+        : sql`regexp_replace(coalesce(${patients.phone}, ''), '[^0-9]', '', 'g') = ${digitsPhone}`;
     const [dupe] = await db
       .select({ name: patients.name })
       .from(patients)
@@ -99,7 +110,7 @@ export async function createPatient(
         and(
           eq(patients.companyId, user.companyId),
           isNull(patients.archivedAt),
-          sql`regexp_replace(coalesce(${patients.phone}, ''), '[^0-9]', '', 'g') = ${digitsPhone}`,
+          phoneDupCond,
         ),
       )
       .limit(1);
@@ -110,12 +121,29 @@ export async function createPatient(
     }
   }
 
+  // Etapa de entrada REAL do funil padrão (primeira etapa aberta ativa), não a
+  // chave fixa "lead" do default da coluna. Os caminhos públicos (public-lead,
+  // public-booking) já resolvem assim; só o cadastro manual da equipe caía no
+  // default "lead" do banco. Se o dono ARQUIVOU a etapa "lead" (archiveStage
+  // remaneja os contatos existentes, mas não alcança inserts futuros), um contato
+  // novo criado depois nascia numa chave de etapa arquivada e sumia do quadro do
+  // funil — órfão invisível. Resolver a etapa de entrada dinâmica fecha esse furo e
+  // alinha o cadastro manual aos demais pontos de criação.
+  const intakeStage = await defaultIntakeStageKey(user.companyId);
   await db.insert(patients).values({
     companyId: user.companyId,
     clinicId,
     name: parsed.data.name.trim(),
     phone: parsed.data.phone?.trim() || null,
     notes: parsed.data.notes?.trim() || null,
+    stage: intakeStage,
+    // Rastreio de origem (spec 2 "lead source ... on each contact"): o cadastro
+    // manual pela equipe era o ÚNICO ponto de criação sem `source` — todos os
+    // outros (importação, WhatsApp, agendamento online, formulário, e-mail,
+    // Instagram) já marcam a origem. Um contato sem origem some do filtro de
+    // público por origem, não mostra "Origem:" na ficha nem no cartão do funil,
+    // e cai num balde nulo invisível nas métricas por origem. Marca explícito.
+    source: "Cadastro manual",
   });
 
   revalidatePath("/pacientes");
@@ -129,9 +157,6 @@ export async function setPatientStage(formData: FormData): Promise<void> {
   const stage = stageSlug.safeParse(formData.get("stage"));
   if (!id || !stage.success) return;
   const reason = String(formData.get("reason") ?? "").trim().slice(0, 120);
-  // Só aceita uma etapa que existe e está ativa na empresa.
-  const valid = await activeStageKeys(user);
-  if (!valid.has(stage.data)) return;
 
   // Lê a etapa atual (dentro do escopo do inquilino) para registrar a transição
   // na linha do tempo e evitar um evento ruidoso quando nada muda.
@@ -143,18 +168,13 @@ export async function setPatientStage(formData: FormData): Promise<void> {
   const row = current[0];
   if (!row) return;
 
-  // Tipo da etapa de destino no funil do contato (padrão quando sem funil): decide
-  // se capturamos ou limpamos o motivo da perda (§6.2).
+  // Valida o destino no FUNIL DO CONTATO (padrão quando sem funil), não na empresa
+  // inteira: uma chave válida de OUTRO funil deixaria o cartão órfão no board. O kind
+  // do destino (perda ou não, §6.2) sai da mesma leitura.
   const pipelineId = row.pipelineId ?? (await getDefaultPipeline(user))?.id ?? null;
-  let targetKind: string | null = null;
-  if (pipelineId) {
-    const [tgt] = await db
-      .select({ kind: pipelineStages.kind })
-      .from(pipelineStages)
-      .where(and(eq(pipelineStages.companyId, user.companyId), eq(pipelineStages.pipelineId, pipelineId), eq(pipelineStages.key, stage.data)))
-      .limit(1);
-    targetKind = tgt?.kind ?? null;
-  }
+  const stagesOfPipeline = pipelineId ? await activeStagesForPipeline(user.companyId, pipelineId) : new Map<string, string>();
+  if (!stagesOfPipeline.has(stage.data)) return;
+  const targetKind = stagesOfPipeline.get(stage.data) ?? null;
   // Motivo da perda, SEM apagar o já registrado num re-set sem transição. Destino
   // de perda: usa o motivo informado; se nenhum veio E o contato JÁ está nessa mesma
   // etapa (re-drop no mesmo card, POST repetido sem o campo), preserva o motivo atual
@@ -524,21 +544,15 @@ export async function mergePatients(
 
   // Ambos precisam estar no escopo do usuário. Filtra pelos DOIS ids (não carrega
   // a base inteira de pacientes só para validar dois): retorna no máximo 2 linhas.
+  // Só id/nome/escopo aqui — os campos do backfill são relidos sob a trava dentro da
+  // transação (ver mais abaixo), não deste snapshot pré-transação; nome/escopo bastam
+  // para validar acesso e rotular a auditoria/evento no fim.
   const both = await db
     .select({
       id: patients.id,
       name: patients.name,
       companyId: patients.companyId,
       clinicId: patients.clinicId,
-      phone: patients.phone,
-      email: patients.email,
-      document: patients.document,
-      birthDate: patients.birthDate,
-      allergies: patients.allergies,
-      riskFlags: patients.riskFlags,
-      responsibleName: patients.responsibleName,
-      responsiblePhone: patients.responsiblePhone,
-      customValues: patients.customValues,
     })
     .from(patients)
     .where(and(inArray(patients.id, [survivorId, duplicateId]), tenantFilter(user, patients.companyId, patients.clinicId)));
@@ -546,39 +560,15 @@ export async function mergePatients(
   const duplicate = both.find((x) => x.id === duplicateId);
   if (!survivor || !duplicate) return { error: "Contato não encontrado no seu acesso." };
 
-  // Preenche os campos VAZIOS do sobrevivente com os do duplicado antes de apagá-lo.
-  // Sem isto, mesclar perdia dados que só o duplicado tinha (telefone, e-mail, CPF,
-  // nascimento e, criticamente, alergias/sinalizadores de risco — perda de segurança
-  // clínica). Só preenche onde o sobrevivente está vazio; NUNCA sobrescreve um valor
-  // já preenchido dele (o sobrevivente é a fonte da verdade quando os dois divergem).
+  // O backfill dos campos vazios do sobrevivente (preencher com o que só o duplicado
+  // tinha — telefone, e-mail, CPF, nascimento e, criticamente, alergias/sinalizadores
+  // de risco) é calculado DENTRO da transação, a partir das linhas RELIDAS sob a trava
+  // (ver abaixo), não do snapshot `both` pré-transação. Antes, a leitura era a de
+  // `both` (sem trava): uma edição concorrente que preenchesse um campo vazio do
+  // sobrevivente na janela entre o `both` e a aquisição da trava era SOBRESCRITA pelo
+  // valor do duplicado — perda de atualização, justo a classe de corrida que o resto
+  // desta função já blinda. keep() é puro e fica aqui para uso no cálculo sob a trava.
   const keep = (v: string | null) => !!(v && v.trim());
-  const patch: Partial<typeof patients.$inferInsert> = {};
-  if (!keep(survivor.phone) && keep(duplicate.phone)) patch.phone = duplicate.phone;
-  if (!keep(survivor.email) && keep(duplicate.email)) patch.email = duplicate.email;
-  if (!keep(survivor.document) && keep(duplicate.document)) patch.document = duplicate.document;
-  if (!survivor.birthDate && duplicate.birthDate) patch.birthDate = duplicate.birthDate;
-  if (!keep(survivor.allergies) && keep(duplicate.allergies)) patch.allergies = duplicate.allergies;
-  if (!keep(survivor.riskFlags) && keep(duplicate.riskFlags)) patch.riskFlags = duplicate.riskFlags;
-  if (!keep(survivor.responsibleName) && keep(duplicate.responsibleName)) patch.responsibleName = duplicate.responsibleName;
-  if (!keep(survivor.responsiblePhone) && keep(duplicate.responsiblePhone)) patch.responsiblePhone = duplicate.responsiblePhone;
-  // Campos personalizados (customValues, JSONB): funde por CHAVE. Sem isto, um valor
-  // de campo personalizado que só o duplicado tinha sumia ao apagá-lo — justo o "dado
-  // exclusivo do duplicado" que a mesclagem promete não perder. Preenche só as chaves
-  // que faltam (ou estão vazias) no sobrevivente; NUNCA sobrescreve uma que ele já tem
-  // (o sobrevivente é a fonte da verdade quando os dois divergem, igual aos escalares).
-  {
-    const sv = (survivor.customValues ?? {}) as Record<string, string>;
-    const dv = (duplicate.customValues ?? {}) as Record<string, string>;
-    const merged: Record<string, string> = { ...sv };
-    let cvChanged = false;
-    for (const [k, val] of Object.entries(dv)) {
-      if (val != null && val !== "" && (merged[k] == null || merged[k] === "")) {
-        merged[k] = val;
-        cvChanged = true;
-      }
-    }
-    if (cvChanged) patch.customValues = merged;
-  }
 
   const merged = await db.transaction(async (tx) => {
     // Trava as DUAS linhas de paciente e relê sob a trava antes de mover qualquer
@@ -592,11 +582,42 @@ export async function mergePatients(
     // execuções concorrentes, então a ordem de aquisição das travas é a mesma (sem
     // deadlock entre instâncias deste merge).
     const live = await tx
-      .select({ id: patients.id })
+      .select({ id: patients.id, phone: patients.phone, email: patients.email, document: patients.document, birthDate: patients.birthDate, allergies: patients.allergies, riskFlags: patients.riskFlags, responsibleName: patients.responsibleName, responsiblePhone: patients.responsiblePhone, customValues: patients.customValues })
       .from(patients)
       .where(and(inArray(patients.id, [survivorId, duplicateId]), eq(patients.companyId, survivor.companyId)))
       .for("update");
-    if (!live.some((r) => r.id === survivorId) || !live.some((r) => r.id === duplicateId)) return false;
+    const lsurv = live.find((r) => r.id === survivorId);
+    const ldup = live.find((r) => r.id === duplicateId);
+    if (!lsurv || !ldup) return false;
+
+    // Backfill calculado a partir das linhas TRAVADAS: preenche só onde o sobrevivente
+    // está vazio AGORA; NUNCA sobrescreve um valor já preenchido dele (o sobrevivente é
+    // a fonte da verdade quando os dois divergem). customValues (JSONB) funde por chave
+    // com a mesma regra. Aplicado logo antes do delete do duplicado, então nenhum dado
+    // exclusivo do duplicado se perde — e sem clobberar uma edição concorrente do
+    // sobrevivente, por ser lido sob a trava desta transação.
+    const patch: Partial<typeof patients.$inferInsert> = {};
+    if (!keep(lsurv.phone) && keep(ldup.phone)) patch.phone = ldup.phone;
+    if (!keep(lsurv.email) && keep(ldup.email)) patch.email = ldup.email;
+    if (!keep(lsurv.document) && keep(ldup.document)) patch.document = ldup.document;
+    if (!lsurv.birthDate && ldup.birthDate) patch.birthDate = ldup.birthDate;
+    if (!keep(lsurv.allergies) && keep(ldup.allergies)) patch.allergies = ldup.allergies;
+    if (!keep(lsurv.riskFlags) && keep(ldup.riskFlags)) patch.riskFlags = ldup.riskFlags;
+    if (!keep(lsurv.responsibleName) && keep(ldup.responsibleName)) patch.responsibleName = ldup.responsibleName;
+    if (!keep(lsurv.responsiblePhone) && keep(ldup.responsiblePhone)) patch.responsiblePhone = ldup.responsiblePhone;
+    {
+      const sv = (lsurv.customValues ?? {}) as Record<string, string>;
+      const dv = (ldup.customValues ?? {}) as Record<string, string>;
+      const mergedCv: Record<string, string> = { ...sv };
+      let cvChanged = false;
+      for (const [k, val] of Object.entries(dv)) {
+        if (val != null && val !== "" && (mergedCv[k] == null || mergedCv[k] === "")) {
+          mergedCv[k] = val;
+          cvChanged = true;
+        }
+      }
+      if (cvChanged) patch.customValues = mergedCv;
+    }
     // Reaponta TODO registro do duplicado para o sobrevivente antes de apagá-lo.
     // Quase todas as tabelas filhas de patient_id são ON DELETE CASCADE: um filho
     // deixado para trás seria apagado em silêncio junto com o duplicado, destruindo
@@ -622,6 +643,17 @@ export async function mergePatients(
     await tx.update(medications).set({ patientId: survivorId }).where(eq(medications.patientId, duplicateId));
     await tx.update(metaCapiEvents).set({ patientId: survivorId }).where(eq(metaCapiEvents.patientId, duplicateId));
     await tx.update(tasks).set({ linkContactId: survivorId }).where(eq(tasks.linkContactId, duplicateId));
+    // Execuções de automação apontam o contato por contactId (sem FK forte, então
+    // NÃO entram no cascade do delete — não há perda de dado — mas tampouco são
+    // movidas por ele). Sem reapontar: uma sequência EM ANDAMENTO do duplicado fica
+    // presa a um contactId apagado — a cada passo o motor (sequences.ts) relê o
+    // paciente por run.contactId, não acha e a sequência morre em silêncio no
+    // contato unificado, em vez de continuar; e a deduplicação de inscrição
+    // (contactId = paciente, status running) deixa de ver essa execução órfã, então
+    // o sobrevivente pode ser reinscrito. Reaponta para manter a sequência viva e o
+    // histórico de execuções sob o contato que sobrevive. Seguro quanto ao índice
+    // único (companyId, automationId, sourceKey): contactId não faz parte dele.
+    await tx.update(automationRuns).set({ contactId: survivorId }).where(eq(automationRuns.contactId, duplicateId));
 
     // Tabelas com UNIQUE sobre patient_id: antes de reapontar, remove as linhas do
     // duplicado que colidiriam com uma já existente no sobrevivente (senão o UPDATE
@@ -740,14 +772,21 @@ const reorderSchema = z.object({
 
 // Move um paciente para uma etapa e grava a ordem manual da coluna de destino.
 // Atende tanto o arraste entre colunas quanto o reordenar dentro da mesma coluna.
-export async function reorderPatients(formData: FormData): Promise<void> {
+// Resultado discriminado: mover um cartão no funil é otimista no cliente (o
+// quadro já mostra o destino). Se o servidor recusar — etapa de destino que já
+// não existe no funil, ou contato que saiu do acesso (apagado/mesclado numa
+// outra aba) — o cliente precisa saber para desfazer a posição otimista, em vez
+// de toastar "movido" sobre um movimento que não aconteceu (§52 sem sucesso falso).
+export type ReorderResult = { ok: true } | { ok: false; error: string };
+
+export async function reorderPatients(formData: FormData): Promise<ReorderResult> {
   const user = await requireUser();
   await assertCap(user, "crm.view");
   let parsedIds: unknown;
   try {
     parsedIds = JSON.parse(String(formData.get("ids") ?? "[]"));
   } catch {
-    return;
+    return { ok: false, error: "Não foi possível mover o contato. Atualize a página e tente de novo." };
   }
   const parsed = reorderSchema.safeParse({
     id: formData.get("id"),
@@ -755,9 +794,7 @@ export async function reorderPatients(formData: FormData): Promise<void> {
     ids: parsedIds,
     reason: formData.get("reason") ?? undefined,
   });
-  if (!parsed.success) return;
-  const valid = await activeStageKeys(user);
-  if (!valid.has(parsed.data.stage)) return;
+  if (!parsed.success) return { ok: false, error: "Movimento inválido. Atualizamos a tela." };
 
   const { id, stage, ids } = parsed.data;
   const reason = (parsed.data.reason ?? "").trim().slice(0, 120);
@@ -770,20 +807,16 @@ export async function reorderPatients(formData: FormData): Promise<void> {
     .from(patients)
     .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
-  if (!row) return;
+  if (!row) return { ok: false, error: "Esse contato não está mais disponível. Atualizamos a tela." };
 
-  // Tipo da etapa de destino no funil do contato: decide se capturamos o motivo
-  // da perda (§6.2/§442) ou o limpamos ao sair de uma etapa de perda.
+  // Valida o destino no FUNIL DO CONTATO (padrão quando sem funil), não na empresa
+  // inteira: as chaves são únicas por funil, então uma chave válida de OUTRO funil
+  // passaria aqui e deixaria o cartão órfão no board. O kind do destino (perda ou não,
+  // §6.2/§442) sai da mesma leitura.
   const pipelineId = row.pipelineId ?? (await getDefaultPipeline(user))?.id ?? null;
-  let targetKind: string | null = null;
-  if (pipelineId) {
-    const [tgt] = await db
-      .select({ kind: pipelineStages.kind })
-      .from(pipelineStages)
-      .where(and(eq(pipelineStages.companyId, user.companyId), eq(pipelineStages.pipelineId, pipelineId), eq(pipelineStages.key, stage)))
-      .limit(1);
-    targetKind = tgt?.kind ?? null;
-  }
+  const stagesOfPipeline = pipelineId ? await activeStagesForPipeline(user.companyId, pipelineId) : new Map<string, string>();
+  if (!stagesOfPipeline.has(stage)) return { ok: false, error: "Essa etapa não existe mais no funil. Atualizamos a tela." };
+  const targetKind = stagesOfPipeline.get(stage) ?? null;
   // Mesma regra do setPatientStage (INC593): NÃO apaga o motivo já gravado num
   // reordenar DENTRO da mesma coluna de perda (sem transição, sem motivo no POST) —
   // o caso típico aqui, já que esta via também reordena dentro da coluna. Destino de
@@ -830,6 +863,7 @@ export async function reorderPatients(formData: FormData): Promise<void> {
 
   revalidatePath("/funil");
   revalidatePath(`/pacientes/${id}`);
+  return { ok: true };
 }
 
 // Busca rápida de contatos para a paleta de comandos (⌘K). Somente leitura,

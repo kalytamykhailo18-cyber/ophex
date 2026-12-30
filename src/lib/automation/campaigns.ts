@@ -13,6 +13,7 @@ import { connectedChannel, ensureConversation, renderTemplate } from "@/lib/auto
 import { clinicBookingUrl } from "@/lib/app-url";
 import { evaluateSegment } from "@/lib/segments-server";
 import { SEGMENT_MAX } from "@/lib/segments";
+import { tenantSuspended } from "@/lib/entitlements";
 
 const PER_TICK = 50; // teto de envios por tick — ritmo controlado, nunca em rajada
 
@@ -90,15 +91,34 @@ async function sendBatch(c: CampaignRow): Promise<{ sent: number; skipped: numbe
   let failed = 0;
 
   // Modelo aprovado (WhatsApp). Obrigatório fora da janela de 24h: um broadcast é
-  // sempre "frio", então exige modelo aprovado; sem ele, nada sai.
+  // sempre "frio", então exige modelo APROVADO; sem ele, nada sai. A criação já exige
+  // um modelo aprovado, mas ele pode ter sido apagado OU perdido a aprovação (a Meta
+  // revoga) entre criar e disparar — e um disparo grande fica "sending" por vários
+  // ticks. Antes, se o modelo não fosse resolvido aqui, templateName ficava undefined
+  // e o envio caía para TEXTO LIVRE (kind:"text"): recusado pelo provedor oficial fora
+  // da janela de 24h e em violação do §5.3, sem nada aparecer na entrega. Agora,
+  // sem um modelo aprovado, marca os destinatários deste lote como "failed" com o
+  // motivo (entrega transparente) e encerra o lote em vez de mandar texto livre.
   let templateName: string | undefined;
   let bodyTpl = c.body || "";
-  if (c.channel === "whatsapp" && c.templateId) {
-    const [tpl] = await db.select().from(whatsappTemplates).where(eq(whatsappTemplates.id, c.templateId)).limit(1);
-    if (tpl) {
-      templateName = tpl.name;
-      if (!bodyTpl) bodyTpl = tpl.bodyText;
+  if (c.channel === "whatsapp") {
+    const [tpl] = c.templateId
+      ? await db
+          .select({ name: whatsappTemplates.name, bodyText: whatsappTemplates.bodyText, status: whatsappTemplates.status })
+          .from(whatsappTemplates)
+          .where(and(eq(whatsappTemplates.id, c.templateId), eq(whatsappTemplates.companyId, c.companyId)))
+          .limit(1)
+      : [];
+    if (!tpl || tpl.status !== "approved") {
+      const ids = queued.map((q) => q.id);
+      await db
+        .update(campaignRecipients)
+        .set({ status: "failed", skipReason: "modelo não está mais aprovado" })
+        .where(inArray(campaignRecipients.id, ids));
+      return { sent: 0, skipped: 0, failed: ids.length };
     }
+    templateName = tpl.name;
+    if (!bodyTpl) bodyTpl = tpl.bodyText;
   }
 
   const channel = c.channel === "whatsapp" ? await connectedChannel(c.companyId) : null;
@@ -219,6 +239,14 @@ export async function processCampaigns(now: Date): Promise<{ started: number; se
     // Respeita um cancelamento que chegou entre o SELECT acima e esta reivindicação:
     // não materializa nem envia uma campanha já cancelada (status relido sob a trava).
     if (claimed[0].status === "canceled") {
+      await db.update(campaigns).set({ lockedAt: null }).where(eq(campaigns.id, c.id));
+      continue;
+    }
+    // Assinatura suspensa (Fase 7 §6): não dispara broadcast por um inquilino
+    // suspenso — mesmo corte da UI, do inbound e da fila de jobs. Só libera a
+    // trava e mantém o status (scheduled/sending); a campanha é re-selecionada em
+    // cada tick e retoma de onde parou quando o operador reativar.
+    if (await tenantSuspended(c.companyId)) {
       await db.update(campaigns).set({ lockedAt: null }).where(eq(campaigns.id, c.id));
       continue;
     }

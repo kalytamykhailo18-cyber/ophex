@@ -7,6 +7,7 @@ import { db } from "@/db";
 import { patients, clinics, users } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { hasCap } from "@/lib/rbac";
+import { canManageLgpd } from "@/lib/lgpd";
 import { waLink } from "@/lib/whatsapp";
 import { getDefaultPipeline, listStages, stageLabelMap } from "@/lib/pipelines-server";
 import { colorBadge } from "@/lib/pipelines";
@@ -96,6 +97,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
       stage: patients.stage,
       pipelineId: patients.pipelineId,
       source: patients.source,
+      sourceChannel: patients.sourceChannel,
+      sourceCampaign: patients.sourceCampaign,
       ownerId: patients.ownerId,
       lossReason: patients.lossReason,
       payerType: patients.payerType,
@@ -216,7 +219,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             user={user}
             patientId={patient.id}
             canWriteRecord={canWriteRecord}
-            EncounterActions={<><AiConsult patientId={patient.id} /><EncounterForm patientId={patient.id} /></>}
+            EncounterActions={<><AiConsult patientId={patient.id} consentGranted={patient.consentStatus === "granted"} /><EncounterForm patientId={patient.id} /></>}
           />
         </Suspense>
       </SectionBoundary>,
@@ -290,18 +293,27 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                   </span>
                 ) : null}
                 {patient.source ? <span className="text-faint">Origem: {patient.source}</span> : null}
+                {patient.sourceChannel ? <span className="text-faint">Canal: {patient.sourceChannel}</span> : null}
+                {patient.sourceCampaign ? <span className="text-faint">Campanha: {patient.sourceCampaign}</span> : null}
               </div>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className={`badge ${currentStage?.badge ?? colorBadge("slate")}`}>{currentStage?.label ?? patient.stage}</span>
             {canBook ? (
-              <Link href={`/agenda?paciente=${patient.id}`} className="btn btn-sm btn-primary" data-book-appointment>
+              <Link href={`/agenda?paciente=${patient.id}#novo`} className="btn btn-sm btn-primary" data-book-appointment>
                 <IconCalendar className="h-4 w-4" /> Agendar<LinkPending />
               </Link>
             ) : null}
             {wa ? (
               <a href={wa} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-wa"><IconPhone className="h-4 w-4" /> WhatsApp</a>
+            ) : null}
+            {/* §12 — direitos do titular a partir da ficha: dono/admin atende aqui
+                um pedido de exportação/exclusão sem procurar a pessoa na tela de LGPD. */}
+            {canManageLgpd(user.role) ? (
+              <Link href={`/configuracoes/lgpd?p=${patient.id}`} className="btn btn-sm btn-outline" data-lgpd-link title="Consentimento, exportação e exclusão (LGPD) deste titular">
+                <IconLock className="h-4 w-4" /> LGPD<LinkPending />
+              </Link>
             ) : null}
           </div>
         </div>
@@ -360,7 +372,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           </div>
         )}
 
-        <TagEditor patientId={patient.id} tags={patientTagList} catalog={tagCatalog} />
+        <TagEditor patientId={patient.id} tags={patientTagList} catalog={tagCatalog} canEdit={canAssignOwner} />
       </div>
 
       {/* Resumo rápido (carrega sozinho). Os totais financeiros só p/ finance.view. */}

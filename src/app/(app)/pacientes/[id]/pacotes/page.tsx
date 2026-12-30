@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, services, sessionPackages, sessionPackageUses } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
@@ -51,18 +51,21 @@ export default async function PacotesPage({
     .where(and(eq(sessionPackages.patientId, id), tenantFilter(user, sessionPackages.companyId, sessionPackages.clinicId)))
     .orderBy(desc(sessionPackages.createdAt));
 
-  // Consumos por pacote (para a evolução), carregados de uma vez.
+  // Consumos por pacote (para a evolução), carregados de uma vez — restritos aos
+  // pacotes DESTE paciente no próprio SQL (inArray), não o histórico inteiro da
+  // empresa filtrado em memória: numa clínica de fisioterapia os usos crescem sem
+  // teto e puxar todos a cada render desperdiçava banco e memória. companyId
+  // permanece como guarda de tenant; pkgIds já é desta clínica (tenantFilter acima).
   const pkgIds = pkgs.map((p) => p.id);
   const uses = pkgIds.length
     ? await db
         .select({ id: sessionPackageUses.id, packageId: sessionPackageUses.packageId, note: sessionPackageUses.note, performedByName: sessionPackageUses.performedByName, createdAt: sessionPackageUses.createdAt })
         .from(sessionPackageUses)
-        .where(eq(sessionPackageUses.companyId, user.companyId))
+        .where(and(eq(sessionPackageUses.companyId, user.companyId), inArray(sessionPackageUses.packageId, pkgIds)))
         .orderBy(asc(sessionPackageUses.createdAt))
     : [];
   const usesByPkg = new Map<string, typeof uses>();
   for (const u of uses) {
-    if (!pkgIds.includes(u.packageId)) continue;
     const arr = usesByPkg.get(u.packageId) ?? [];
     arr.push(u);
     usesByPkg.set(u.packageId, arr);

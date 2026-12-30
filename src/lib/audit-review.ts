@@ -137,6 +137,9 @@ const ACTION_LABEL: Record<string, string> = {
   "lgpd.anonymize": "Anonimização (LGPD)",
   "lgpd.retention": "Retenção de dados (LGPD)",
   "ai.quota.exceeded": "IA: limite do plano atingido",
+  "clinical.record.open": "Prontuário aberto",
+  "clinical.record.open_restricted": "Prontuário aberto (subconjunto administrativo)",
+  "clinical.timeline.view": "Conteúdo clínico visto na linha do tempo",
 };
 
 // Humaniza uma action desconhecida: "clinical_doc.sign_request" -> "Documento clínico: sign request".

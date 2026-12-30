@@ -3,8 +3,10 @@
 // Fase 5 §5.2 — Compositor de campanha. Escolhe o público, o canal e a mensagem.
 // WhatsApp exige um modelo aprovado (regra da Meta); e-mail pede assunto e corpo.
 import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { createAndSendCampaign } from "@/lib/actions/campaigns";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import { useToast } from "@/components/ui/Toast";
 import { useUnsavedGuard } from "@/components/ui/UnsavedGuard";
 
 export default function CampaignComposer({
@@ -16,6 +18,8 @@ export default function CampaignComposer({
   templates: { id: string; name: string; bodyText: string }[];
   preselectSegmentId?: string;
 }) {
+  const router = useRouter();
+  const toast = useToast();
   const [channel, setChannel] = useState<"whatsapp" | "email">("whatsapp");
   const [templateId, setTemplateId] = useState<string>(templates[0]?.id ?? "");
   const [segmentId, setSegmentId] = useState<string>(preselectSegmentId ?? "");
@@ -59,7 +63,7 @@ export default function CampaignComposer({
   }
 
   return (
-    <form ref={formRef} action={createAndSendCampaign} onChange={() => { if (!dirty) setDirty(true); }} className="card card-pad space-y-4">
+    <form ref={formRef} onSubmit={(e) => e.preventDefault()} onChange={() => { if (!dirty) setDirty(true); }} className="card card-pad space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="label">Nome da campanha</label>
@@ -233,9 +237,33 @@ export default function CampaignComposer({
         }
         confirmLabel={sendMode === "schedule" ? "Agendar" : "Enviar agora"}
         cancelLabel="Revisar"
-        onConfirm={() => {
+        onConfirm={async () => {
+          const form = formRef.current;
+          if (!form) return;
           setSending(true);
-          formRef.current?.requestSubmit();
+          // Chama a ação diretamente para LER o resultado (o cliente não usa o
+          // binding <form action> justamente para poder ramificar: sucesso navega,
+          // recusa mostra o motivo e reabre o formulário — sem pendurar a tela, e
+          // sem o reset automático do React 19 apagar o que foi preenchido).
+          let res: Awaited<ReturnType<typeof createAndSendCampaign>>;
+          try {
+            res = await createAndSendCampaign(new FormData(form));
+          } catch {
+            setSending(false);
+            setConfirmOpen(false);
+            toast.error("Não foi possível concluir o envio agora. Tente novamente.");
+            return;
+          }
+          if (res.ok) {
+            setDirty(false); // envio concluído: libera o guarda de "não salvo"
+            if (typeof window !== "undefined") window.dispatchEvent(new Event("ophex:nav-start"));
+            router.push(`/campanhas/${res.id}`);
+            // mantém `sending` até a navegação desmontar o formulário
+          } else {
+            setSending(false);
+            setConfirmOpen(false);
+            toast.error(res.error);
+          }
         }}
         onClose={() => {
           if (!sending) setConfirmOpen(false);

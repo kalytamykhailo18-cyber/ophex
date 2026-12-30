@@ -422,10 +422,25 @@ export async function addHoliday(_prev: AvailState, formData: FormData): Promise
     }
   }
 
-  await db
+  // RETURNING revela se o onConflictDoNothing de fato inseriu. Sem isto, cadastrar
+  // um feriado numa data que JÁ tem feriado não inseria nada (o índice único
+  // (clinic,date) barra), mas a ação auditava "Adicionou o feriado <nome>" e
+  // devolvia {ok} — o toast afirmava sucesso com o NOME enviado embora o dia
+  // continuasse com o OUTRO feriado (falso sucesso §52/§56: o estado final não
+  // casa com o aviso). Agora recusa com o desfecho real.
+  const inserted = await db
     .insert(clinicHolidays)
     .values({ companyId: user.companyId, clinicId: parsed.data.clinicId, date: parsed.data.date, name: parsed.data.name })
-    .onConflictDoNothing({ target: [clinicHolidays.clinicId, clinicHolidays.date] });
+    .onConflictDoNothing({ target: [clinicHolidays.clinicId, clinicHolidays.date] })
+    .returning({ id: clinicHolidays.id });
+  if (!inserted[0]) {
+    const existing = await db
+      .select({ name: clinicHolidays.name })
+      .from(clinicHolidays)
+      .where(and(eq(clinicHolidays.companyId, user.companyId), eq(clinicHolidays.clinicId, parsed.data.clinicId), eq(clinicHolidays.date, parsed.data.date)))
+      .limit(1);
+    return { error: `Já existe um feriado nesse dia${existing[0]?.name ? `: ${existing[0].name}` : ""}. Remova-o antes de cadastrar outro.` };
+  }
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },

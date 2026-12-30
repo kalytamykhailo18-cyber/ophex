@@ -24,6 +24,7 @@ import { isWithinBusinessHours } from "@/lib/business-hours";
 import { logAudit } from "@/lib/audit";
 import { planAgentTurn, type PlanConfig } from "@/lib/ai/agent-plan";
 import { resolveNlu } from "@/lib/ai/nlu-provider";
+import { interpretDeterministic } from "@/lib/ai/understanding";
 import { generateAgentReply, type GenReplyTurn } from "@/lib/ai/reply-generator";
 import { aiConfigured } from "@/lib/ai";
 import { asDepth } from "@/lib/retrieval";
@@ -196,7 +197,15 @@ export async function runInboundAgent(channel: WebhookChannel, ctx: InboundConte
 
   // §1: compreende a mensagem pela interface única de NLU (determinística no DEV
   // e fallback; por modelo quando há credenciais) e planeja o turno com ela.
-  const interp = await resolveNlu().interpret(ctx.text, { returning, lastFlow, serviceNames });
+  // Cota estourada: a NLU por MODELO também gasta uma chamada de modelo (classifica
+  // a intenção via OpenAI/Google). Rodá-la antes do gate de cota vazava custo —
+  // um inquilino acima do limite seguia consumindo modelo a cada mensagem, sem ser
+  // medido (requests=0 abaixo) e contrariando a própria auditoria "sem consumir
+  // modelo". Sob cota estourada usa a interpretação DETERMINÍSTICA (gratuita); o
+  // turno vira handoff de qualquer modo, então a intenção fina não muda o desfecho.
+  const interp = quotaExceeded
+    ? interpretDeterministic(ctx.text, { returning, lastFlow, serviceNames })
+    : await resolveNlu().interpret(ctx.text, { returning, lastFlow, serviceNames });
   const planned = planAgentTurn(cfg, ctx.text, { returning, lastFlow }, interp, retrievalDepth);
 
   const toolCtx: ToolContext = {
@@ -332,7 +341,7 @@ export async function runInboundAgent(channel: WebhookChannel, ctx: InboundConte
     .set({ lastMessageAt: new Date(), unread: handoff, aiPaused: handoff, channelId: channel.id })
     .where(eq(waConversations.id, ctx.conversationId));
   if (handoff) {
-    const reason = planned.guardrail ? "dúvida clínica" : toolBlocked ? "ação não permitida à IA" : planned.flow === "questions" ? "reclamação/urgência" : "fora do escopo da IA";
+    const reason = planned.handoffReason ?? (planned.guardrail ? "dúvida clínica" : toolBlocked ? "ação não permitida à IA" : planned.flow === "questions" ? "reclamação/urgência" : "fora do escopo da IA");
     await db.insert(waConversationNotes).values({
       companyId: channel.companyId,
       conversationId: ctx.conversationId,

@@ -13,10 +13,15 @@ import { IconArrowRight } from "@/components/icons";
 export const metadata = { title: "Conversa de IA" };
 const fmtWhen = (d: Date) => new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
 
-export default async function ConversaDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ConversaDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ faq?: string }> }) {
   const user = await requireUser();
   await requireCap(user, "ai.view");
   const { id } = await params;
+  const { faq } = await searchParams;
+  // O atalho "pergunta sem resposta → FAQ" foi recusado pelo teto de fontes do
+  // plano: mostra o motivo em vez de um clique sem efeito (createFaqFromConversation
+  // redireciona com ?faq=limite quando atKnowledgeSourceCap).
+  const faqCapBlocked = faq === "limite";
 
   const [conv] = await db
     .select()
@@ -211,6 +216,15 @@ export default async function ConversaDetailPage({ params }: { params: Promise<{
                 </p>
               ) : (
                 <form action={createFaqFromConversation} className="mt-3 space-y-2">
+                  {faqCapBlocked && (
+                    <div className="rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-xs text-warn anim-field" role="alert" data-faq-limite>
+                      <p className="font-medium">Limite de fontes de conhecimento do plano atingido.</p>
+                      <p className="mt-0.5">
+                        Faça upgrade do plano ou remova uma fonte em{" "}
+                        <Link href="/ia/conhecimento" className="link">Base de conhecimento</Link> para registrar esta resposta.
+                      </p>
+                    </div>
+                  )}
                   <input type="hidden" name="conversationId" value={conv.id} />
                   <select name="collectionId" className="input input-sm w-full" defaultValue={collections[0].id}>
                     {collections.map((c) => (

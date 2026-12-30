@@ -225,12 +225,21 @@ export async function completeReferral(formData: FormData): Promise<void> {
 // cancela, e só enquanto ainda está em aberto (enviado/aceito). No interno, o
 // cancelamento retira o acesso escopado concedido ao profissional de destino e
 // registra essa retirada na trilha de auditoria (fecha o ciclo da LGPD).
-export async function cancelReferral(formData: FormData): Promise<void> {
+export type ReferralActionResult = { ok: true } | { ok: false; error: string };
+
+export async function cancelReferral(formData: FormData): Promise<ReferralActionResult> {
   const user = await requireClinical();
   const ref = await loadReferral(user, String(formData.get("referralId") ?? ""));
-  if (!ref) return;
+  if (!ref) return { ok: false, error: "Encaminhamento não encontrado. Atualizamos a tela." };
   if (ref.fromDoctorId !== user.id) throw new Error("Apenas quem encaminhou pode cancelar o encaminhamento.");
-  if (ref.status !== "sent" && ref.status !== "accepted") return;
+  // Sem falso sucesso (§52-56): o botão é ciente-de-resultado. Antes era void — se o
+  // destino concluísse/recusasse/devolvesse em paralelo entre carregar a página e
+  // confirmar, o retorno silencioso deixava o botão afirmar "Encaminhamento
+  // cancelado." embora o estado final fosse outro (ex.: concluído). Agora recusa com
+  // o motivo real.
+  if (ref.status !== "sent" && ref.status !== "accepted") {
+    return { ok: false, error: "Este encaminhamento não está mais em aberto (o destino pode tê-lo concluído, recusado ou devolvido). Atualizamos a tela." };
+  }
   // Só cancela (e só registra a retirada do acesso escopado) se o encaminhamento
   // ainda estiver em aberto. Se o alvo concluiu/recusou em paralelo, o UPDATE não
   // casa e não auditamos uma revogação que não aconteceu.
@@ -239,7 +248,7 @@ export async function cancelReferral(formData: FormData): Promise<void> {
     .set({ status: "cancelled", updatedAt: new Date() })
     .where(and(eq(referrals.id, ref.id), inArray(referrals.status, ["sent", "accepted"])))
     .returning({ id: referrals.id });
-  if (!upd[0]) return;
+  if (!upd[0]) return { ok: false, error: "O encaminhamento mudou de estado antes do cancelamento. Atualizamos a tela." };
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "referral.cancel", targetType: "patient", targetId: ref.patientId, targetLabel: ref.id.slice(0, 8), detail: "Cancelou o encaminhamento" },
@@ -251,6 +260,7 @@ export async function cancelReferral(formData: FormData): Promise<void> {
     );
   }
   revalidateReferral(ref.patientId, ref.id);
+  return { ok: true };
 }
 
 // ---- Recusar / devolver (notifica quem encaminhou via alertas) --------------

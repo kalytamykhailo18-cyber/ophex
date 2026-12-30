@@ -30,6 +30,9 @@ export const IconMessage = ({ className }: P) => (
 export const IconWallet = ({ className }: P) => (
   <svg {...base(className)}><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H18a1 1 0 0 1 1 1v1" /><rect x="3" y="7" width="18" height="12" rx="2.5" /><path d="M16 12.5h2.5" /></svg>
 );
+export const IconFile = ({ className }: P) => (
+  <svg {...base(className)}><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M9 13h6" /><path d="M9 17h6" /></svg>
+);
 export const IconBolt = ({ className }: P) => (
   <svg {...base(className)}><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" /></svg>
 );

@@ -18,6 +18,8 @@ import {
   whatsappChannels,
   tasks,
   teamMembers,
+  reportSchedules,
+  roles,
 } from "@/db/schema";
 import { providerSend } from "@/lib/whatsapp/provider";
 import { patientSelfServiceUrl, clinicBookingUrl } from "@/lib/app-url";
@@ -26,11 +28,17 @@ import { enqueueAutomationEnrollments, processSequenceStep } from "@/lib/automat
 import { processCampaigns } from "@/lib/automation/campaigns";
 import { emitNotification } from "@/lib/notify";
 import { reopenWaitlistForCanceledAppointment } from "@/lib/waitlist";
+import { tenantSuspended } from "@/lib/entitlements";
 import { removeAppointmentFromCalendar } from "@/lib/calendar/sync";
 import { withContactLock } from "@/lib/inbox/contact-lock";
 import { providerCancelCharge } from "@/lib/asaas/provider";
 import { loadAsaasConfig } from "@/lib/asaas/config";
 import { spOffsetMinutes } from "@/lib/tz";
+import { logAudit } from "@/lib/audit";
+import { computeNextRun, hasExternalEmail } from "@/lib/report-schedules";
+import { reportByKey } from "@/lib/reports";
+import { resolveCapabilities } from "@/lib/auth";
+import { EMAIL_DELIVERY_ENABLED } from "@/lib/notifications";
 
 // appointments.startsAt é "flutuante": o valor UTC guardado representa o horário de
 // PAREDE da clínica (Brasília), não um instante UTC real. O motor de jobs dispara
@@ -412,6 +420,21 @@ export async function processDueJobs(now: Date, limit = 100): Promise<ProcessRes
       .where(and(eq(automationJobs.id, job.id), eq(automationJobs.status, "pending"), or(isNull(automationJobs.lockedAt), lt(automationJobs.lockedAt, staleBefore))))
       .returning({ id: automationJobs.id });
     if (claimed.length === 0) continue; // outro tick (ou um lock ainda válido) já tem este job
+    // Assinatura suspensa (Fase 7 §6): não dispara envio automático (lembrete,
+    // retorno, aniversário, sequência, mensagem agendada) por um inquilino
+    // suspenso — mesmo corte da UI (layout) e do inbound (INC1240), fechando o
+    // gasto de uma conta inadimplente também na fila de automação. ADIA em vez de
+    // marcar skipped: os jobs usam dedupeKey com onConflictDoNothing no
+    // enfileiramento, então um skipped terminal (cuja linha persiste) impediria o
+    // reenfileiramento e o lembrete nunca sairia após a reativação. Adiado (1h,
+    // lock liberado), o job segue pendente e dispara quando o operador reativar
+    // (um lembrete de consulta já vencida é descartado no próprio runner ao rodar).
+    if (await tenantSuspended(job.companyId)) {
+      out.deferred++;
+      const next = new Date(now.getTime() + 60 * 60 * 1000);
+      await db.update(automationJobs).set({ runAt: next, updatedAt: now, lockedAt: null, lastError: "adiado: assinatura suspensa" }).where(eq(automationJobs.id, job.id));
+      continue;
+    }
     // Horário comercial (§2.5): fora da janela da clínica, adia o lembrete para a
     // próxima abertura em vez de enviar de madrugada — exceto o lembrete de
     // consulta, que nunca é adiado para depois do início da própria consulta
@@ -517,11 +540,41 @@ async function runAppointmentReminder(job: typeof automationJobs.$inferSelect, n
   const [patient] = appt.patientId
     ? await db.select({ id: patients.id, name: patients.name, phone: patients.phone, consent: patients.consentStatus }).from(patients).where(eq(patients.id, appt.patientId)).limit(1)
     : [undefined];
-  if (!patient || !patient.phone) return "skipped";
-  if (patient.consent === "withdrawn") return "skipped"; // opt-out respeitado
 
   const ruleId = String((job.payload as { ruleId?: string }).ruleId ?? "");
   const [rule] = ruleId ? await db.select().from(reminderRules).where(eq(reminderRules.id, ruleId)).limit(1) : [undefined];
+
+  // §8 "lembretes (pacientes e equipe)": quando a regra marca avisar a equipe,
+  // notifica o PROFISSIONAL da consulta pela central interna (in-app), no mesmo
+  // horário do lembrete. Feito ANTES dos cortes do envio ao paciente (telefone
+  // ausente/opt-out): o aviso é interno sobre a própria agenda do profissional e
+  // não depende do consentimento do paciente — o profissional deve ser avisado
+  // mesmo quando o paciente não recebe a mensagem. emitNotification é idempotente
+  // (dedupeKey) e nunca lança, então uma retentativa do job não duplica o aviso e
+  // uma falha aqui não derruba o lembrete ao paciente. Reusa o horário já
+  // configurado pelo dono; não cria um novo conceito de agendamento. A cap do
+  // evento (agenda.view) é rechecada no destinatário (sem shown-but-403).
+  if (rule?.notifyStaff && appt.doctorId) {
+    const [svc] = appt.serviceId ? await db.select({ name: services.name }).from(services).where(eq(services.id, appt.serviceId)).limit(1) : [undefined];
+    const who = patient?.name ? ` com ${patient.name}` : "";
+    const what = svc?.name ? ` (${svc.name})` : "";
+    await emitNotification({
+      userId: appt.doctorId,
+      companyId: job.companyId,
+      clinicId: appt.clinicId,
+      event: "appointment_reminder_staff",
+      title: "Lembrete de consulta",
+      body: `Consulta${who}${what} em ${fmtDateFloating(appt.startsAt)} às ${fmtTimeFloating(appt.startsAt)}.`,
+      href: "/agenda",
+      entityType: "appointment",
+      entityId: appt.id,
+      dedupeKey: `${job.dedupeKey}:staff`,
+    });
+  }
+
+  if (!patient || !patient.phone) return "skipped";
+  if (patient.consent === "withdrawn") return "skipped"; // opt-out respeitado
+
   // Regra de canal (§2.5): só o WhatsApp oficial está disponível; uma regra em
   // outro canal (SMS/e-mail) é respeitada não enviando por aqui.
   if (rule && rule.channel !== "whatsapp") return "skipped";
@@ -545,7 +598,17 @@ async function runAppointmentReminder(job: typeof automationJobs.$inferSelect, n
   // no webhook de entrada (reminder-reply). Só acrescenta se o modelo já não
   // instrui a responder, para não duplicar.
   if (rule?.oneTapConfirm !== false) {
-    if (!/\bSIM\b|responda/i.test(body)) {
+    if (appt.status === "pending_payment") {
+      // Slot RETIDO aguardando pré-pagamento (§14.3): a confirmação vem SÓ pelo
+      // webhook do pagamento — "responda SIM para confirmar" seria uma instrução
+      // falsa (o reminder-reply recusa confirmar um pending_payment por SIM e pede
+      // o pagamento). Mostra o estado verdadeiro: concluir o pagamento garante o
+      // horário; oferece apenas as ações que de fato funcionam para um slot retido
+      // (remarcar/cancelar, ambas aceitas pelo reminder-reply para pending_payment).
+      if (!/responda/i.test(body)) {
+        body = `${body}\n\nPara garantir seu horário, conclua o pagamento. Precisa remarcar ou cancelar? Responda REAGENDAR ou CANCELAR.`;
+      }
+    } else if (!/\bSIM\b|responda/i.test(body)) {
       body = `${body}\n\nResponda SIM para confirmar, REAGENDAR para remarcar ou CANCELAR para cancelar.`;
     }
     // Caminho de um toque pelo link: quando há uma URL pública configurada e a
@@ -956,8 +1019,123 @@ export async function expireStalePaymentHolds(now: Date): Promise<{ expired: num
       linkAppointmentId: r.apptId,
       linkPaymentId: r.payId,
     });
+    // Trilha de auditoria formal (§12/§1.6/§42): liberar a reserva e expirar a
+    // cobrança são ações de SISTEMA sensíveis (agenda + financeiro). Como a
+    // confirmação automática do webhook (§14.8), não podem ficar só na linha do
+    // tempo — vão para a trilha com um ator de sistema. providerOk=false => a
+    // cobrança seguiu aberta no provedor; o detalhe reflete o estado verdadeiro.
+    await logAudit(
+      { id: null, name: "Sistema (automação)", companyId: r.companyId },
+      {
+        action: "appointment.hold_expired",
+        targetType: "appointment",
+        targetId: r.apptId,
+        detail: providerOk
+          ? `Reserva do horário ${whenText} liberada e cobrança expirada: pagamento antecipado não concluído na janela.`
+          : `Reserva do horário ${whenText} liberada: pagamento antecipado não concluído na janela. A cobrança não pôde ser cancelada no provedor e segue aberta.`,
+      }
+    );
   }
   return { expired };
+}
+
+// (7) §13.9/§9/§13 — Executa os AGENDAMENTOS DE RELATÓRIO vencidos. O modelo
+// (frequência, destinatários, nextRunAt, status) e as telas de configuração já
+// existiam, mas NADA consumia nextRunAt: os agendamentos eram criados e nunca
+// rodavam — o aviso "Relatórios agendados" era um toggle morto e lastRunAt/nextRunAt
+// jamais avançavam. Aqui cada agendamento vencido (habilitado, nextRunAt <= agora)
+// é reivindicado de forma atômica (UPDATE condicionado ao próprio nextRunAt vencido
+// + RETURNING, igual aos demais passos do motor: um tick concorrente perde a corrida
+// e não redispara) e avança nextRunAt pela frequência. O relatório é sempre
+// consultável ao vivo, então a entrega é um aviso no app ao destinatário com link
+// para abri-lo — não simulamos um e-mail que não acontece: se há destinatário de
+// e-mail externo e o provedor de envio não está provisionado, o status fica
+// "pending" com o motivo, em vez de um falso "sent". RBAC: só avisa o destinatário
+// interno que ainda pode ver aquele relatório (a cap do relatório embutido), para o
+// link nunca cair num 403 (shown-but-403). emitNotification revê a cap do evento
+// (dashboard.view) e é idempotente pela dedupeKey (agendamento + instante vencido).
+export async function runDueReportSchedules(now: Date): Promise<{ ran: number }> {
+  const due = await db
+    .select()
+    .from(reportSchedules)
+    .where(and(eq(reportSchedules.enabled, true), isNotNull(reportSchedules.nextRunAt), lte(reportSchedules.nextRunAt, now)));
+  let ran = 0;
+  for (const s of due) {
+    const dueAt = s.nextRunAt;
+    if (!dueAt) continue;
+    const nextAt = computeNextRun(s.frequency, now);
+    // Reivindicação atômica: só quem virar o nextRunAt vencido segue adiante (avança
+    // nextRunAt + lastRunAt agora, para um tick concorrente não redisparar). O status
+    // REAL da entrega é gravado depois, quando sabemos quantos foram avisados — não
+    // antes, para não prometer "entregue" sem ter entregue (sem falso sucesso).
+    const claim = await db
+      .update(reportSchedules)
+      .set({ lastRunAt: now, nextRunAt: nextAt, updatedAt: now })
+      .where(and(eq(reportSchedules.id, s.id), eq(reportSchedules.enabled, true), lte(reportSchedules.nextRunAt, now)))
+      .returning({ id: reportSchedules.id });
+    if (!claim.length) continue; // outro tick reivindicou
+
+    const href = s.reportKind === "saved" ? `/relatorios/novo?saved=${s.reportRef}` : reportByKey(s.reportRef)?.href ?? "/relatorios";
+    const requiredCap = s.reportKind === "builtin" ? reportByKey(s.reportRef)?.cap : undefined;
+
+    const userIds = s.recipients.filter((r) => r.type === "user").map((r) => r.value);
+    let notified = 0;
+    if (userIds.length) {
+      const recips = await db
+        .select({ id: users.id, role: users.role, customRoleId: users.customRoleId, customCaps: roles.capabilities })
+        .from(users)
+        .leftJoin(roles, eq(users.customRoleId, roles.id))
+        .where(and(eq(users.companyId, s.companyId), inArray(users.id, userIds), eq(users.active, true)));
+      for (const u of recips) {
+        // Gate de cap do relatório embutido: um relatório embutido tem rota própria
+        // com requireCap; sem esta checagem, um destinatário sem a cap abriria o
+        // link e tomaria 403 (shown-but-403). O relatório salvo mostra "vazio" sem
+        // 403, então não precisa deste gate.
+        if (requiredCap) {
+          const caps = resolveCapabilities(u.role, u.customRoleId && u.customCaps ? u.customCaps : null) as string[];
+          if (!caps.includes(requiredCap)) continue;
+        }
+        await emitNotification({
+          userId: u.id,
+          companyId: s.companyId,
+          event: "reports",
+          title: "Relatório agendado pronto",
+          body: s.label,
+          href,
+          entityType: "report_schedule",
+          entityId: s.id,
+          dedupeKey: `reports:${s.id}:${dueAt.toISOString()}`,
+        });
+        notified++;
+      }
+    }
+
+    // Status honesto do que de fato aconteceu nesta execução:
+    // - avisou ao menos um destinatário interno → "sent" (a entrega por e-mail
+    //   externo, quando pedida e sem provedor, fica como ressalva no detalhe);
+    // - ninguém interno, só e-mail externo sem provedor → "pending" (nada entregue
+    //   ainda, aguardando o provedor de envio);
+    // - ninguém elegível (destinatários internos sem permissão para o relatório) →
+    //   "failed", com o motivo, para o criador corrigir as permissões.
+    const externalPending = hasExternalEmail(s.recipients) && !EMAIL_DELIVERY_ENABLED;
+    let lastStatus: "pending" | "sent" | "failed";
+    let lastError: string | null;
+    if (notified > 0) {
+      lastStatus = "sent";
+      lastError = externalPending
+        ? `${notified} destinatário(s) avisado(s) no app. A entrega por e-mail externo aguarda o provedor de envio.`
+        : null;
+    } else if (externalPending) {
+      lastStatus = "pending";
+      lastError = "A entrega por e-mail externo aguarda o provedor de envio. Não há destinatário interno para avisar no app.";
+    } else {
+      lastStatus = "failed";
+      lastError = "Nenhum destinatário elegível: os destinatários internos não têm permissão para ver este relatório.";
+    }
+    await db.update(reportSchedules).set({ lastStatus, lastError }).where(eq(reportSchedules.id, s.id));
+    ran++;
+  }
+  return { ran };
 }
 
 export async function runEngineTick(now: Date = new Date()): Promise<{ enqueued: number } & ProcessResult> {
@@ -967,7 +1145,8 @@ export async function runEngineTick(now: Date = new Date()): Promise<{ enqueued:
   const bd = await enqueueDueBirthdays(now);
   const se = await enqueueAutomationEnrollments(now);
   const td = await enqueueDueTaskNotifications(now);
+  const rs = await runDueReportSchedules(now);
   const cp = await processCampaigns(now);
   const p = await processDueJobs(now);
-  return { enqueued: er.enqueued + rt.enqueued + bd.enqueued + se.enrolled + td.enqueued + cp.sent + cp.skipped, ...p };
+  return { enqueued: er.enqueued + rt.enqueued + bd.enqueued + se.enrolled + td.enqueued + rs.ran + cp.sent + cp.skipped, ...p };
 }

@@ -12,7 +12,7 @@ import { canManageStock, isLowStock } from "@/lib/stock";
 export async function GET(req: Request) {
   const user = await getCurrentUser();
   if (!user) return new Response("Não autenticado.", { status: 401 });
-  if (!canManageStock(user.role)) {
+  if (!canManageStock(user)) {
     await logAudit(user, { action: "access.denied", targetType: "capability", targetLabel: "estoque", detail: "Tentou exportar o estoque sem permissão." });
     return new Response("Acesso negado.", { status: 403 });
   }

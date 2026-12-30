@@ -5,9 +5,10 @@ import { and, eq, gte, count } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { db } from "@/db";
-import { users, companies, auditLogs } from "@/db/schema";
-import { verifyPassword, dummyVerifyPassword, createSession, destroySession, getCurrentUser } from "@/lib/auth";
+import { users, companies, auditLogs, roles } from "@/db/schema";
+import { verifyPassword, dummyVerifyPassword, createSession, destroySession, getCurrentUser, resolveCapabilities } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
+import { landingPathFor } from "@/lib/landing";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 
 const loginSchema = z.object({
@@ -143,7 +144,18 @@ export async function loginAction(
   if (!onboardingDone && (u.role === "owner" || u.role === "admin")) {
     redirect("/onboarding");
   }
-  redirect("/dashboard");
+  // Destino inicial pela capability do usuário, não /dashboard fixo: um papel
+  // PERSONALIZADO sem dashboard.view cairia em /sem-permissao logo após entrar (um
+  // "Acesso restrito" na cara de quem só tem um escopo mais estreito). Resolve as
+  // capabilities como o getCurrentUser (owner=tudo; papel custom=caps sanitizadas;
+  // senão o padrão do papel) e manda para a 1ª área que ele consegue abrir. A busca
+  // do papel custom honra o mesmo cuidado com customRoleId pendente (role apagada).
+  let customCaps: string[] | null = null;
+  if (u.customRoleId) {
+    const [cr] = await db.select({ caps: roles.capabilities }).from(roles).where(eq(roles.id, u.customRoleId)).limit(1);
+    customCaps = cr?.caps ?? null;
+  }
+  redirect(landingPathFor(resolveCapabilities(u.role, customCaps)));
 }
 
 export async function logoutAction(): Promise<void> {

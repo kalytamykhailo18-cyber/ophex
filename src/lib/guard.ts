@@ -1,7 +1,7 @@
 import "server-only";
 import { redirect } from "next/navigation";
 import { and, eq, type SQL } from "drizzle-orm";
-import { getCurrentUser, type CurrentUser } from "@/lib/auth";
+import { getCurrentUser, hasSessionCookie, type CurrentUser } from "@/lib/auth";
 import { hasCap, CAPABILITY_LABELS, type Capability } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
 import type { PgColumn } from "drizzle-orm/pg-core";
@@ -9,7 +9,14 @@ import type { PgColumn } from "drizzle-orm/pg-core";
 // Garante um usuário autenticado em uma página/ação; se não houver, manda pro login.
 export async function requireUser(): Promise<CurrentUser> {
   const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  if (!user) {
+    // Distingue sessão expirada/revogada (havia cookie, mas não resolve mais um
+    // usuário — token expirado, inválido ou tokenVersion revogada) de uma visita
+    // sem login: no primeiro caso o login avisa "sua sessão expirou" (§73), em vez
+    // de deixar a pessoa adivinhar por que caiu na tela de entrada e perdeu a ação.
+    if (await hasSessionCookie()) redirect("/login?motivo=sessao");
+    redirect("/login");
+  }
   return user;
 }
 

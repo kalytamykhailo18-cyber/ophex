@@ -3,6 +3,7 @@ import { and, eq, gte, desc } from "drizzle-orm";
 import { db } from "@/db";
 import { aiUsageEvents, subscriptions } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { hasCap } from "@/lib/rbac";
 import { PLANS, type PlanId } from "@/lib/billing";
 import {
   totalsOf,
@@ -69,6 +70,10 @@ export default async function UsoPage() {
 
   const periodLabel = periodStart.toLocaleDateString("pt-BR", { day: "2-digit", month: "long", timeZone: "America/Sao_Paulo" });
   const barPct = Math.min(100, limit.pct);
+  // Quem pode de fato trocar o plano (mesma capability da tela de Assinatura): só a
+  // esses mostramos o botão de upgrade, para a afordância não levar a uma página
+  // sem permissão (regra no-orphan: a visibilidade da entrada casa com a cap do destino).
+  const canUpgrade = hasCap(user.capabilities, "billing.manage");
 
   return (
     <div className="stagger">
@@ -135,12 +140,30 @@ export default async function UsoPage() {
           {limit.atLimit && (
             <div className="anim-field mt-3 rounded-lg border border-danger/30 bg-danger-50 p-3 text-sm text-danger">
               <strong>Limite atingido.</strong> {DEGRADATION_NOTE}
+              {canUpgrade ? (
+                <div className="mt-3">
+                  <Link href="/configuracoes/assinatura" className="btn btn-sm btn-primary">
+                    Ver planos e aumentar o limite
+                  </Link>
+                </div>
+              ) : (
+                <p className="mt-2 text-xs text-danger/80">
+                  Para liberar mais IA este mês, peça a quem cuida da assinatura da clínica para avaliar um plano maior.
+                </p>
+              )}
             </div>
           )}
           {limit.approaching && (
             <div className="anim-field mt-3 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">
               <strong>Consumo próximo do limite.</strong> Já passou de {limit.threshold}% do limite de IA do plano este
               mês. Vale acompanhar ou considerar um plano maior antes do fim do ciclo.
+              {canUpgrade ? (
+                <div className="mt-3">
+                  <Link href="/configuracoes/assinatura" className="btn btn-sm btn-outline">
+                    Ver planos
+                  </Link>
+                </div>
+              ) : null}
             </div>
           )}
           {!limit.atLimit && !limit.approaching && (

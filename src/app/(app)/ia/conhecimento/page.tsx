@@ -3,6 +3,7 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { knowledgeCollections, knowledgeSources, subscriptions } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { hasCap } from "@/lib/rbac";
 import { createCollection } from "@/lib/actions/knowledge";
 import { sourceStatusLabel, sourceStatusBadge, sourceTypeLabel, sourceIsActive } from "@/lib/knowledge";
 import { PLANS, type PlanId } from "@/lib/billing";
@@ -34,6 +35,10 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
   const cap = PLANS[plan].limits.files;
   const used = sources.length;
   const atCap = used >= cap;
+  // Quem pode de fato trocar o plano (mesma cap da tela de Assinatura): só a esses o
+  // "faça upgrade" vira link, para a afordância não levar a uma página sem permissão
+  // (regra no-orphan: a visibilidade da entrada casa com a cap do destino).
+  const canUpgrade = hasCap(user.capabilities, "billing.manage");
 
   const colName = new Map(collections.map((c) => [c.id, c.name]));
   // `sources` vem filtrado só por empresa (a fonte não tem clinicId próprio);
@@ -53,7 +58,17 @@ export default async function ConhecimentoPage({ searchParams }: { searchParams:
       {/* Uso vs. limite do plano */}
       <div className={`mb-5 rounded-xl border px-4 py-3 text-sm ${atCap ? "border-warn/30 bg-warn-50 text-warn" : "border-line bg-surface-2 text-muted"}`}>
         {used} de {cap} fontes usadas no plano {PLANS[plan].name}.
-        {atCap ? " Limite atingido: remova fontes ou faça upgrade para adicionar mais." : ""}
+        {atCap ? (
+          canUpgrade ? (
+            <>
+              {" "}Limite atingido: remova fontes ou{" "}
+              <Link href="/configuracoes/assinatura" className="link font-semibold">faça upgrade</Link>{" "}
+              para adicionar mais.
+            </>
+          ) : (
+            " Limite atingido: remova fontes, ou peça a quem cuida da assinatura da clínica um plano maior para adicionar mais."
+          )
+        ) : ""}
       </div>
 
       {/* Busca */}

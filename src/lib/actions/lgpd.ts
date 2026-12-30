@@ -2,9 +2,9 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray, like, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { patients, waConversations, waMessages, retentionPolicies, tissGuides, campaignRecipients, aiConversations, aiConversationTurns, automationRuns, automationJobs, appointmentWaitlist, contactEvents, encounterAiDrafts, tasks, appointments } from "@/db/schema";
+import { patients, waConversations, waMessages, retentionPolicies, tissGuides, campaignRecipients, aiConversations, aiConversationTurns, automationRuns, automationJobs, appointmentWaitlist, contactEvents, encounterAiDrafts, tasks, appointments, patientTags, payments, documents } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { logContactEvent } from "@/lib/contact-events";
@@ -212,6 +212,39 @@ export async function anonymizePatient(formData: FormData): Promise<void> {
       .set({ beneficiaryName: ANONYMIZED_NAME, beneficiaryCard: null })
       .where(and(eq(tissGuides.patientId, id), eq(tissGuides.companyId, p.companyId)));
 
+    // A descrição da cobrança (payments.description) é texto livre digitado pelo
+    // atendente ("Descreva a cobrança") ou passado pela assistente, e costuma trazer
+    // o nome e o contexto clínico do titular ("Consulta de retorno — dor lombar,
+    // Maria"). A exportação do titular (assembleSubjectData) JÁ revela essa descrição
+    // como dado pessoal dele, então pela MESMA simetria export⟺anonimização que as
+    // mensagens (waMessages.body) e o motivo da consulta (appointments.reason)
+    // seguem, ela precisa sair no apagamento. Sem isto, a cobrança guardava o dado
+    // pessoal em claro — apagamento incompleto. O REGISTRO financeiro (valor, estado,
+    // datas, ids do provedor) é retido por obrigação fiscal, igual à guia TISS acima:
+    // some só o teor pessoal, a linha fica. description é NOT NULL, então vira o
+    // marcador anonimizado; statusReason/failureReason são códigos operacionais do
+    // ciclo (não digitados pelo titular), que a exportação não revela, e permanecem.
+    await tx
+      .update(payments)
+      .set({ description: ANONYMIZED_MESSAGE })
+      .where(and(eq(payments.patientId, id), eq(payments.companyId, p.companyId)));
+
+    // O NOME do arquivo dos documentos do titular (documents.fileName) é dado
+    // pessoal: o usuário sobe o arquivo com o nome que quiser, que costuma embutir
+    // o nome/CPF do titular ("cpf_maria.pdf") — exatamente a mesma classe de PII que
+    // já limpamos em waMessages.fileName acima. A exportação (assembleSubjectData)
+    // JÁ revela documents.fileName como dado pessoal do titular, então pela MESMA
+    // simetria export⟺anonimização ele precisa sair no apagamento; sem isto, o nome
+    // real sobrevivia no cadastro do documento. A note (texto livre da equipe sobre
+    // o documento) é do mesmo tipo das demais notas que zeramos. A LINHA é mantida
+    // (categoria/datas/tamanho/versão) como histórico clínico-administrativo retido,
+    // junto do arquivo em si — some só o teor pessoal. fileName é NOT NULL, então vai
+    // ao marcador anonimizado; note (nullable) vai a null.
+    await tx
+      .update(documents)
+      .set({ fileName: "arquivo-anonimizado", note: null })
+      .where(and(eq(documents.patientId, id), eq(documents.companyId, p.companyId)));
+
     // Destinatários de campanha guardam o telefone/e-mail usado no envio (snapshot
     // do identificador pessoal). O histórico de entrega permanece, mas o endereço
     // sai — mesmo tratamento do telefone no inbox acima.
@@ -324,6 +357,23 @@ export async function anonymizePatient(formData: FormData): Promise<void> {
       .set({ detail: ANONYMIZED_MESSAGE })
       .where(and(eq(contactEvents.patientId, id), eq(contactEvents.companyId, p.companyId), eq(contactEvents.kind, "note")));
 
+    // O evento de MESCLAGEM (kind='lifecycle') embute o NOME do registro duplicado
+    // mesclado neste contato — `Registro de "<nome>" mesclado neste contato.` (ver
+    // mergePatients em patients.ts). Esse nome é dado pessoal do PRÓPRIO titular (um
+    // duplicado é o mesmo titular em outra ficha, muitas vezes uma variante do nome),
+    // e a exportação (assembleSubjectData → timeline) revela o detalhe de TODO evento
+    // como dado pessoal dele. Pela MESMA simetria export⟺anonimização que o resto do
+    // arquivo segue, o nome precisa sair no apagamento. Os demais eventos estruturados
+    // (stage_change/lifecycle/automation) são histórico operacional SEM nome do titular
+    // e permanecem — por isso o alvo é só o padrão da mesclagem, não todo lifecycle;
+    // sem isto, o nome real do titular sobrevivia na linha do tempo após anonimizar.
+    // Preserva o FATO operacional (houve uma mesclagem), só remove o nome. like (não
+    // ilike) casa o texto exato gravado pela mesclagem, sem sobre-casar outros eventos.
+    await tx
+      .update(contactEvents)
+      .set({ detail: "Registro duplicado mesclado neste contato (titular anonimizado)." })
+      .where(and(eq(contactEvents.patientId, id), eq(contactEvents.companyId, p.companyId), eq(contactEvents.kind, "lifecycle"), like(contactEvents.detail, 'Registro de "%" mesclado neste contato.')));
+
     // Os rascunhos de IA da consulta (encounter_ai_drafts) guardam a TRANSCRIÇÃO
     // crua da consulta e o rascunho SOAP (subjetivo/objetivo/avaliação/plano) em
     // texto puro — com o nome, o documento e a queixa do titular ditados/redigidos,
@@ -365,6 +415,20 @@ export async function anonymizePatient(formData: FormData): Promise<void> {
       .update(appointments)
       .set({ reason: null, canceledReason: null })
       .where(and(eq(appointments.patientId, id), eq(appointments.companyId, p.companyId)));
+
+    // As etiquetas aplicadas ao titular (patient_tags) são dado pessoal do titular:
+    // uma categorização que pode revelar a situação de saúde/financeira dele
+    // ("gestante", "inadimplente") — a própria exportação (assembleSubjectData)
+    // JÁ as revela como dado pessoal do titular, então pela MESMA simetria
+    // export⟺anonimização que os demais campos seguem, elas precisam sair no
+    // apagamento. Diferente dos demais, aqui não há texto livre a zerar: a
+    // ASSOCIAÇÃO em si é o dado, então removemos as linhas de junção deste titular.
+    // O catálogo de etiquetas (tags.name), que é config compartilhada da empresa e
+    // não PII do titular, permanece intacto. Sem isto, um registro anonimizado
+    // seguia carimbado como "gestante"/"inadimplente" — apagamento incompleto.
+    await tx
+      .delete(patientTags)
+      .where(and(eq(patientTags.patientId, id), eq(patientTags.companyId, p.companyId)));
     });
   } catch (e) {
     // Perdedora da corrida (já anonimizado): rollback feito, redireciona sem auditar.

@@ -270,6 +270,27 @@ async function exitMet(run: typeof automationRuns.$inferSelect, exitOn: string[]
   const [p] = await db.select({ consent: patients.consentStatus }).from(patients).where(eq(patients.id, run.contactId)).limit(1);
   if (p?.consent === "withdrawn") return "o contato pediu para sair";
 
+  // Recuperação de falta: o OBJETIVO é a consulta deixar de ser uma falta. Isso é
+  // atingido não só quando o paciente marca uma consulta NOVA (coberto por "booked"
+  // abaixo, que filtra createdAt >= inscrição), mas também quando a PRÓPRIA consulta
+  // faltada é reativada no lugar (transição válida no_show->scheduled / "Desfazer").
+  // Nesse caso o createdAt da consulta é anterior à inscrição, então "booked" não a
+  // pega e a régua continuaria cobrando um paciente que já remarcou — contrariando a
+  // promessa do próprio modelo ("para assim que ele remarca"). Encerra de forma
+  // definitiva (independente do exitOn configurado, como o opt-out) quando a consulta
+  // de origem sai de no_show ou some. Só se aplica a este gatilho e a um sourceKey de
+  // consulta; os demais gatilhos não têm uma consulta de origem.
+  if (run.trigger === "no_show_recovery" && run.sourceKey?.startsWith("appt:")) {
+    const apptId = run.sourceKey.slice("appt:".length);
+    const [ap] = await db
+      .select({ status: appointments.status })
+      .from(appointments)
+      .where(and(eq(appointments.id, apptId), eq(appointments.companyId, run.companyId)))
+      .limit(1);
+    if (!ap) return "a consulta faltada não existe mais";
+    if (ap.status !== "no_show") return "o paciente remarcou a consulta faltada";
+  }
+
   if (!Array.isArray(exitOn) || exitOn.length === 0) return null;
   const since = run.createdAt;
 

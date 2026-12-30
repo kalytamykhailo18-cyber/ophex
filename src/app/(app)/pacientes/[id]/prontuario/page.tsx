@@ -113,6 +113,7 @@ export default async function ProntuarioPage({
       responsiblePhone: patients.responsiblePhone,
       consentStatus: patients.consentStatus,
       archivedAt: patients.archivedAt,
+      lgpdStatus: patients.lgpdStatus,
       clinicName: clinics.name,
     })
     .from(patients)
@@ -127,7 +128,12 @@ export default async function ProntuarioPage({
   // não-clínicos (secretária, gerente) veem apenas o subconjunto administrativo
   // de segurança (alergias), nunca as notas. Autoria é só do médico (spec 8.1).
   const canViewClinical = user.role === "doctor" || user.role === "admin" || user.role === "owner";
-  const canAuthor = user.role === "doctor";
+  // Titular anonimizado (LGPD §12): o prontuário é preservado só para LEITURA por
+  // retenção legal — nenhuma autoria clínica nova (atendimento, problema, medicação,
+  // receita, exame, procedimento, encaminhamento). Zera canAuthor para esconder TODA
+  // affordance de escrita de uma vez; o servidor também recusa (ex.: encounters/dental).
+  const isAnonymized = patient.lgpdStatus === "anonymized";
+  const canAuthor = user.role === "doctor" && !isAnonymized;
   const isManagement = user.role === "owner" || user.role === "admin" || user.role === "manager";
 
   // Abrir o prontuário é, em si, um evento auditado (spec 8.1 / 5.3). Quem vê só
@@ -445,6 +451,15 @@ export default async function ProntuarioPage({
         <p className="text-xs text-muted">{patient.clinicName} · Impresso em {dtime(now)} por {user.name}</p>
       </div>
       <div className="mt-3">{safetyHeader}</div>
+
+      {isAnonymized ? (
+        <div className="anim-field mt-3 flex items-start gap-2 rounded-xl border border-line bg-surface-2 px-4 py-2.5 no-print" data-record-anonymized>
+          <div>
+            <div className="text-sm font-semibold text-ink">Titular anonimizado (LGPD)</div>
+            <div className="text-xs text-muted">O prontuário foi preservado por retenção legal e fica em leitura. Não há novos registros clínicos (atendimento, problema, medicação, receita, exame, procedimento ou encaminhamento).</div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="grid gap-5 lg:grid-cols-3">
         {/* Linha do tempo clínica */}

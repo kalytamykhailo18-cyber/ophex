@@ -45,6 +45,10 @@ export type ConversionResult = {
   won: number;
   lost: number;
   bySource: [string, number][];
+  // Leads por campanha (spec 2 "campaign"): só contatos com campanha informada
+  // (utm_campaign capturado nos links públicos). Vazio quando nenhum tem campanha —
+  // a página esconde a seção nesse caso.
+  byCampaign: [string, number][];
   // §6.2 perdas por motivo: contatos em etapas de perda, agrupados pelo motivo
   // informado (ou "Sem motivo informado").
   lostByReason: [string, number][];
@@ -76,7 +80,7 @@ export async function conversionFunnel(
     );
   }
   const data = await db
-    .select({ stage: patients.stage, source: patients.source, lossReason: patients.lossReason, customValues: patients.customValues })
+    .select({ stage: patients.stage, source: patients.source, campaign: patients.sourceCampaign, lossReason: patients.lossReason, customValues: patients.customValues })
     .from(patients)
     .where(and(...conds));
 
@@ -84,6 +88,7 @@ export async function conversionFunnel(
   const lostKeys = new Set(stages.filter((s) => s.kind === "lost").map((s) => s.key));
   const countByKey = new Map<string, number>();
   const bySource = new Map<string, number>();
+  const byCampaign = new Map<string, number>();
   const byReason = new Map<string, number>();
   const byField = new Map<string, number>();
   const cfKey = opts.customFieldKey || null;
@@ -91,6 +96,8 @@ export async function conversionFunnel(
     countByKey.set(r.stage, (countByKey.get(r.stage) ?? 0) + 1);
     const src = (r.source && r.source.trim()) || "Sem origem";
     bySource.set(src, (bySource.get(src) ?? 0) + 1);
+    const camp = r.campaign && r.campaign.trim();
+    if (camp) byCampaign.set(camp, (byCampaign.get(camp) ?? 0) + 1);
     if (lostKeys.has(r.stage)) {
       const reason = (r.lossReason && r.lossReason.trim()) || NO_REASON;
       byReason.set(reason, (byReason.get(reason) ?? 0) + 1);
@@ -116,6 +123,7 @@ export async function conversionFunnel(
     won,
     lost,
     bySource: [...bySource.entries()].sort((a, b) => b[1] - a[1]),
+    byCampaign: [...byCampaign.entries()].sort((a, b) => b[1] - a[1]),
     lostByReason: [...byReason.entries()].sort((a, b) => b[1] - a[1]),
     byCustomField: [...byField.entries()].sort((a, b) => b[1] - a[1]),
   };

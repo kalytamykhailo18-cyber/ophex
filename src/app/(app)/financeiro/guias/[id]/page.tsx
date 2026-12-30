@@ -188,6 +188,16 @@ export default async function GuiaDetailPage({ params, searchParams }: { params:
             </table>
             </div>
 
+            {isDraft && err === "item" ? (
+              <p className="anim-field mt-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-xs text-danger" data-guide-item-error>
+                Informe uma descrição e valores válidos para o procedimento. Nada foi adicionado.
+              </p>
+            ) : null}
+            {err === "emitida" ? (
+              <p className="anim-field mt-4 rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-xs text-warn" data-guide-emitida-error>
+                Esta guia já foi emitida e não aceita mais procedimentos. Atualizamos a tela.
+              </p>
+            ) : null}
             {isDraft ? (
               <form action={addGuideItem} className="mt-4 grid gap-2 border-t border-line pt-4 sm:grid-cols-5" data-guide-additem>
                 <input type="hidden" name="guideId" value={g.id} />

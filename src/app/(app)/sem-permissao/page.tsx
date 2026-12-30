@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/guard";
+import { landingPathFor } from "@/lib/landing";
 
 export const metadata = { title: "Acesso restrito" };
 
@@ -7,7 +8,11 @@ export const metadata = { title: "Acesso restrito" };
 // not allow. It explains the situation and points back to a page they can use,
 // instead of a blank error.
 export default async function SemPermissaoPage() {
-  await requireUser();
+  const user = await requireUser();
+  // Manda de volta para uma área que ESTE usuário consegue abrir — não para
+  // /dashboard fixo: um papel personalizado sem dashboard.view voltaria para cá num
+  // laço. landingPathFor cai em /conta se nenhuma outra área for permitida.
+  const home = landingPathFor(user.capabilities);
 
   return (
     <div className="stagger mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center text-center">
@@ -22,8 +27,8 @@ export default async function SemPermissaoPage() {
         Seu perfil não tem acesso a esta área. Se você acredita que deveria ter, fale com o
         administrador da clínica.
       </p>
-      <Link href="/dashboard" className="btn btn-primary mt-6">
-        Voltar ao painel
+      <Link href={home} className="btn btn-primary mt-6">
+        Ir para uma área disponível
       </Link>
     </div>
   );

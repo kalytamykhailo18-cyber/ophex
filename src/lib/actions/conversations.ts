@@ -9,7 +9,7 @@ import { waConversations, waConversationNotes, waConversationTags, tags, teams, 
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { emitNotification } from "@/lib/notify";
-import { createProviderCharge, markPaid } from "@/lib/actions/payments";
+import { createProviderCharge, markPaidResult, type MarkPaidResult } from "@/lib/actions/payments";
 import { withContactLock } from "@/lib/inbox/contact-lock";
 import { providerSend } from "@/lib/whatsapp/provider";
 
@@ -125,7 +125,25 @@ export async function snoozeConversation(formData: FormData): Promise<void> {
   // Não aceita um horário no passado nem além de 60 dias.
   const now = Date.now();
   if (until.getTime() <= now || until.getTime() > now + 60 * 24 * 60 * 60 * 1000) return;
-  await db.update(waConversations).set({ snoozedUntil: until }).where(eq(waConversations.id, conversationId));
+  // Só adia (e audita) quando há uma MUDANÇA real: espelha unsnooze/takeover/handback,
+  // que ganharam o gate (RETURNING) para que um duplo clique no mesmo horário — ou
+  // re-adiar para o instante já gravado — não escreva uma segunda trilha "Adiou a
+  // conversa até ..." sem nada mudar (§12, trilha limpa). O estado final continua
+  // "adiada até X", então o aviso do cliente permanece verdadeiro. tenantFilter também
+  // no UPDATE como defesa em profundidade (além do ownedConversation acima).
+  const snoozed = await db
+    .update(waConversations)
+    .set({ snoozedUntil: until })
+    .where(and(
+      eq(waConversations.id, conversationId),
+      tenantFilter(user, waConversations.companyId, waConversations.clinicId),
+      or(isNull(waConversations.snoozedUntil), ne(waConversations.snoozedUntil, until)),
+    ))
+    .returning({ id: waConversations.id });
+  if (snoozed.length === 0) {
+    revalidatePath("/mensagens");
+    return;
+  }
   await logAudit(user, { action: "conversation.snooze", targetType: "wa_conversation", targetId: conversationId, detail: `Adiou a conversa até ${until.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}.` });
   revalidatePath("/mensagens");
 }
@@ -160,7 +178,11 @@ export async function unsnoozeConversation(formData: FormData): Promise<void> {
 // conversa (o link aparece no mesmo thread), sem ir ao financeiro. Mesma regra de
 // pré-pagamento e mesma trilha de auditoria do caminho da IA. Gated por
 // finance.view: uma secretária sem financeiro vê a conversa mas não emite.
-export async function operatorSendCharge(formData: FormData): Promise<void> {
+export type OperatorSendResult =
+  | { ok: true; sent: boolean; reused: boolean }
+  | { ok: false; reason: "no_patient" | "no_amount" };
+
+export async function operatorSendCharge(formData: FormData): Promise<OperatorSendResult> {
   const user = await requireUser();
   await assertCap(user, "finance.view");
   const conversationId = String(formData.get("conversationId") ?? "");
@@ -170,7 +192,8 @@ export async function operatorSendCharge(formData: FormData): Promise<void> {
     .where(and(eq(waConversations.id, conversationId), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
     .limit(1);
   const conv = rows[0];
-  if (!conv || !conv.patientId || !conv.clinicId) return;
+  // Sem falso sucesso: uma conversa sem paciente vinculado não pode gerar cobrança.
+  if (!conv || !conv.patientId || !conv.clinicId) return { ok: false, reason: "no_patient" };
 
   const serviceId = String(formData.get("serviceId") ?? "").trim();
   let amountCents = Math.round(Number(formData.get("amountCents") ?? 0));
@@ -183,7 +206,7 @@ export async function operatorSendCharge(formData: FormData): Promise<void> {
       description = `${svc.name} (enviada pela equipe)`;
     }
   }
-  if (!amountCents || amountCents <= 0) return;
+  if (!amountCents || amountCents <= 0) return { ok: false, reason: "no_amount" };
 
   // Vincula à próxima consulta futura do paciente (se houver), para que a
   // confirmação do pagamento libere/confirme o horário — mesma regra da IA.
@@ -253,14 +276,20 @@ export async function operatorSendCharge(formData: FormData): Promise<void> {
   await db.update(waConversations).set({ lastMessageAt: new Date() }).where(eq(waConversations.id, conversationId));
   await logAudit(user, { action: "payment.sent_inbox", targetType: "payment", targetId: p.id, detail: `${reused ? "Reenviou a cobrança aberta" : "Enviou a cobrança"} de ${brl(displayCents)} pelo inbox${appt ? " (vinculada à próxima consulta)" : ""}.` });
   revalidatePath("/mensagens");
+  // sent=false → a cobrança/link foi criada, mas a mensagem não saiu (sem canal/telefone);
+  // o cliente avisa a equipe para enviar o link por outra via (sem falso sucesso).
+  return { ok: true, sent: sent.ok, reused };
 }
 
 // Fase 8 §4 — a equipe CONFIRMA o pagamento de dentro da conversa (mesma lógica
 // do financeiro: marca pago, libera a consulta vinculada, registra e audita).
-// Reaproveita markPaid (gated por finance.view) e revalida o inbox.
-export async function operatorConfirmCharge(formData: FormData): Promise<void> {
-  await markPaid(formData);
+// Reaproveita markPaidResult (gated por finance.view) e revalida o inbox. Devolve
+// o RESULTADO para o cliente não exibir um sucesso falso quando nada mudou (regra
+// "sem falso sucesso"): cobrança já paga/cancelada, corrida perdida, ou inexistente.
+export async function operatorConfirmCharge(formData: FormData): Promise<MarkPaidResult> {
+  const r = await markPaidResult(formData);
   revalidatePath("/mensagens");
+  return r;
 }
 
 const noteSchema = z.object({ conversationId: z.string().uuid(), body: z.string().trim().min(1).max(2000) });
@@ -324,9 +353,14 @@ export async function addConversationNote(formData: FormData): Promise<void> {
 
 // Ações em lote na lista do inbox (spec §549): marcar lida/não lida, resolver/
 // reabrir, atribuir, etiquetar várias conversas de uma vez. Só opera sobre
-// conversas do próprio inquilino; devolve silenciosamente se nada for válido.
-// O cliente mostra o resultado ("N conversas atualizadas") como aviso.
-export async function bulkConversationOp(formData: FormData): Promise<void> {
+// conversas do próprio inquilino. Devolve um RESULTADO (não void) para o cliente
+// não exibir "N atualizadas" falso quando nada era válido ou parte ficou fora do
+// acesso — regra "sem falso sucesso" + "resultado parcial visível" (§2).
+export type BulkOpResult =
+  | { ok: true; affected: number; requested: number }
+  | { ok: false; reason: "no_selection" | "none_in_scope" | "invalid_assignee" | "invalid_tag" | "unknown_op" };
+
+export async function bulkConversationOp(formData: FormData): Promise<BulkOpResult> {
   const user = await requireUser();
   await assertCap(user, "inbox.view");
   const op = String(formData.get("op") ?? "");
@@ -334,7 +368,7 @@ export async function bulkConversationOp(formData: FormData): Promise<void> {
     .split(",")
     .map((s) => s.trim())
     .filter((s) => /^[0-9a-f-]{36}$/i.test(s));
-  if (!ids.length) return;
+  if (!ids.length) return { ok: false, reason: "no_selection" };
 
   // Escopo: só conversas desta empresa/clínica.
   const owned = await db
@@ -342,7 +376,7 @@ export async function bulkConversationOp(formData: FormData): Promise<void> {
     .from(waConversations)
     .where(and(inArray(waConversations.id, ids), tenantFilter(user, waConversations.companyId, waConversations.clinicId)));
   const ownedIds = owned.map((o) => o.id);
-  if (!ownedIds.length) return;
+  if (!ownedIds.length) return { ok: false, reason: "none_in_scope" };
 
   const scope = and(inArray(waConversations.id, ownedIds), eq(waConversations.companyId, user.companyId));
 
@@ -359,24 +393,25 @@ export async function bulkConversationOp(formData: FormData): Promise<void> {
         .from(users)
         .where(and(eq(users.id, assigneeId), eq(users.companyId, user.companyId), eq(users.active, true)))
         .limit(1);
-      if (!u[0]) return;
+      if (!u[0]) return { ok: false, reason: "invalid_assignee" };
       valid = u[0].id;
     }
     await db.update(waConversations).set({ assigneeId: valid }).where(scope);
   } else if (op === "tag") {
     const tagId = String(formData.get("tagId") ?? "").trim();
     const tag = await db.select({ id: tags.id }).from(tags).where(and(eq(tags.id, tagId), eq(tags.companyId, user.companyId))).limit(1);
-    if (!tag[0]) return;
+    if (!tag[0]) return { ok: false, reason: "invalid_tag" };
     await db
       .insert(waConversationTags)
       .values(ownedIds.map((cid) => ({ companyId: user.companyId, conversationId: cid, tagId: tag[0].id })))
       .onConflictDoNothing();
   } else {
-    return;
+    return { ok: false, reason: "unknown_op" };
   }
 
   await logAudit(user, { action: "conversation.bulk", targetType: "wa_conversation", targetId: ownedIds[0], detail: `Ação em lote (${op}) em ${ownedIds.length} conversa(s).` });
   revalidatePath("/mensagens");
+  return { ok: true, affected: ownedIds.length, requested: ids.length };
 }
 
 const tagSchema = z.object({ conversationId: z.string().uuid(), tagId: z.string().uuid() });

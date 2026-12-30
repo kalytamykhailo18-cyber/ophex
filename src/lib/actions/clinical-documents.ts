@@ -76,7 +76,7 @@ async function doctorAndPatient(patientId: string) {
   const user = await requireUser();
   await assertCap(user, "patients.view");
   if (user.role !== "doctor") return { user, patient: null, denied: true as const };
-  const pat = await db.select({ id: patients.id, clinicId: patients.clinicId }).from(patients).where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId))).limit(1);
+  const pat = await db.select({ id: patients.id, clinicId: patients.clinicId, lgpd: patients.lgpdStatus }).from(patients).where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId))).limit(1);
   return { user, patient: pat[0] ?? null, denied: false as const };
 }
 const docsPath = (id: string) => `/pacientes/${id}/prontuario/documentos-clinicos`;
@@ -87,6 +87,9 @@ export async function issueClinicalDocument(formData: FormData): Promise<void> {
   const { user, patient, denied } = await doctorAndPatient(patientId);
   if (denied) redirect(`${docsPath(patientId)}?err=perfil`);
   if (!patient) return;
+  // Titular anonimizado (LGPD §12): ficha em leitura; não emite documento clínico
+  // novo sobre um registro apagado. Cobre POST direto (a página já esconde a autoria).
+  if (patient.lgpd === "anonymized") redirect(`${docsPath(patientId)}?err=anonimizado`);
   const title = String(formData.get("title") ?? "").trim();
   const body = String(formData.get("body") ?? "").trim();
   const kind = kindOf(String(formData.get("kind") ?? ""));
@@ -187,6 +190,20 @@ export async function markDocSent(formData: FormData): Promise<void> {
   // patients.view — paridade com requestDocSignature/simulateDocSignature/cancel.
   if (user.role !== "doctor" || doc.issuedBy !== user.id) return redirect(`${docsPath(doc.patientId)}?err=perfil`);
   if (doc.status === "cancelled") return redirect(`${docsPath(doc.patientId)}?doc=${id}`);
+  // Enviar um documento ao paciente é ação dependente de consentimento (regras §39:
+  // "sending a document"; plano §102 send_document "validate the contact's consent
+  // before sending"). Mesma régua do caminho irmão de exames (sendExamResultToPatient
+  // barra sem consentStatus="granted"): emitir e imprimir para uso do próprio médico
+  // não exige consentimento, mas registrar o ENVIO ao paciente, sim. Sem este gate o
+  // módulo de documentos clínicos era o único caminho de transmissão ao paciente sem
+  // checagem de consentimento. Bloqueia e mostra o motivo (err=consentimento), sem
+  // gravar sentAt nem auditar um envio que não deve ocorrer.
+  const pc = await db
+    .select({ consentStatus: patients.consentStatus })
+    .from(patients)
+    .where(and(eq(patients.id, doc.patientId), eq(patients.companyId, user.companyId)))
+    .limit(1);
+  if (pc[0]?.consentStatus !== "granted") return redirect(`${docsPath(doc.patientId)}?doc=${id}&err=consentimento`);
   // Não marca como enviado um documento cancelado em paralelo (condiciona a escrita).
   const marked = await db
     .update(clinicalDocuments)

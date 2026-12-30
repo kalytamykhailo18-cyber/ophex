@@ -30,6 +30,25 @@ export async function copilotSearchAction(query: string): Promise<CopilotSearchR
   // gerente também têm, vazando o Dx a quem o prontuário esconde o conteúdo clínico.
   const clinicalAllowed = isClinicalRole(user.role);
   const matches = await copilotSearch(user, clinicalAllowed, query);
+  // Exceção de nota clínica registrada: quando a busca de fato EXPÕE conteúdo
+  // clínico (o Dx mais recente, só para papéis clínicos), isso é acesso a
+  // conteúdo de prontuário e vai para a trilha, atribuído ao staff que buscou
+  // (nunca à IA) — a mesma regra do resumo (ai.copilot.record_summary). Só
+  // audita quando algum resultado trouxe diagnóstico, para não registrar ruído
+  // em cada busca por nome que não revela nada clínico.
+  const clinicalHits = clinicalAllowed ? matches.filter((m) => (m.diagnosis ?? "").trim()) : [];
+  if (clinicalHits.length > 0) {
+    await logAudit(
+      { id: user.id, name: user.name, companyId: user.companyId },
+      {
+        action: "ai.copilot.search_clinical",
+        targetType: clinicalHits.length === 1 ? "patient" : "copilot",
+        targetId: clinicalHits.length === 1 ? clinicalHits[0].patientId : null,
+        targetLabel: clinicalHits.length === 1 ? clinicalHits[0].name : `${clinicalHits.length} pacientes`,
+        detail: `Copiloto expôs o diagnóstico recente de ${clinicalHits.length} paciente(s) numa busca (exceção de nota clínica registrada)`,
+      },
+    );
+  }
   return { ok: true, matches };
 }
 

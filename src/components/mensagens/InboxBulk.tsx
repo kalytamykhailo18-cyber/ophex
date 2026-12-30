@@ -93,10 +93,25 @@ export function BulkBar({
     for (const [k, v] of Object.entries(fields)) fd.set(k, v);
     startTransition(async () => {
       try {
-        await bulkConversationOp(fd);
+        const r = await bulkConversationOp(fd);
         router.refresh();
+        if (!r.ok) {
+          const msg =
+            r.reason === "no_selection" ? "Selecione ao menos uma conversa."
+            : r.reason === "none_in_scope" ? "Nenhuma das conversas selecionadas está no seu acesso."
+            : r.reason === "invalid_assignee" ? "A pessoa escolhida não está mais ativa."
+            : r.reason === "invalid_tag" ? "A etiqueta escolhida não existe mais."
+            : "Esta ação em lote não é válida.";
+          toast.error(msg);
+          return;
+        }
         clear();
-        toast.success(`${ids.length} ${ids.length === 1 ? "conversa atualizada" : "conversas atualizadas"} · ${done}`);
+        const noun = r.affected === 1 ? "conversa atualizada" : "conversas atualizadas";
+        if (r.affected < r.requested) {
+          toast.info(`${r.affected} de ${r.requested} ${noun} · ${done} (as demais estavam fora do seu acesso)`);
+        } else {
+          toast.success(`${r.affected} ${noun} · ${done}`);
+        }
       } catch {
         toast.error("Não foi possível atualizar as conversas. Tente novamente.");
       }

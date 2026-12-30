@@ -124,7 +124,7 @@ export async function markBatchSent(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   if (!id) return;
   const batch = await loadBatch(user, id);
-  if (!batch || batch.status !== "open") return redirect(`${LIST}/${id}`);
+  if (!batch || batch.status !== "open") return redirect(`${LIST}/${id}?err=estado`);
   // Transição condicionada (RETURNING): não envia um lote que foi conciliado ou
   // cancelado entre a leitura e a escrita.
   const sent = await db
@@ -132,7 +132,7 @@ export async function markBatchSent(formData: FormData): Promise<void> {
     .set({ status: "sent", sentAt: new Date() })
     .where(and(eq(tissBatches.id, id), eq(tissBatches.companyId, user.companyId), eq(tissBatches.status, "open")))
     .returning({ id: tissBatches.id });
-  if (!sent[0]) return redirect(`${LIST}/${id}`);
+  if (!sent[0]) return redirect(`${LIST}/${id}?err=estado`);
   await logAudit(user, { action: "tiss_batch.sent", targetType: "tiss_batch", targetId: id, detail: `Enviou o lote ${batch.number} à operadora.` });
   revalidatePath(`${LIST}/${id}`);
   revalidatePath(LIST);
@@ -146,7 +146,7 @@ export async function settleBatch(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   if (!id) return;
   const batch = await loadBatch(user, id);
-  if (!batch || (batch.status !== "open" && batch.status !== "sent")) return redirect(`${LIST}/${id}`);
+  if (!batch || (batch.status !== "open" && batch.status !== "sent")) return redirect(`${LIST}/${id}?err=estado`);
 
   // Concilia dentro de uma transação que TRAVA a linha do lote (FOR UPDATE) e
   // relê o estado sob a trava: assim um cancelBatch não solta as guias no meio da
@@ -176,20 +176,27 @@ export async function settleBatch(formData: FormData): Promise<void> {
     await tx.update(tissBatches).set({ status: "settled", settledCents: settledTotal, settledAt: new Date() }).where(and(eq(tissBatches.id, id), eq(tissBatches.companyId, user.companyId)));
     return true;
   });
-  if (!settled) return redirect(`${LIST}/${id}`);
+  if (!settled) return redirect(`${LIST}/${id}?err=estado`);
   await logAudit(user, { action: "tiss_batch.settle", targetType: "tiss_batch", targetId: id, detail: `Conciliou o lote ${batch.number}: pago ${(settledTotal / 100).toFixed(2)}.` });
   revalidatePath(`${LIST}/${id}`);
   revalidatePath(LIST);
   redirect(`${LIST}/${id}`);
 }
 
+// Resultado do cancelamento: chamado pelo ConfirmSubmitButton (cliente,
+// imperativo), que mostra o desfecho REAL. Um lote já conciliado/cancelado, ou uma
+// corrida perdida sob a trava, não podem virar o aviso fixo "Lote cancelado."
+// (§52). Antes a recusa fazia redirect() dentro de uma ação chamada
+// imperativamente — o que lança NEXT_REDIRECT e não dá feedback limpo.
+export type CancelBatchResult = { ok: true } | { ok: false; error: string };
+
 // Cancela o lote e solta as guias (voltam a emitidas, sem lote).
-export async function cancelBatch(formData: FormData): Promise<void> {
+export async function cancelBatch(formData: FormData): Promise<CancelBatchResult> {
   const user = await gate();
   const id = String(formData.get("id") ?? "");
-  if (!id) return;
+  if (!id) return { ok: false, error: "Lote inválido." };
   const batch = await loadBatch(user, id);
-  if (!batch || batch.status === "settled") return redirect(`${LIST}/${id}`);
+  if (!batch || batch.status === "settled") return { ok: false, error: "Este lote não pode ser cancelado (já conciliado ou indisponível). Atualizamos a tela." };
   // Mesma trava do settleBatch: lote conciliado (ou já cancelado) não é desfeito
   // por aqui; settle e cancel serializam na linha do lote, quem chega depois desiste.
   const done = await db.transaction(async (tx) => {
@@ -203,9 +210,10 @@ export async function cancelBatch(formData: FormData): Promise<void> {
     await tx.update(tissBatches).set({ status: "cancelled" }).where(and(eq(tissBatches.id, id), eq(tissBatches.companyId, user.companyId)));
     return true;
   });
-  if (!done) return redirect(`${LIST}/${id}`);
+  if (!done) return { ok: false, error: "O lote mudou de estado antes do cancelamento (ex.: já conciliado ou cancelado). Atualizamos a tela." };
   await logAudit(user, { action: "tiss_batch.cancel", targetType: "tiss_batch", targetId: id, detail: `Cancelou o lote ${batch.number} e soltou as guias.` });
   // Sem redirect: o botão cliente confirma, dá o aviso e atualiza a página no lugar.
   revalidatePath(`${LIST}/${id}`);
   revalidatePath(LIST);
+  return { ok: true };
 }

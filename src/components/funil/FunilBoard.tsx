@@ -135,8 +135,17 @@ export default function FunilBoard({ initial, stages }: { initial: Card[]; stage
       setBusyId(movedId);
       startTransition(async () => {
         try {
-          await reorderPatients(fd);
+          const res = await reorderPatients(fd);
           router.refresh();
+          // O servidor pode recusar (etapa de destino sumiu do funil, contato
+          // apagado/mesclado em outra aba): desfaz a posição otimista e mostra o
+          // motivo, em vez de toastar "movido" sobre algo que não aconteceu (§52).
+          if (res && !res.ok) {
+            setCards(prev);
+            cardsRef.current = prev;
+            toast.error(res.error);
+            return;
+          }
           if (!opts?.silent && moved && fromStage && fromStage !== toStage) {
             toast.toast({
               message: `${moved.name} movido para ${labelOf(toStage)}.`,

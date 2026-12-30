@@ -4,8 +4,10 @@ import { and, asc, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
 import { users, services, serviceProfessionals, availabilityRules, appointments } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { hasCap } from "@/lib/rbac";
 import { saoPauloWallNow } from "@/lib/tz";
 import PageHeader from "@/components/PageHeader";
+import { PlanUpgradeLink } from "@/components/PlanUpgradeLink";
 import { ProfessionalForm, ProfessionalDeactivate } from "@/components/configuracoes/ProfessionalForms";
 import { reactivateProfessional } from "@/lib/actions/professionals";
 import { SubmitButton } from "@/components/ui/SubmitButton";
@@ -20,6 +22,7 @@ export default async function ProfissionaisPage({ searchParams }: { searchParams
   if (!(user.role === "owner" || user.role === "admin")) {
     redirect("/sem-permissao");
   }
+  const canUpgrade = hasCap(user.capabilities, "billing.manage");
 
   const [doctors, serviceList, links, availRows, futureRows] = await Promise.all([
     db
@@ -70,7 +73,9 @@ export default async function ProfissionaisPage({ searchParams }: { searchParams
 
       {err === "limite" ? (
         <div role="alert" data-reactivate-error className="anim-pop card card-pad mb-5 border-danger/40 bg-danger/5 text-sm text-danger">
-          Limite de usuários do plano atingido. Para reativar este profissional, desative outro usuário ativo ou faça upgrade do plano.
+          Limite de usuários do plano atingido. Para reativar este profissional, desative outro usuário ativo ou{" "}
+          <PlanUpgradeLink canUpgrade={canUpgrade} className="link font-semibold text-danger underline">faça upgrade do plano</PlanUpgradeLink>
+          {canUpgrade ? "." : " (peça a quem cuida da assinatura da clínica)."}
         </div>
       ) : null}
 

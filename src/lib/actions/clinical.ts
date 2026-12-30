@@ -44,7 +44,7 @@ async function requireClinicalAuthor(): Promise<CurrentUser> {
 // Carrega o paciente dentro do acesso do usuário (isolamento multi-tenant).
 async function ownedPatient(user: CurrentUser, patientId: string) {
   const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name })
+    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, lgpd: patients.lgpdStatus })
     .from(patients)
     .where(
       and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)),
@@ -79,6 +79,9 @@ export async function addProblem(_prev: ClinicalState, formData: FormData): Prom
 
   const patient = await ownedPatient(user, parsed.data.patientId);
   if (!patient) return { error: "Paciente fora do seu acesso." };
+  // Titular anonimizado (LGPD §12): prontuário em leitura, sem novos registros numa
+  // ficha apagada (a página já esconde a autoria; isto cobre POST direto).
+  if (patient.lgpd === "anonymized") return { error: "Titular anonimizado (LGPD): o prontuário fica em leitura e não aceita novos registros." };
 
   const label = parsed.data.label.trim();
   await db.insert(problems).values({
@@ -190,6 +193,9 @@ export async function addMedication(
 
   const patient = await ownedPatient(user, parsed.data.patientId);
   if (!patient) return { error: "Paciente fora do seu acesso." };
+  // Titular anonimizado (LGPD §12): prontuário em leitura, sem novos registros numa
+  // ficha apagada (a página já esconde a autoria; isto cobre POST direto).
+  if (patient.lgpd === "anonymized") return { error: "Titular anonimizado (LGPD): o prontuário fica em leitura e não aceita novos registros." };
 
   const name = parsed.data.name.trim();
   await db.insert(medications).values({
@@ -288,6 +294,9 @@ export async function updateSafety(_prev: ClinicalState, formData: FormData): Pr
 
   const patient = await ownedPatient(user, parsed.data.patientId);
   if (!patient) return { error: "Paciente fora do seu acesso." };
+  // Titular anonimizado (LGPD §12): prontuário em leitura, sem novos registros numa
+  // ficha apagada (a página já esconde a autoria; isto cobre POST direto).
+  if (patient.lgpd === "anonymized") return { error: "Titular anonimizado (LGPD): o prontuário fica em leitura e não aceita novos registros." };
 
   await db
     .update(patients)

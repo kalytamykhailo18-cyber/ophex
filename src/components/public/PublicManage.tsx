@@ -32,6 +32,8 @@ export default function PublicManage({
   const [reloadKey, setReloadKey] = useState(0);
   const [rescheduledMsg, setRescheduledMsg] = useState<string | null>(null);
   const [rescheduleState, rescheduleAction, reschedulePending] = useActionState(publicReschedule, undefined);
+  const [confirmState, confirmAction] = useActionState(publicConfirm, undefined);
+  const [cancelState, cancelAction, cancelPending] = useActionState(publicCancel, undefined);
 
   // Sucesso de remarcação (§141): sem isto, remarcar com êxito não dava NENHUM
   // retorno ao paciente — o painel ficava aberto com o horário antigo marcado e o
@@ -73,8 +75,20 @@ export default function PublicManage({
         </p>
       ) : null}
 
+      {/* Sucesso da confirmação (§75): sem este aviso, confirmar com êxito só fazia o
+          botão sumir (status vira "Confirmada") — o paciente ficava sem retorno de
+          que funcionou. Agora mostra a confirmação explícita; o card "Situação" acima
+          já reflete "Confirmada" após a revalidação. */}
+      {confirmState?.ok ? (
+        <p className="anim-field rounded-lg bg-success-50 px-3 py-2 text-sm text-success" role="status" data-confirm-ok>
+          {confirmState.ok} O status acima já mostra &quot;Confirmada&quot;.
+        </p>
+      ) : confirmState?.error ? (
+        <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger" role="alert">{confirmState.error}</p>
+      ) : null}
+
       {canConfirm ? (
-        <form action={publicConfirm}>
+        <form action={confirmAction}>
           <input type="hidden" name="token" value={token} />
           <SubmitButton className="btn btn-primary w-full py-3 text-base" pendingLabel="Confirmando...">Confirmar presença</SubmitButton>
         </form>
@@ -122,16 +136,27 @@ export default function PublicManage({
         </>
       ) : null}
 
+      {/* Resultado do cancelamento: sucesso (o status acima já reflete "Cancelada")
+          ou um motivo claro quando não foi possível (link expirado, corrida perdida,
+          status já alterado) — nunca um refresh silencioso. */}
+      {cancelState?.ok ? (
+        <p className="anim-field rounded-lg bg-success-50 px-3 py-2 text-sm text-success" role="status" data-cancel-ok>
+          {cancelState.ok} O status acima já mostra &quot;Cancelada&quot;.
+        </p>
+      ) : cancelState?.error ? (
+        <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger" role="alert">{cancelState.error}</p>
+      ) : null}
+
       {canCancel ? (
         confirmingCancel ? (
           <div className="anim-pop origin-top space-y-2 rounded-lg border border-danger/30 bg-danger-50 p-3">
             <p className="text-sm text-danger">Deseja mesmo cancelar esta consulta?</p>
             <div className="flex gap-2">
-              <form action={publicCancel} className="flex-1">
+              <form action={cancelAction} className="flex-1">
                 <input type="hidden" name="token" value={token} />
                 <SubmitButton className="btn btn-danger w-full" pendingLabel="Cancelando...">Sim, cancelar</SubmitButton>
               </form>
-              <button type="button" onClick={() => setConfirmingCancel(false)} className="btn btn-outline flex-1">Voltar</button>
+              <button type="button" onClick={() => setConfirmingCancel(false)} disabled={cancelPending} className="btn btn-outline flex-1">Voltar</button>
             </div>
           </div>
         ) : (

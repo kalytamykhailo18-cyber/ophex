@@ -1,9 +1,11 @@
 import "server-only";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
   appointments,
+  clinicalDocuments,
   contactEvents,
+  documents,
   encounters,
   examRequests,
   patients,
@@ -13,11 +15,13 @@ import {
   waMessages,
 } from "@/db/schema";
 import { tenantFilter } from "@/lib/guard";
+import { logAudit } from "@/lib/audit";
 import { hasCap } from "@/lib/rbac";
 import { apptStatusLabel } from "@/lib/stages";
 import { examStatusLabel } from "@/lib/exams";
 import { taskStatusLabel, taskTypeLabel } from "@/lib/tasks";
 import { brl } from "@/lib/format";
+import { docKindLabel, docStatusLabel, type DocKind } from "@/lib/clinical-documents";
 import type { CurrentUser } from "@/lib/auth";
 
 export type TimelineCategory =
@@ -28,6 +32,7 @@ export type TimelineCategory =
   | "message"
   | "financial"
   | "clinical"
+  | "document"
   | "task";
 
 export type TimelineItem = {
@@ -67,7 +72,7 @@ export async function buildTimeline(user: CurrentUser, patientId: string): Promi
   // Contact creation (lifecycle anchor) + manual events (notes / stage changes).
   const [created, events] = await Promise.all([
     db
-      .select({ createdAt: patients.createdAt, source: patients.source })
+      .select({ name: patients.name, createdAt: patients.createdAt, source: patients.source })
       .from(patients)
       .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
       .limit(1),
@@ -238,6 +243,92 @@ export async function buildTimeline(user: CurrentUser, patientId: string): Promi
         direction: null,
       });
     }
+
+    // Ler o conteúdo clínico (queixa/diagnóstico do atendimento, indicação e
+    // alteração/criticidade do exame) na linha do tempo é, em si, um acesso a
+    // prontuário e precisa ir para a trilha de auditoria (regra §1 "toda abertura
+    // de prontuário é registrada"), igual à página do prontuário. Só registramos
+    // quando há de fato conteúdo clínico carregado — uma aba sem histórico clínico
+    // não é uma leitura de prontuário. Ação distinta de clinical.record.open para
+    // não poluir a lista de aberturas do prontuário, mas com o mesmo peso de
+    // auditoria. Best-effort: logAudit nunca derruba o fluxo.
+    if (recs.length > 0 || exams.length > 0) {
+      await logAudit(
+        { id: user.id, name: user.name, companyId: user.companyId },
+        {
+          action: "clinical.timeline.view",
+          targetType: "patient",
+          targetId: patientId,
+          targetLabel: created[0]?.name ?? null,
+          detail: "Visualizou o conteúdo clínico na linha do tempo do contato",
+        },
+      );
+    }
+  }
+
+  // Documentos do contato (spec 2 "every ... document ... in one history"): arquivos
+  // enviados (documents) + documentos clínicos emitidos (clinicalDocuments). Gated
+  // por patients.view — o mesmo cap das páginas de documentos do prontuário, para o
+  // que aparece na linha do tempo bater 1:1 com o que o usuário vê lá. Exclui
+  // documentos apagados/substituídos (não poluem o histórico com versões mortas).
+  const showDocuments = hasCap(user.capabilities, "patients.view");
+  if (showDocuments) {
+    const files = await db
+      .select({
+        id: documents.id,
+        fileName: documents.fileName,
+        category: documents.category,
+        note: documents.note,
+        uploadedByName: documents.uploadedByName,
+        createdAt: documents.createdAt,
+      })
+      .from(documents)
+      .where(
+        and(
+          eq(documents.patientId, patientId),
+          tenantFilter(user, documents.companyId, documents.clinicId),
+          isNull(documents.deletedAt),
+          isNull(documents.supersededAt),
+        ),
+      )
+      .orderBy(desc(documents.createdAt));
+    for (const f of files) {
+      items.push({
+        id: `doc-${f.id}`,
+        at: f.createdAt.toISOString(),
+        category: "document",
+        title: "Documento anexado",
+        detail: [f.category, f.fileName, f.note].filter(Boolean).join(" · ") || f.fileName,
+        author: f.uploadedByName,
+        direction: null,
+      });
+    }
+
+    const clinDocs = await db
+      .select({
+        id: clinicalDocuments.id,
+        title: clinicalDocuments.title,
+        kind: clinicalDocuments.kind,
+        status: clinicalDocuments.status,
+        issuedByName: clinicalDocuments.issuedByName,
+        createdAt: clinicalDocuments.createdAt,
+      })
+      .from(clinicalDocuments)
+      .where(and(eq(clinicalDocuments.patientId, patientId), tenantFilter(user, clinicalDocuments.companyId, clinicalDocuments.clinicId)))
+      .orderBy(desc(clinicalDocuments.createdAt));
+    for (const d of clinDocs) {
+      const kindLabel = docKindLabel[d.kind as DocKind] ?? d.kind;
+      const statusLabel = docStatusLabel[d.status] ?? d.status;
+      items.push({
+        id: `cdoc-${d.id}`,
+        at: d.createdAt.toISOString(),
+        category: "document",
+        title: `${kindLabel} emitido`,
+        detail: `${d.title} — ${statusLabel}`,
+        author: d.issuedByName,
+        direction: null,
+      });
+    }
   }
 
   // Tarefas e atividades ligadas ao contato (§5 §4.3). Uma tarefa aparece na sua
@@ -294,6 +385,7 @@ export async function buildTimeline(user: CurrentUser, patientId: string): Promi
   if (showMessages) categories.push("message");
   if (showFinancial) categories.push("financial");
   if (showClinical) categories.push("clinical");
+  if (showDocuments) categories.push("document");
   if (showTasks) categories.push("task");
 
   return { items, categories };

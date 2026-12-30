@@ -112,6 +112,8 @@ export default async function SchedulesPage({ searchParams }: { searchParams: Pr
                       <p className="text-sm font-semibold">{s.label}{!s.enabled && <span className="badge badge-muted ml-2">pausado</span>}</p>
                       <p className="mt-0.5 text-xs text-faint">{freqLabel(s.frequency)} · {formatLabel(s.format)} · {s.recipients.length} destinatário(s)</p>
                       <p className="mt-1 text-xs text-faint">Próxima: {fmtDateTime(s.nextRunAt)} · <span className={`badge ${STATUS_BADGE[s.lastStatus]}`}>{STATUS_LABEL[s.lastStatus]}</span></p>
+                      {s.lastRunAt && <p className="mt-0.5 text-[11px] text-faint">Última execução: {fmtDateTime(s.lastRunAt)}</p>}
+                      {s.lastError && <p className={`mt-1 text-[11px] ${s.lastStatus === "failed" ? "text-danger" : "text-warn"}`}>{s.lastError}</p>}
                       {s.requiresApproval && s.approvedByName && <p className="mt-1 text-[11px] text-warn">Dado sensível por e-mail externo aprovado por {s.approvedByName}.</p>}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">

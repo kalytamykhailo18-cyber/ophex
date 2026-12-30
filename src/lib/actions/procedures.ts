@@ -24,7 +24,7 @@ async function requireDoctor(): Promise<CurrentUser> {
 
 async function ownedPatient(user: CurrentUser, patientId: string) {
   const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, consentStatus: patients.consentStatus })
+    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, consentStatus: patients.consentStatus, lgpd: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
@@ -54,6 +54,9 @@ export async function recordProcedure(formData: FormData): Promise<void> {
 
   const patient = await ownedPatient(user, patientId);
   if (!patient) throw new Error("Paciente fora do seu acesso.");
+  // Titular anonimizado (LGPD §12): prontuário em leitura; não registra procedimento
+  // numa ficha apagada. Cobre POST direto (a página já esconde a autoria).
+  if (patient.lgpd === "anonymized") redirect(`/pacientes/${patient.id}/prontuario?err=anonimizado`);
 
   // Nome e exigência de consentimento vêm do catálogo quando há serviço.
   let name = freeName;
@@ -228,14 +231,6 @@ export async function removeProcedureMaterial(formData: FormData): Promise<void>
   // cliques simultâneos no mesmo material liam a linha, ambos somavam a quantidade de
   // volta (estorno em dobro, saldo inflado por consumo que ocorreu uma única vez) e
   // ambos inseriam a movimentação de estorno.
-  const deleted = await db
-    .delete(procedureMaterials)
-    .where(and(eq(procedureMaterials.id, mat.id), tenantFilter(user, procedureMaterials.companyId, procedureMaterials.clinicId)))
-    .returning({ id: procedureMaterials.id });
-  if (!deleted[0]) {
-    revalidateProc(proc.patientId, proc.id);
-    return;
-  }
   // Devolve ao estoque EXATAMENTE o que foi baixado. consumedQty guarda as unidades
   // que de fato saíram: igual a quantity num consumo normal, PARCIAL numa falta (ex.:
   // pediu 10, havia 3 → baixou 3). Antes o estorno era gated por !shortfall e devolvia
@@ -245,27 +240,46 @@ export async function removeProcedureMaterial(formData: FormData): Promise<void>
   // null, antes desta coluna) caem no comportamento anterior: normal devolve quantity,
   // falta devolve 0 — sem regressão para dados já gravados.
   const restoreQty = mat.consumedQty != null ? mat.consumedQty : mat.shortfall ? 0 : mat.quantity;
-  if (mat.stockItemId && restoreQty > 0) {
-    const upd = await db
-      .update(stockItems)
-      .set({ quantity: sql`${stockItems.quantity} + ${restoreQty}` })
-      .where(eq(stockItems.id, mat.stockItemId))
-      .returning({ quantity: stockItems.quantity, clinicId: stockItems.clinicId, name: stockItems.name });
-    const after = upd[0];
-    if (after) {
-      await db.insert(stockMovements).values({
-        companyId: user.companyId,
-        clinicId: after.clinicId,
-        stockItemId: mat.stockItemId,
-        kind: "in",
-        delta: restoreQty,
-        resultingLevel: after.quantity,
-        reason: `Estorno de material de procedimento (${after.name} x${restoreQty})`,
-        actorId: user.id,
-        actorName: user.name,
-      });
+  // Claim + estorno do saldo + linha do livro na MESMA transação (como todos os
+  // outros caminhos que mexem no estoque: createStockItem, recordStockMovement e o
+  // próprio consumo acima). Eram três statements soltos em autocommit: se o INSERT
+  // do movimento falhasse depois do UPDATE do saldo, a quantidade refletia o estorno
+  // mas o livro perdia a linha para sempre — quebrando a reconciliação saldo⟺livro
+  // (soma dos deltas / cadeia de resultingLevel) que o módulo mantém em lockstep; e
+  // se o estorno falhasse depois do DELETE, o material sumia sem o crédito voltar ao
+  // estoque. O claim por DELETE ... RETURNING segue garantindo estorno único sob
+  // duplo-clique (o 2º encontra 0 linhas e não credita de novo). resultingLevel vem
+  // do RETURNING do incremento atômico, então é o saldo exato após ESTE delta.
+  const claimed = await db.transaction(async (tx) => {
+    const deleted = await tx
+      .delete(procedureMaterials)
+      .where(and(eq(procedureMaterials.id, mat.id), tenantFilter(user, procedureMaterials.companyId, procedureMaterials.clinicId)))
+      .returning({ id: procedureMaterials.id });
+    if (!deleted[0]) return false;
+    if (mat.stockItemId && restoreQty > 0) {
+      const upd = await tx
+        .update(stockItems)
+        .set({ quantity: sql`${stockItems.quantity} + ${restoreQty}` })
+        .where(eq(stockItems.id, mat.stockItemId))
+        .returning({ quantity: stockItems.quantity, clinicId: stockItems.clinicId, name: stockItems.name });
+      const after = upd[0];
+      if (after) {
+        await tx.insert(stockMovements).values({
+          companyId: user.companyId,
+          clinicId: after.clinicId,
+          stockItemId: mat.stockItemId,
+          kind: "in",
+          delta: restoreQty,
+          resultingLevel: after.quantity,
+          reason: `Estorno de material de procedimento (${after.name} x${restoreQty})`,
+          actorId: user.id,
+          actorName: user.name,
+        });
+      }
     }
-  }
+    return true;
+  });
+  void claimed;
   revalidateProc(proc.patientId, proc.id);
 }
 

@@ -23,6 +23,7 @@ import PageHeader from "@/components/PageHeader";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import ConfirmReasonButton from "@/components/ui/ConfirmReasonButton";
 import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import DisputeWonForm from "@/components/financeiro/DisputeWonForm";
 import { IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Cobrança" };
@@ -286,13 +287,7 @@ export default async function ChargeDetailPage({ params }: { params: Promise<{ i
               isManagement ? (
                 <div className="space-y-3">
                   <p className="text-sm text-muted">Quando o provedor encerrar a disputa, registre o desfecho para reconciliar o valor.</p>
-                  <form action={resolveDispute} className="space-y-2">
-                    <input type="hidden" name="id" value={c.id} />
-                    <input type="hidden" name="outcome" value="won" />
-                    <label htmlFor="dispute-won-reason" className="label">Disputa ganha (valor mantido)</label>
-                    <input id="dispute-won-reason" name="reason" type="text" placeholder="Observação do provedor (opcional)" className="input" />
-                    <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Reconciliando...">Marcar como ganha</SubmitButton>
-                  </form>
+                  <DisputeWonForm id={c.id} />
                   <div className="border-t border-line pt-3">
                     <ConfirmReasonButton
                       action={resolveDispute}

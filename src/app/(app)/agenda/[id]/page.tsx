@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { appointments, patients, clinics, users, rooms, payments, services, tissGuides } from "@/db/schema";
 import type { ApptStatus } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { hasCap } from "@/lib/rbac";
 import { apptStatusLabel, apptStatusBadge } from "@/lib/stages";
 import { brl, formatPhone, paymentStatusLabel } from "@/lib/format";
 import { waLink, confirmationMessage, reactivationMessage } from "@/lib/whatsapp";
@@ -69,12 +70,12 @@ export default async function AppointmentDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ rdate?: string; cfErr?: string; cfOk?: string }>;
+  searchParams: Promise<{ rdate?: string; cfErr?: string; cfOk?: string; err?: string }>;
 }) {
   const user = await requireUser();
   await requireCap(user, "agenda.view");
   const { id } = await params;
-  const { rdate, cfErr, cfOk } = await searchParams;
+  const { rdate, cfErr, cfOk, err } = await searchParams;
 
   const rows = await db
     .select({
@@ -94,6 +95,7 @@ export default async function AppointmentDetailPage({
       doctorId: appointments.doctorId,
       roomId: appointments.roomId,
       clinicId: appointments.clinicId,
+      seriesId: appointments.seriesId,
       patientId: patients.id,
       patientName: patients.name,
       patientPhone: patients.phone,
@@ -143,6 +145,13 @@ export default async function AppointmentDetailPage({
   const actsAll: Act[] = canCancel ? [...acts, { status: "canceled", label: "Cancelar consulta", danger: true }] : acts;
   const apptTimeLabel = `${a.startsAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} às ${hhmm(a.startsAt)}`;
   const canReschedule = a.status !== "canceled" && a.status !== "done" && !!a.doctorId;
+  // A guia TISS é faturamento ao convênio (finance.view). O detalhe da consulta
+  // abre com agenda.view, então o médico (agenda.view SEM finance.view) via o
+  // seletor particular/convênio (que é agenda.view) mas também via "Gerar guia
+  // TISS"/"Abrir guia" — controles que caíam em 403/sem-permissao (generateTissGuide
+  // e a página /financeiro/guias exigem finance.view). Esconde o sub-bloco de guia
+  // de quem não tem finance.view (§32/§36 visibilidade casa com o enforcement).
+  const canFinance = hasCap(user.capabilities, "finance.view");
 
   // Linked charges (spec 7.2). Real rows only — no fabricated payment state.
   const charges = await db
@@ -174,6 +183,19 @@ export default async function AppointmentDetailPage({
   // clínica definiu ao menos um campo para agendamentos.
   const apptFieldDefs = await listFieldDefs(user, { activeOnly: true, entity: "appointment" });
 
+  // §4 (série recorrente) — quando a consulta faz parte de uma série, mostramos
+  // as outras ocorrências para que confirmar/cancelar UMA não pareça afetar todas:
+  // quem olha o detalhe vê que é recorrente e consegue abrir as demais. Cada
+  // ocorrência é gerida individualmente (não há cancelamento em massa da série).
+  const seriesSiblings = a.seriesId
+    ? await db
+        .select({ id: appointments.id, startsAt: appointments.startsAt, status: appointments.status })
+        .from(appointments)
+        .where(and(eq(appointments.seriesId, a.seriesId), tenantFilter(user, appointments.companyId, appointments.clinicId)))
+        .orderBy(asc(appointments.startsAt))
+    : [];
+  const seriesIndex = seriesSiblings.findIndex((s) => s.id === a.id);
+
   return (
     <div className="stagger">
       <PageHeader
@@ -190,6 +212,28 @@ export default async function AppointmentDetailPage({
 
       {a.status === "canceled" && a.canceledReason ? (
         <p className="anim-field mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">Cancelada: {a.canceledReason}</p>
+      ) : null}
+
+      {seriesSiblings.length > 1 ? (
+        <div className="anim-field mb-4 rounded-lg border border-brand/30 bg-brand-50 px-3 py-2.5 text-sm" data-series-banner>
+          <p className="font-medium text-ink">
+            Consulta recorrente{seriesIndex >= 0 ? ` — ${seriesIndex + 1}ª de ${seriesSiblings.length}` : ` — série de ${seriesSiblings.length}`}
+          </p>
+          <p className="mt-0.5 text-xs text-muted">Cada data é tratada separadamente: confirmar ou cancelar esta não altera as outras.</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {seriesSiblings.map((s) => {
+              const label = `${s.startsAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} ${hhmm(s.startsAt)}`;
+              // Ocorrências já encerradas (cancelada/falta/concluída) ficam visualmente
+              // distintas das futuras, para a série mostrar de relance o que já passou.
+              const spent = s.status === "canceled" || s.status === "no_show" || s.status === "done";
+              return s.id === a.id ? (
+                <span key={s.id} className="rounded-md bg-brand px-2 py-0.5 text-xs font-medium text-white" title="Esta consulta">{label}</span>
+              ) : (
+                <Link key={s.id} href={`/agenda/${s.id}`} className={`rounded-md border border-line px-2 py-0.5 text-xs font-medium transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${spent ? "bg-surface-2 text-muted line-through decoration-muted/50" : "bg-surface text-ink"}`} title={`Abrir ${label} — ${apptStatusLabel[s.status]}`}>{label}</Link>
+              );
+            })}
+          </div>
+        </div>
       ) : null}
 
       {a.patientNotes ? (
@@ -261,8 +305,15 @@ export default async function AppointmentDetailPage({
               <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Salvar faturamento</SubmitButton>
             </ToastForm>
 
-            {/* Guia TISS do convênio (Fase 7 §2.3) */}
+            {/* Guia TISS do convênio (Fase 7 §2.3). Só para finance.view: gerar/abrir
+                guia exige finance.view, que o médico não tem. */}
+            {canFinance ? (
             <div className="mt-4 border-t border-line pt-4" data-appt-guide>
+              {err === "particular" ? (
+                <p className="anim-field mb-2 rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-xs text-warn" data-appt-guide-error>
+                  A guia TISS é apenas para consultas de convênio. Esta consulta está como particular, então nenhuma guia foi gerada.
+                </p>
+              ) : null}
               {a.payerType !== "insurance" ? (
                 <p className="text-xs text-muted">A guia TISS fica disponível quando a consulta é marcada como convênio.</p>
               ) : guide ? (
@@ -280,6 +331,7 @@ export default async function AppointmentDetailPage({
                 </form>
               )}
             </div>
+            ) : null}
           </div>
 
           {/* Administrative note */}

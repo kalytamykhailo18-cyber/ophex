@@ -25,7 +25,11 @@ export default function ConfirmSubmitButton({
   successMessage,
   danger = true,
 }: {
-  action: (formData: FormData) => Promise<void>;
+  // Em geral a action é revalidate-only (Promise<void>) e o sucesso é o próprio
+  // fim. Mas quando ela pode recusar silenciosamente (corrida perdida, estado já
+  // mudado), devolve um resultado discriminado e a UI mostra o desfecho REAL em
+  // vez do aviso fixo de sucesso (§52). Ex.: expirar uma reserva já paga.
+  action: (formData: FormData) => Promise<void | { ok: boolean; error?: string }>;
   fields: Record<string, string>;
   triggerLabel: ReactNode;
   triggerClassName?: string;
@@ -48,8 +52,14 @@ export default function ConfirmSubmitButton({
     const fd = new FormData();
     for (const [k, v] of Object.entries(fields)) fd.set(k, v);
     start(async () => {
-      await action(fd);
+      const res = await action(fd);
       router.refresh();
+      // Sem falso sucesso: numa recusa (ok: false) mostra o motivo real e mantém
+      // o diálogo aberto para nova tentativa; o aviso fixo só vale no sucesso.
+      if (res && res.ok === false) {
+        toast.error(res.error ?? "Não foi possível concluir a ação.");
+        return;
+      }
       setOpen(false);
       toast.success(successMessage);
     });

@@ -5,12 +5,13 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { companies, clinics, users, services, availabilityRules } from "@/db/schema";
+import { companies, clinics, users, services, availabilityRules, clinicalTemplates } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { hashPassword } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
 import { seatCheck, underSeatCap } from "@/lib/entitlements";
-import { isSpecialty, specialtyByKey, TOTAL_ONBOARDING_STEPS } from "@/lib/onboarding";
+import { grantableCapabilities, defaultCapabilitiesFor } from "@/lib/rbac";
+import { isSpecialty, specialtyByKey, TOTAL_ONBOARDING_STEPS, starterTemplateForSpecialty } from "@/lib/onboarding";
 
 export type OnbState = { error?: string; ok?: boolean } | undefined;
 
@@ -100,6 +101,18 @@ export async function addUserStep(_prev: OnbState, formData: FormData): Promise<
     role: formData.get("role"),
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
+
+  // Teto do papel-base (mesmo de roles.ts createUser, INC1474): requireOnboarder
+  // libera por settings.view — a MESMA porta de roles.ts —, então um papel
+  // personalizado enxuto (só {settings.view}) atribuído a alguém também alcança
+  // este caminho. Sem o teto, essa pessoa criava aqui uma conta base "admin" com
+  // senha conhecida e escalava privilégio. O dono tem todas, concede qualquer base.
+  {
+    const grantable = new Set(grantableCapabilities(user));
+    if (!defaultCapabilitiesFor(parsed.data.role).every((c) => grantable.has(c))) {
+      return { error: "Você não pode atribuir um papel com permissões que você mesmo não possui." };
+    }
+  }
 
   // Limite de assentos do plano, igual ao roles.ts createUser (Fase 7 §6.2): sem
   // esta checagem, o onboarding era um caminho de criação de usuário SEM teto — uma
@@ -328,6 +341,28 @@ export async function finishOnboarding(_formData?: FormData): Promise<void> {
         priceCents: s.priceCents,
       })),
     );
+  }
+
+  // Modelo de prontuário inicial (§11 "record layouts starter"): aplica um modelo
+  // de anamnese/evolução geral SÓ se a empresa ainda não tem nenhum modelo clínico
+  // (idempotente — reconcluir ou um modelo já criado pelo usuário não duplica), para
+  // o médico não abrir o atendimento com uma folha em branco. Marcado como padrão.
+  const tplCount = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(clinicalTemplates)
+    .where(eq(clinicalTemplates.companyId, user.companyId));
+  if (Number(tplCount[0]?.n ?? 0) === 0) {
+    const starter = starterTemplateForSpecialty(claimed[0].specialty);
+    await db.insert(clinicalTemplates).values({
+      companyId: user.companyId,
+      name: starter.name,
+      kind: "encounter",
+      specialty: claimed[0].specialty || null,
+      sections: starter.sections,
+      vitals: starter.vitals,
+      isDefault: true,
+      createdBy: user.id,
+    });
   }
 
   await logAudit(user, {

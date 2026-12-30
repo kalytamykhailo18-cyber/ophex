@@ -53,7 +53,7 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
     );
   }
 
-  const { rows, total, won, lost, bySource, lostByReason, byCustomField } = await conversionFunnel(user, {
+  const { rows, total, won, lost, bySource, byCampaign, lostByReason, byCustomField } = await conversionFunnel(user, {
     pipelineId: selected.id,
     isDefault: !!selected.isDefault,
     start,
@@ -297,6 +297,32 @@ export default async function ComercialReportPage({ searchParams }: { searchPara
           </table>
         )}
       </div>
+
+      {/* Leads por campanha (spec 2 "campaign") — só quando há campanhas rastreadas */}
+      {byCampaign.length > 0 && (
+        <div className="card mt-4 p-5">
+          <h2 className="text-sm font-medium">Leads por campanha</h2>
+          <p className="mt-1 text-xs text-faint">Contatos cujo link de origem trouxe uma campanha (utm_campaign).</p>
+          <table className="mt-3 w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs text-faint">
+                <th className="pb-1 font-medium">Campanha</th>
+                <th className="pb-1 text-right font-medium">Contatos</th>
+                <th className="pb-1 text-right font-medium">Participação</th>
+              </tr>
+            </thead>
+            <tbody className="stagger">
+              {byCampaign.map(([camp, n]) => (
+                <tr key={camp} className="border-t border-line">
+                  <td className="py-1.5">{camp}</td>
+                  <td className="py-1.5 text-right tabular-nums">{n}</td>
+                  <td className="py-1.5 text-right tabular-nums text-muted">{pct(n, total)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <Link href="/pacientes" className="mt-4 inline-flex items-center gap-1 text-sm link">
         Ver a lista completa de contatos <IconArrowRight className="h-4 w-4" />

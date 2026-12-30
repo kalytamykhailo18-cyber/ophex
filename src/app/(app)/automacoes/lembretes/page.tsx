@@ -169,7 +169,15 @@ function RuleEditor({ rule }: { rule: Rule }) {
             <input type="checkbox" name="oneTapConfirm" defaultChecked={rule.oneTapConfirm} /> Confirmar/cancelar com um toque
           </label>
         )}
+        {rule.type === "appointment" && (
+          <label className="flex items-center gap-2 text-sm" title="Envia um aviso interno ao profissional da consulta, no mesmo horário do lembrete.">
+            <input type="checkbox" name="notifyStaff" defaultChecked={rule.notifyStaff} /> Avisar também o profissional
+          </label>
+        )}
       </div>
+      {rule.type === "appointment" && (
+        <p className="text-xs text-faint">O aviso ao profissional chega pela central de notificações (não consome WhatsApp) e respeita a preferência de cada profissional em Conta &gt; Notificações.</p>
+      )}
       <label className="block text-sm">
         <span className="mb-1 block text-muted">Mensagem</span>
         <textarea name="template" rows={2} defaultValue={rule.template} className="input w-full text-sm" />

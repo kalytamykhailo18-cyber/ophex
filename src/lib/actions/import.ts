@@ -8,6 +8,7 @@ import { hashPassword } from "@/lib/auth";
 import { seatCheck, underSeatCap } from "@/lib/entitlements";
 import { logAudit } from "@/lib/audit";
 import { importSpec, type ImportType } from "@/lib/import-spec";
+import { defaultIntakeStageKey } from "@/lib/pipelines-server";
 import { isValidCPF } from "@/lib/client-validators";
 import { parseAmountCents } from "@/lib/format";
 
@@ -118,6 +119,13 @@ export async function runImport(input: ImportInput): Promise<ImportResult> {
     const seenDoc = new Set(existing.map((e) => digits(e.document ?? "")).filter(Boolean));
     const seenName = new Set(existing.map((e) => e.name.trim().toLowerCase()));
 
+    // Etapa de entrada REAL do funil padrão, resolvida UMA vez (não por linha): os
+    // contatos importados nascem na primeira etapa aberta ativa, não na chave fixa
+    // "lead". Se o dono arquivou a etapa "lead", importar com "lead" cru deixaria
+    // cada contato numa etapa arquivada, órfão do quadro — mesmo furo que o cadastro
+    // manual (createPatient) e resolvido do mesmo jeito.
+    const intakeStage = await defaultIntakeStageKey(companyId);
+
     for (let i = 0; i < rows.length; i++) {
       const line = i + 2; // +1 cabeçalho, +1 base-1
       const name = cell(rows[i], input.mapping, "name");
@@ -160,7 +168,7 @@ export async function runImport(input: ImportInput): Promise<ImportResult> {
           document: document || null,
           birthDate: birth,
           notes: cell(rows[i], input.mapping, "notes") || null,
-          stage: "lead",
+          stage: intakeStage,
           source: "importação",
         });
         imported++;

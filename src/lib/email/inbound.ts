@@ -3,6 +3,7 @@ import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { integrations, waConversations, waMessages, patients, clinics } from "@/db/schema";
 import { resolveInboundAssignment } from "@/lib/assignment-server";
+import { emitNotification, notifyNewInboundMessage } from "@/lib/notify";
 import { withContactLock, type ContactTx } from "@/lib/inbox/contact-lock";
 
 // Fase 7 §1.2 — E-mail (Gmail) no mesmo inbox. A conta Google da clínica recebe;
@@ -116,7 +117,7 @@ export async function handleEmailPayload(conn: EmailConnection, payload: EmailPa
           .update(waConversations)
           .set({ lastMessageAt: now, unread: true, status: "open", snoozedUntil: null })
           .where(eq(waConversations.id, existing[0].id));
-        return { conversationId: existing[0].id, isNew: false, newLeadId: null as string | null };
+        return { conversationId: existing[0].id, isNew: false, newLeadId: null as string | null, assigneeId: null as string | null, contactName: existing[0].contactName };
       }
       // Casa com um paciente existente pelo e-mail (§1.3) ou cria um lead.
       const pat = await matchPatientByEmail(conn.companyId, from, tx);
@@ -131,7 +132,7 @@ export async function handleEmailPayload(conn: EmailConnection, payload: EmailPa
         patientId = created.id;
         newLeadId = created.id;
       }
-      const routed = await resolveInboundAssignment(conn.companyId, clinicInfo, { businessTeamId: null, afterTeamId: null });
+      const routed = await resolveInboundAssignment(conn.companyId, clinicInfo, { businessTeamId: null, afterTeamId: null }, tx);
       const [conv] = await tx
         .insert(waConversations)
         .values({
@@ -149,9 +150,25 @@ export async function handleEmailPayload(conn: EmailConnection, payload: EmailPa
           unread: true,
         })
         .returning({ id: waConversations.id });
-      return { conversationId: conv.id, isNew: true, newLeadId };
+      return { conversationId: conv.id, isNew: true, newLeadId, assigneeId: routed.assigneeId, contactName };
     });
     const conversationId = resolved.conversationId;
+
+    // §13 assignments/new messages: avisa o responsável de uma conversa NOVA
+    // auto-atribuída pela distribuição (paridade com WhatsApp/Instagram/manual).
+    if (resolved.isNew && resolved.assigneeId) {
+      await emitNotification({
+        userId: resolved.assigneeId,
+        companyId: conn.companyId,
+        event: "new_conversation",
+        title: "Nova conversa atribuída a você",
+        body: resolved.contactName,
+        href: `/mensagens?c=${conversationId}`,
+        entityType: "conversation",
+        entityId: conversationId,
+        dedupeKey: `new_conversation:${conversationId}:${resolved.assigneeId}`,
+      });
+    }
     // Fase 7 §1.5: um lead novo vindo de e-mail é uma conversão Lead (CAPI).
     // Fora do lock (efeito externo); só quando o lead nasceu agora.
     if (resolved.newLeadId) {
@@ -185,6 +202,12 @@ export async function handleEmailPayload(conn: EmailConnection, payload: EmailPa
       .returning({ id: waMessages.id });
     if (inserted.length === 0) continue;
     messages++;
+
+    // §13 "new messages": avisa o responsável de uma mensagem nova numa conversa
+    // JÁ existente (a nova já pingou em "new_conversation"). Dedupe por mensagem.
+    if (!resolved.isNew) {
+      await notifyNewInboundMessage({ companyId: conn.companyId, conversationId, messageId: inserted[0].id, contactName: resolved.contactName });
+    }
   }
 
   return { messages };

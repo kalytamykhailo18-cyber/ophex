@@ -58,6 +58,8 @@ export const TOOL_CATALOG: ToolDef[] = [
   { key: "create_task", label: "Criar tarefa", desc: "Abrir uma tarefa para a equipe humana.", risk: "safe", minPlan: "essencial" },
   { key: "handoff_human", label: "Passar para um humano", desc: "Transferir a conversa para a equipe.", risk: "safe", minPlan: "essencial" },
   { key: "generate_payment_link", label: "Gerar link de pagamento", desc: "Enviar uma cobrança (PIX/boleto/link) ao paciente.", risk: "money", minPlan: "profissional" },
+  { key: "check_payment_status", label: "Consultar status de pagamento", desc: "Ver se a cobrança do paciente foi paga (só leitura; nunca confirma por texto).", risk: "safe", minPlan: "profissional" },
+  { key: "lookup_service_info", label: "Consultar serviços e valores", desc: "Responder preço, duração e regras de um serviço, a partir do catálogo da clínica (só leitura).", risk: "safe", minPlan: "essencial" },
   { key: "cancel_appointment", label: "Cancelar consulta", desc: "Cancelar uma consulta marcada.", risk: "destructive", minPlan: "profissional" },
   { key: "refund_payment", label: "Estornar pagamento", desc: "Devolver um valor já pago.", risk: "destructive", minPlan: "premium" },
 ];

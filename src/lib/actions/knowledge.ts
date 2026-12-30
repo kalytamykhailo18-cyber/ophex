@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -51,6 +51,51 @@ async function loadSource(user: CurrentUser, id: string) {
   return rows[0] ?? null;
 }
 
+// Modelo de snapshot imutável (§1.7): o conhecimento EFETIVO (nota + fontes ready+
+// enabled) é CONGELADO no snapshot do agente ao publicar — é o snapshot que o runtime
+// usa ao vivo, não a base em tempo real. Indexar/editar/substituir/ligar-desligar/
+// remover uma fonte, ou (des)atribuir/reescopar uma coleção, muda o que uma PRÓXIMA
+// publicação levaria, mas o agente publicado segue respondendo com o snapshot antigo.
+// Sem sinalizar, a tela do agente mostrava "Sem alterações pendentes" (verde) enquanto
+// a base já divergia do que o agente responde — o gestor não tinha como saber que
+// precisa republicar para a mudança da base valer ao vivo (mesma classe silenciosa de
+// §2/§79). Acendemos o selo "Alterações não publicadas" já existente (o sinal canônico
+// deste modelo) nos agentes publicados afetados, sem telas novas nem mexer no runtime.
+// Só publicados (publishedVersion>0, não arquivados) e só quando ainda limpos, para não
+// reescrever updatedAt à toa; um rascunho já sujo permanece sinalizado. É só um flag
+// derivado de housekeeping (a ação do gestor na base já é auditada), então não audita.
+async function flagAllCompanyAgentsStale(companyId: string) {
+  await db
+    .update(aiAgents)
+    .set({ hasUnpublishedChanges: true, updatedAt: new Date() })
+    .where(and(eq(aiAgents.companyId, companyId), gt(aiAgents.publishedVersion, 0), isNull(aiAgents.archivedAt), eq(aiAgents.hasUnpublishedChanges, false)));
+}
+async function flagOneAgentStale(companyId: string, agentId: string) {
+  if (!agentId) return;
+  await db
+    .update(aiAgents)
+    .set({ hasUnpublishedChanges: true, updatedAt: new Date() })
+    .where(and(eq(aiAgents.id, agentId), eq(aiAgents.companyId, companyId), gt(aiAgents.publishedVersion, 0), isNull(aiAgents.archivedAt), eq(aiAgents.hasUnpublishedChanges, false)));
+}
+// Marca os agentes que consomem esta coleção: scope "tenant" = toda a empresa; scope
+// "agents" = só os atribuídos. Lê o scope atual da coleção (pertencente ao tenant).
+async function flagStaleByCollection(companyId: string, collectionId: string) {
+  if (!collectionId) return;
+  const [col] = await db.select({ scope: knowledgeCollections.scope }).from(knowledgeCollections).where(and(eq(knowledgeCollections.id, collectionId), eq(knowledgeCollections.companyId, companyId))).limit(1);
+  if (!col) return;
+  if (col.scope === "tenant") {
+    await flagAllCompanyAgentsStale(companyId);
+    return;
+  }
+  const links = await db.select({ agentId: knowledgeCollectionAgents.agentId }).from(knowledgeCollectionAgents).where(eq(knowledgeCollectionAgents.collectionId, collectionId));
+  const ids = links.map((l) => l.agentId);
+  if (ids.length === 0) return;
+  await db
+    .update(aiAgents)
+    .set({ hasUnpublishedChanges: true, updatedAt: new Date() })
+    .where(and(inArray(aiAgents.id, ids), gt(aiAgents.publishedVersion, 0), isNull(aiAgents.archivedAt), eq(aiAgents.hasUnpublishedChanges, false)));
+}
+
 // ---- coleções --------------------------------------------------------------
 export async function createCollection(formData: FormData): Promise<void> {
   const user = await requireUser();
@@ -74,6 +119,11 @@ export async function updateCollection(formData: FormData): Promise<void> {
   const description = String(formData.get("description") ?? "").trim();
   const scope = String(formData.get("scope") ?? c.scope) === "tenant" ? "tenant" : "agents";
   await db.update(knowledgeCollections).set({ name, description, scope, updatedAt: new Date() }).where(eq(knowledgeCollections.id, id));
+  // Trocar o scope muda QUAIS agentes consomem a coleção. tenant->agents: os não
+  // atribuídos deixam de consultá-la mas o snapshot deles ainda a embute (divergência);
+  // agents->tenant: todos passam a consultá-la. A união das duas direções é "todos os
+  // agentes da empresa", então sinalizamos todos quando o scope mudou de fato.
+  if (scope !== c.scope) await flagAllCompanyAgentsStale(user.companyId);
   revalidateKb(id);
 }
 
@@ -83,6 +133,9 @@ export async function deleteCollection(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const c = await loadCollection(user, id);
   if (!c) return;
+  // Sinaliza ANTES de apagar (os vínculos somem com a coleção): os agentes que a
+  // consumiam têm o conteúdo dela embutido no snapshot ao vivo e precisam republicar.
+  await flagStaleByCollection(user.companyId, id);
   await db.delete(knowledgeCollections).where(eq(knowledgeCollections.id, id));
   await logAudit(actor(user), { action: "kb_collection.delete", targetType: "kb_collection", targetId: id, targetLabel: c.name, detail: `Excluiu a coleção "${c.name}"` });
   redirect("/ia/conhecimento");
@@ -253,6 +306,9 @@ export async function indexSource(formData: FormData): Promise<void> {
     return;
   }
   await logAudit(actor(user), { action: "kb_source.index", targetType: "kb_source", targetId: s.id, targetLabel: s.title, detail: `Indexou a fonte "${s.title}"` });
+  // A fonte entrou no conjunto efetivo (ready): os agentes que consomem a coleção
+  // divergem do snapshot ao vivo até republicarem.
+  await flagStaleByCollection(user.companyId, s.collectionId);
   revalidateKb(s.collectionId);
 }
 
@@ -290,6 +346,9 @@ export async function editSource(formData: FormData): Promise<void> {
   // revisão do gestor (o gate de indexSource já estaria satisfeito). Se não houver
   // dado sensível, o gate nem se aplica; resetar é inócuo.
   await db.update(knowledgeSources).set({ title, content, status: "outdated", sensitiveFlagged: scan.flagged, sensitiveConfirmed: false, updatedAt: new Date() }).where(eq(knowledgeSources.id, s.id));
+  // Se estava ready+enabled, ela ESTAVA no snapshot ao vivo e agora saiu do conjunto
+  // efetivo (virou outdated): os agentes divergem até reindexar E republicar.
+  if (s.status === "ready" && s.enabled) await flagStaleByCollection(user.companyId, s.collectionId);
   // Editar o conteúdo muda o que o agente responde ao paciente: registra na
   // auditoria como as irmãs (substituir/remover), senão a tela de Auditoria
   // perderia justamente a alteração do texto de uma fonte.
@@ -322,6 +381,9 @@ export async function replaceSource(formData: FormData): Promise<void> {
     .where(eq(knowledgeSources.id, s.id))
     .returning({ version: knowledgeSources.version });
   await logAudit(actor(user), { action: "kb_source.replace", targetType: "kb_source", targetId: s.id, targetLabel: s.title, detail: `Substituiu o conteúdo de "${s.title}" (v${bumped?.version ?? s.version + 1})` });
+  // Se estava ready+enabled, saiu do conjunto efetivo (virou processing): sinaliza os
+  // agentes para republicarem depois de reindexar.
+  if (s.status === "ready" && s.enabled) await flagStaleByCollection(user.companyId, s.collectionId);
   revalidateKb(s.collectionId);
 }
 
@@ -353,6 +415,9 @@ export async function toggleSourceEnabled(formData: FormData): Promise<void> {
       targetLabel: s.title,
       detail: next ? `Reativou a fonte "${s.title}" (o agente volta a usá-la).` : `Desativou a fonte "${s.title}" (o agente para de usá-la).`,
     });
+    // Só uma fonte ready entra/sai do conjunto efetivo ao ligar/desligar; nesse caso o
+    // snapshot ao vivo diverge até republicar. (Fonte não-ready já está fora; sem flag.)
+    if (s.status === "ready") await flagStaleByCollection(user.companyId, s.collectionId);
   }
   revalidateKb(s.collectionId);
 }
@@ -368,6 +433,9 @@ export async function deleteSource(formData: FormData): Promise<void> {
   const removed = await db.delete(knowledgeSources).where(eq(knowledgeSources.id, s.id)).returning({ id: knowledgeSources.id });
   if (!removed[0]) { revalidateKb(s.collectionId); return; }
   await logAudit(actor(user), { action: "kb_source.delete", targetType: "kb_source", targetId: s.id, targetLabel: s.title, detail: `Removeu a fonte "${s.title}"` });
+  // Se estava ready+enabled, estava no snapshot ao vivo; removê-la faz os agentes
+  // divergirem até republicar.
+  if (s.status === "ready" && s.enabled) await flagStaleByCollection(user.companyId, s.collectionId);
   revalidateKb(s.collectionId);
 }
 
@@ -389,6 +457,9 @@ export async function assignCollectionAgent(formData: FormData): Promise<void> {
   const linked = await db.insert(knowledgeCollectionAgents).values({ collectionId, agentId }).onConflictDoNothing().returning({ collectionId: knowledgeCollectionAgents.collectionId });
   if (linked[0]) {
     await logAudit(actor(user), { action: "kb_collection.assign", targetType: "kb_collection", targetId: collectionId, targetLabel: c.name, detail: `Atribuiu a coleção "${c.name}" ao agente "${ag[0].name}"` });
+    // O agente passa a consultar a coleção, mas o snapshot ao vivo ainda não a embute:
+    // sinaliza para republicar. (Só no vínculo que de fato entrou.)
+    await flagOneAgentStale(user.companyId, agentId);
   }
   revalidateKb(collectionId);
 }
@@ -415,6 +486,9 @@ export async function unassignCollectionAgent(formData: FormData): Promise<void>
     .returning({ collectionId: knowledgeCollectionAgents.collectionId });
   if (removed[0]) {
     await logAudit(actor(user), { action: "kb_collection.unassign", targetType: "kb_collection", targetId: collectionId, targetLabel: c.name, detail: `Removeu a coleção "${c.name}" do agente${ag[0] ? ` "${ag[0].name}"` : ""} (o agente para de usá-la).` });
+    // O snapshot ao vivo do agente ainda embute o conteúdo desta coleção; ele só para
+    // de consultá-la de fato na próxima publicação. Sinaliza para republicar.
+    await flagOneAgentStale(user.companyId, agentId);
   }
   revalidateKb(collectionId);
 }

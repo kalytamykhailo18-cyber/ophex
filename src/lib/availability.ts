@@ -232,9 +232,28 @@ export type BookingTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 // aqui, então o lock cobre a corrida inteira. A seção crítica deve conter APENAS
 // o re-check + o insert/update da consulta — nunca chamadas externas lentas
 // (cobrança, calendário, CAPI), que ficam fora para não segurar o lock.
-export async function withDoctorBookingLock<T>(doctorId: string, fn: (tx: BookingTx) => Promise<T>): Promise<T> {
+//
+// Quando a consulta usa SALA, o lock por profissional não basta: a sala é um
+// recurso COMPARTILHADO entre profissionais, e dois médicos diferentes marcando a
+// MESMA sala no mesmo horário pegam locks distintos (booking:<médico> diferentes),
+// então ambos passam pelo roomBusy (nenhum enxerga o insert do outro, ainda não
+// comitado) e gravam — sala com dois pacientes ao mesmo tempo. Por isso, havendo
+// sala, pegamos TAMBÉM um advisory lock por sala (room:<id>), sempre na ordem fixa
+// profissional→sala. Ordem fixa em todos os caminhos = sem deadlock: uma consulta
+// tem exatamente um profissional e no máximo uma sala, então duas transações que
+// disputam os dois mesmos locks os adquirem na mesma ordem (nunca invertida). Só a
+// agenda interna atribui sala; os demais caminhos (online, IA, remanejamento)
+// passam roomId null e mantêm o comportamento anterior.
+export async function withDoctorBookingLock<T>(
+  doctorId: string,
+  roomId: string | null | undefined,
+  fn: (tx: BookingTx) => Promise<T>,
+): Promise<T> {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`booking:${doctorId}`}, 0))`);
+    if (roomId) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`room:${roomId}`}, 0))`);
+    }
     return fn(tx);
   });
 }

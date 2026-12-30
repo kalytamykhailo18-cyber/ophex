@@ -5,9 +5,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { stockItems, stockMovements, clinics } from "@/db/schema";
-import { requireUser } from "@/lib/guard";
+import { requireUser, assertCap } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
-import { canManageStock, isMovementKind, computeMovement } from "@/lib/stock";
+import { STOCK_CAP, isMovementKind, computeMovement } from "@/lib/stock";
 import { alertLowStockCrossing } from "@/lib/stock-server";
 import type { CurrentUser } from "@/lib/auth";
 
@@ -28,7 +28,7 @@ async function clinicOk(user: CurrentUser, clinicId: string): Promise<boolean> {
 
 export async function createStockItem(formData: FormData): Promise<void> {
   const user = await requireUser();
-  if (!canManageStock(user.role)) return;
+  await assertCap(user, STOCK_CAP);
   const clinicId = String(formData.get("clinicId") ?? "");
   if (!(await clinicOk(user, clinicId))) return;
   const name = String(formData.get("name") ?? "").trim().slice(0, 120);
@@ -61,7 +61,7 @@ export async function createStockItem(formData: FormData): Promise<void> {
 
 export async function updateStockItem(formData: FormData): Promise<void> {
   const user = await requireUser();
-  if (!canManageStock(user.role)) return;
+  await assertCap(user, STOCK_CAP);
   const id = String(formData.get("id") ?? "");
   const [item] = await db.select().from(stockItems).where(and(eq(stockItems.id, id), eq(stockItems.companyId, user.companyId))).limit(1);
   if (!item || !(await clinicOk(user, item.clinicId))) return;
@@ -83,7 +83,7 @@ export async function updateStockItem(formData: FormData): Promise<void> {
 
 export async function recordStockMovement(formData: FormData): Promise<void> {
   const user = await requireUser();
-  if (!canManageStock(user.role)) return;
+  await assertCap(user, STOCK_CAP);
   const id = String(formData.get("stockItemId") ?? "");
   const kind = String(formData.get("kind") ?? "");
   const amountRaw = String(formData.get("amount") ?? "").trim();

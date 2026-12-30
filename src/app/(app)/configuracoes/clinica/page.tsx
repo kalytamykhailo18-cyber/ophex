@@ -11,6 +11,8 @@ import ToastForm from "@/components/ui/ToastForm";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import FilterLink from "@/components/relatorios/FilterLink";
 import CopyLinkButton from "@/components/ui/CopyLinkButton";
+import LeadTargetForm from "@/components/configuracoes/LeadTargetForm";
+import { listPipelines, listStages } from "@/lib/pipelines-server";
 
 export const metadata = { title: "Perfil da clínica" };
 
@@ -43,6 +45,21 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const proto = h.get("x-forwarded-proto") ?? "https";
   const bookingUrl = clinic.publicSlug && host ? `${proto}://${host}/agendar/${clinic.publicSlug}` : null;
+  const leadUrl = clinic.publicSlug && host ? `${proto}://${host}/captar/${clinic.publicSlug}` : null;
+  // Opções de destino da captação (funil + etapas ativas), só quando a captação está
+  // ligada — alimenta o seletor "onde o lead cai no funil".
+  const leadPipes = clinic.publicLeadForm
+    ? await (async () => {
+        const ps = await listPipelines(user);
+        return Promise.all(
+          ps.map(async (p) => ({
+            id: p.id,
+            name: p.name,
+            stages: (await listStages(user, p.id, { activeOnly: true })).map((s) => ({ key: s.key, label: s.label })),
+          })),
+        );
+      })()
+    : [];
 
   return (
     <div className="stagger mx-auto max-w-5xl">
@@ -127,7 +144,7 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
           {/* Páginas públicas */}
           <div className="card space-y-3 p-5">
             <h2 className="text-sm font-semibold">Páginas públicas</h2>
-            <PublicToggle clinicId={selectedId} field="booking" on={clinic.publicBooking} title="Agendamento online" desc="Deixe o paciente marcar sozinho pelos horários disponíveis." />
+            <PublicToggle clinicId={selectedId} field="booking" on={clinic.publicBooking} title="Agendamento online" desc="Deixe o paciente marcar sozinho pelos horários disponíveis." offHint="Ative para gerar um link público de agendamento que você pode copiar, abrir e compartilhar." />
             {clinic.publicBooking && clinic.publicSlug ? (
               <div className="rounded-lg bg-surface-2 p-3 text-xs">
                 <p className="mb-1 font-medium text-muted">Link público da clínica</p>
@@ -147,7 +164,25 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
                 </div>
               </div>
             ) : null}
-            <PublicToggle clinicId={selectedId} field="payment" on={clinic.publicPayment} title="Página de pagamento" desc="Uma página pública para o paciente pagar uma cobrança." />
+            <PublicToggle clinicId={selectedId} field="lead" on={clinic.publicLeadForm} title="Página de captação de leads" desc="Um link para o visitante deixar o contato e virar lead no funil, sem marcar horário." offHint="Ative para gerar um link de captação que você pode copiar, abrir e compartilhar." />
+            {clinic.publicLeadForm && clinic.publicSlug ? (
+              <div className="rounded-lg bg-surface-2 p-3 text-xs">
+                <p className="mb-1 font-medium text-muted">Link de captação</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 flex-1 break-all rounded bg-surface px-2 py-1 text-[11px]" data-lead-link>{leadUrl ?? `/captar/${clinic.publicSlug}`}</code>
+                  <CopyLinkButton value={leadUrl ?? `/captar/${clinic.publicSlug}`} className="btn btn-xs btn-outline shrink-0" />
+                  <a href={`/captar/${clinic.publicSlug}`} target="_blank" rel="noreferrer" className="btn btn-xs btn-ghost shrink-0">Abrir</a>
+                </div>
+                <p className="mt-2 text-[11px] text-faint">Os contatos chegam como lead no funil, marcados com a origem &ldquo;Formulário de captação&rdquo;.</p>
+                <LeadTargetForm
+                  clinicId={selectedId}
+                  pipelines={leadPipes}
+                  currentPipelineId={clinic.publicLeadPipelineId ?? null}
+                  currentStageKey={clinic.publicLeadStageKey ?? null}
+                />
+              </div>
+            ) : null}
+            <PublicToggle clinicId={selectedId} field="payment" on={clinic.publicPayment} title="Página de pagamento" desc="Uma página pública para o paciente pagar uma cobrança." offHint="Ative para liberar a página de pagamento público (o link da cobrança é gerado em cada cobrança)." />
             <p className="text-[11px] text-faint">O funcionamento real do agendamento online depende das regras em Disponibilidade; o pagamento depende do provedor conectado em Canais e integrações.</p>
           </div>
         </div>
@@ -187,13 +222,16 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
   );
 }
 
-function PublicToggle({ clinicId, field, on, title, desc }: { clinicId: string; field: string; on: boolean; title: string; desc: string }) {
+function PublicToggle({ clinicId, field, on, title, desc, offHint }: { clinicId: string; field: string; on: boolean; title: string; desc: string; offHint?: string }) {
   return (
-    <ToastForm action={togglePublicPage} className="flex items-center justify-between gap-3">
-      <input type="hidden" name="clinicId" value={clinicId} />
-      <input type="hidden" name="field" value={field} />
-      <div><p className="text-sm font-medium">{title} {on ? <span className="badge badge-success ml-1">ativa</span> : <span className="badge badge-muted ml-1">desativada</span>}</p><p className="text-xs text-faint">{desc}</p></div>
-      <SubmitButton className="btn btn-xs btn-outline shrink-0" pendingLabel={on ? "Desativando..." : "Ativando..."}>{on ? "Desativar" : "Ativar"}</SubmitButton>
-    </ToastForm>
+    <div>
+      <ToastForm action={togglePublicPage} className="flex items-center justify-between gap-3">
+        <input type="hidden" name="clinicId" value={clinicId} />
+        <input type="hidden" name="field" value={field} />
+        <div><p className="text-sm font-medium">{title} {on ? <span className="badge badge-success ml-1">ativa</span> : <span className="badge badge-muted ml-1">desativada</span>}</p><p className="text-xs text-faint">{desc}</p></div>
+        <SubmitButton className="btn btn-xs btn-outline shrink-0" pendingLabel={on ? "Desativando..." : "Ativando..."}>{on ? "Desativar" : "Ativar"}</SubmitButton>
+      </ToastForm>
+      {!on && offHint ? <p className="anim-field mt-1 text-[11px] text-faint">{offHint}</p> : null}
+    </div>
   );
 }

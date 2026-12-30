@@ -76,20 +76,33 @@ export async function createField(_prev: FormResult, formData: FormData): Promis
     .select({ m: sql<number>`coalesce(max(${customFields.sortOrder}),0)::int` })
     .from(customFields)
     .where(and(eq(customFields.companyId, user.companyId), eq(customFields.entity, entity)));
-  await db.insert(customFields).values({
-    companyId: user.companyId,
-    entity,
-    key,
-    label,
-    type: type as "text" | "number" | "date" | "select" | "currency" | "phone",
-    required: String(formData.get("required") ?? "") === "on",
-    defaultValue: defaultRaw,
-    options,
-    helpText: String(formData.get("helpText") ?? "").trim().slice(0, 200) || null,
-    showOnCard: String(formData.get("showOnCard") ?? "") === "on",
-    showOn360: String(formData.get("showOn360") ?? "on") === "on",
-    sortOrder: (maxRow?.m ?? 0) + 1,
-  });
+  try {
+    await db.insert(customFields).values({
+      companyId: user.companyId,
+      entity,
+      key,
+      label,
+      type: type as "text" | "number" | "date" | "select" | "currency" | "phone",
+      required: String(formData.get("required") ?? "") === "on",
+      defaultValue: defaultRaw,
+      options,
+      helpText: String(formData.get("helpText") ?? "").trim().slice(0, 200) || null,
+      showOnCard: String(formData.get("showOnCard") ?? "") === "on",
+      showOn360: String(formData.get("showOn360") ?? "on") === "on",
+      sortOrder: (maxRow?.m ?? 0) + 1,
+    });
+  } catch (e) {
+    // uniqueKey calcula uma chave livre pela visão atual, mas dois cadastros
+    // concorrentes do MESMO rótulo (duas abas/dois gestores) computam a MESMA basekey
+    // e o índice único (companyId, entity, key) barra o 2o insert. Sem este catch o
+    // 23505 subia como 500 cru para o usuário; agora vira um erro claro, igual ao
+    // tratamento de createInsurer/createTeam/whatsapp. Só o 23505 (unique_violation)
+    // vira mensagem; qualquer outro erro propaga.
+    if (e && typeof e === "object" && (e as { code?: string }).code === "23505") {
+      return errResult("Já existe um campo com esse nome nesta aba. Use outro nome.");
+    }
+    throw e;
+  }
   await logAudit(user, { action: "custom_field.create", targetType: "custom_field", targetLabel: label, detail: `Criou o campo personalizado "${label}" (${type}) em ${entity}.` });
   revalidatePath(CFG);
   return okResult("Campo adicionado.");

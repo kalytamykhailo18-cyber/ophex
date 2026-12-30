@@ -3,7 +3,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { clinicalTemplates, clinicalFavorites } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
-import { removeFavorite } from "@/lib/actions/templates";
+import { removeFavorite, applyStarterTemplate } from "@/lib/actions/templates";
 import { TemplateCreateForm, FavoriteForm } from "@/components/configuracoes/TemplateForms";
 import PageHeader from "@/components/PageHeader";
 import { SubmitButton } from "@/components/ui/SubmitButton";
@@ -49,7 +49,12 @@ export default async function TemplatesPage() {
               <TemplateCreateForm />
             </div>
             {templates.length === 0 ? (
-              <p className="text-sm text-muted">Nenhum modelo ainda. Crie o primeiro para padronizar os registros.</p>
+              <div className="anim-field rounded-lg border border-dashed border-line p-4">
+                <p className="text-sm text-muted">Nenhum modelo ainda. Comece com um modelo de anamnese/evolução pronto e ajuste à sua rotina, ou crie o seu do zero.</p>
+                <form action={applyStarterTemplate} className="mt-3">
+                  <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Aplicando...">Aplicar modelo inicial</SubmitButton>
+                </form>
+              </div>
             ) : (
               <ul className="divide-y divide-line">
                 {templates.map((t) => (

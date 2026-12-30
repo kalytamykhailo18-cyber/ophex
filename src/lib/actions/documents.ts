@@ -33,7 +33,7 @@ function canSeeClinical(user: CurrentUser): boolean {
 
 async function ownedPatient(user: CurrentUser, patientId: string) {
   const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name })
+    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, lgpd: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
@@ -86,6 +86,10 @@ export async function uploadDocument(_prev: DocState, formData: FormData): Promi
 
   const patient = await ownedPatient(user, parsed.data.patientId);
   if (!patient) return { error: "Paciente fora do seu acesso." };
+  // Titular anonimizado (LGPD §12): ficha preservada só para leitura. Enviar um novo
+  // documento (que pode reintroduzir PII, ex.: um RG digitalizado) contraria a erasure.
+  // Recusa visível (a página já esconde a autoria; isto cobre POST direto).
+  if (patient.lgpd === "anonymized") return { error: "Titular anonimizado (LGPD): a ficha fica em leitura e não aceita novos documentos." };
 
   await db.insert(documents).values({
     companyId: user.companyId,
@@ -110,21 +114,27 @@ export async function uploadDocument(_prev: DocState, formData: FormData): Promi
 }
 
 // Recategoriza (perfil clínico; administrativos podem ser ajustados pelo balcão).
-export async function recategorizeDocument(formData: FormData): Promise<void> {
+// Devolve um resultado discriminado (DocState) para o cliente mostrar o
+// desfecho real — recusa por escopo, por exclusão em paralelo (retenção LGPD)
+// ou por permissão não pode virar um "recategorizado" falso (§2).
+export async function recategorizeDocument(formData: FormData): Promise<DocState> {
   const user = await requireUploader();
   const doc = await loadDoc(user, String(formData.get("id") ?? ""));
-  if (!doc || doc.deletedAt) return;
+  if (!doc) return { error: "Documento fora do seu acesso." };
+  if (doc.deletedAt) return { error: "Este documento foi excluído e não pode ser recategorizado." };
   const category = String(formData.get("category") ?? "");
-  if (!isKnownCategory(category)) return;
+  if (!isKnownCategory(category)) return { error: "Categoria inválida." };
   const administrative = isAdministrativeCategory(category);
   // Balcão só mexe no que é administrativo e só o mantém administrativo.
-  if (!canSeeClinical(user) && (!doc.administrative || !administrative)) return;
+  if (!canSeeClinical(user) && (!doc.administrative || !administrative)) {
+    return { error: "O seu perfil só ajusta documentos administrativos." };
+  }
   // Sem mudança (reselecionar a MESMA categoria / duplo-clique): não reescreve nem
   // grava uma trilha falsa "Recategorizou para ...". administrative deriva da
   // categoria, então categoria igual já garante administrative igual.
   if (category === doc.category) {
     revalidateDocs(doc.patientId);
-    return;
+    return { info: "A categoria já era essa." };
   }
   // Condiciona a escrita a AINDA não excluído (isNull(deletedAt) + RETURNING), como
   // replaceDocument relê deletedAt sob a trava: o doc.deletedAt lido acima é anterior
@@ -136,12 +146,16 @@ export async function recategorizeDocument(formData: FormData): Promise<void> {
     .set({ category, administrative })
     .where(and(eq(documents.id, doc.id), isNull(documents.deletedAt)))
     .returning({ id: documents.id });
-  if (moved.length === 0) return;
+  if (moved.length === 0) {
+    revalidateDocs(doc.patientId);
+    return { error: "O documento foi excluído enquanto você editava. Atualizamos a tela." };
+  }
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "document.recategorize", targetType: "patient", targetId: doc.patientId, targetLabel: doc.fileName, detail: `Recategorizou para ${category}` },
   );
   revalidateDocs(doc.patientId);
+  return { ok: true };
 }
 
 // Substitui por uma nova versão (versionamento, spec 8.6).

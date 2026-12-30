@@ -24,7 +24,11 @@ export default function ConfirmReasonButton({
   successMessage,
   reasonFieldName = "reason",
 }: {
-  action: (formData: FormData) => Promise<void>;
+  // A ação pode ser revalidate-only (Promise<void>, o sucesso é o próprio fim) ou
+  // devolver um resultado discriminado — ex.: cancelar uma cobrança, que pode ser
+  // recusada pelo provedor ou perder uma corrida. Quando devolve { ok: false }, a
+  // UI mostra o erro REAL em vez do falso "sucesso" (§52, sem falso sucesso).
+  action: (formData: FormData) => Promise<void | { ok: boolean; error?: string }>;
   fields: Record<string, string>;
   triggerLabel: ReactNode;
   triggerClassName?: string;
@@ -60,8 +64,14 @@ export default function ConfirmReasonButton({
     for (const [k, v] of Object.entries(fields)) fd.set(k, v);
     fd.set(reasonFieldName, reason.trim());
     start(async () => {
-      await action(fd);
+      const res = await action(fd);
       router.refresh();
+      // Falso sucesso é proibido: se a ação recusou (ok: false), mostra o motivo
+      // real e mantém o diálogo aberto com o motivo digitado preservado para retry.
+      if (res && res.ok === false) {
+        toast.error(res.error ?? "Não foi possível concluir a ação.");
+        return;
+      }
       setOpen(false);
       setReason("");
       setErr(false);

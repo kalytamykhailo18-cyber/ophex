@@ -29,10 +29,14 @@ export default function RevertSessionUseButton({
     fd.set("patientId", patientId);
     fd.set("useId", useId);
     start(async () => {
-      await revertSessionUse(fd);
+      const res = await revertSessionUse(fd);
       router.refresh();
       setOpen(false);
-      toast.success("Sessão desfeita. Saldo devolvido ao pacote.");
+      // Sessão pré-paga = dinheiro do cliente: só avisa "saldo devolvido" quando
+      // o saldo foi de fato devolvido. Numa recusa (fora do acesso, uso que já
+      // não existe, duplo-clique perdido) mostra o motivo real, sem sucesso falso.
+      if (res?.ok) toast.success("Sessão desfeita. Saldo devolvido ao pacote.");
+      else toast.error(res?.error ?? "Não foi possível desfazer a sessão.");
     });
   }
 

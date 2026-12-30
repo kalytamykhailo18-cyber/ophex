@@ -29,7 +29,15 @@ export default async function PublicConsultaPage({
   const brand = appt.brandColor || "#22385D";
   const status = appt.status as ApptStatus;
   const transitions = VALID_TRANSITIONS[status] ?? [];
-  const canConfirm = transitions.includes("confirmed");
+  // canConfirm espelha o recorte do servidor (CONFIRMABLE_FROM em
+  // actions/public-booking.ts): pending_payment->confirmed É transição válida no
+  // mapa, mas RESERVADA ao webhook do pagamento/balcão — NUNCA ao botão do
+  // paciente (senão uma reserva de pré-pagamento não paga confirmava de graça).
+  // Sem este recorte, uma consulta retida (pending_payment) mostrava "Confirmar
+  // presença" e o clique caía no decline silencioso do publicConfirm (sem toast,
+  // sem erro, sem mudança) — botão morto e enganoso (§32 visibilidade≠enforcement,
+  // §28/§52). Aqui o paciente vê o bloco de pagamento, não um confirmar inócuo.
+  const canConfirm = status !== "pending_payment" && transitions.includes("confirmed");
   const canCancel = transitions.includes("canceled");
   const canReschedule = status !== "canceled" && status !== "done";
 

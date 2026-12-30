@@ -18,7 +18,7 @@ export default function DocumentAiActions({
 }) {
   const [summary, setSummary] = useState<string | null>(null);
   const [confNote, setConfNote] = useState<string | null>(null);
-  const [sendMsg, setSendMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [sendMsg, setSendMsg] = useState<{ ok: boolean; tone: "success" | "warn" | "danger"; text: string } | null>(null);
   const [interpreting, startInterpret] = useTransition();
   const [sending, startSend] = useTransition();
 
@@ -42,9 +42,21 @@ export default function DocumentAiActions({
     startSend(async () => {
       try {
         const r = await sendDocumentToPatientAction(documentId, patientId);
-        setSendMsg(r.ok ? { ok: true, text: "Documento liberado ao paciente." } : { ok: false, text: r.error ?? "Falha." });
+        if (!r.ok) {
+          setSendMsg({ ok: false, tone: "danger", text: r.error ?? "Falha." });
+        } else if (r.sent) {
+          setSendMsg({ ok: true, tone: "success", text: "Documento enviado ao paciente." });
+        } else {
+          // Autorizado (permissão + consentimento OK), mas não entregue: diz por quê
+          // e aponta a saída, em vez de um "enviado" falso.
+          setSendMsg({
+            ok: true,
+            tone: "warn",
+            text: `Documento liberado, mas não enviado automaticamente${r.notSentReason ? `: ${r.notSentReason}` : ""}. Envie pelo canal desejado.`,
+          });
+        }
       } catch {
-        setSendMsg({ ok: false, text: "Não foi possível liberar o documento agora. Tente novamente." });
+        setSendMsg({ ok: false, tone: "danger", text: "Não foi possível liberar o documento agora. Tente novamente." });
       }
     });
   }
@@ -69,7 +81,12 @@ export default function DocumentAiActions({
           </div>
         ) : null}
         {sendMsg ? (
-          <p className={`anim-field mt-1 text-xs ${sendMsg.ok ? "text-success" : "text-danger"}`} data-doc-send-result data-doc-send-ok={sendMsg.ok ? "1" : "0"}>
+          <p
+            className={`anim-field mt-1 text-xs ${sendMsg.tone === "success" ? "text-success" : sendMsg.tone === "warn" ? "text-warn" : "text-danger"}`}
+            data-doc-send-result
+            data-doc-send-ok={sendMsg.ok ? "1" : "0"}
+            data-doc-send-tone={sendMsg.tone}
+          >
             {sendMsg.text}
           </p>
         ) : null}

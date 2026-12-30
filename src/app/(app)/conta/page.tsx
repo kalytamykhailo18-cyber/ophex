@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/guard";
+import { hasCap } from "@/lib/rbac";
 import PageHeader from "@/components/PageHeader";
 import ChangePasswordForm from "@/components/ChangePasswordForm";
 import SignOutOthersForm from "@/components/SignOutOthersForm";
@@ -16,6 +17,11 @@ const roleLabel: Record<string, string> = {
 
 export default async function ContaPage() {
   const user = await requireUser();
+  // Nome e e-mail são geridos no cadastro de usuários (não editáveis aqui). Em vez
+  // de deixar os campos "mortos" sem explicação, mostramos o caminho conforme o papel:
+  // quem administra a equipe (settings.view, exigido pela tela de Equipe) recebe o
+  // link; os demais sabem a quem pedir. Regra RBAC-UX-clarity + no-orphan.
+  const canManageTeam = hasCap(user.capabilities, "settings.view");
 
   return (
     <div className="stagger">
@@ -36,6 +42,16 @@ export default async function ContaPage() {
             {user.customRoleName || roleLabel[user.role] || user.role}
           </span>
         </div>
+        <p className="border-t border-line pt-2 text-xs text-faint">
+          {canManageTeam ? (
+            <>
+              Para alterar nome ou e-mail, use a{" "}
+              <Link href="/configuracoes/usuarios" className="link font-medium">Equipe</Link>. A senha você troca abaixo.
+            </>
+          ) : (
+            "Nome e e-mail são definidos pelo administrador da clínica. A senha você troca abaixo."
+          )}
+        </p>
       </div>
 
       <Link href="/conta/notificacoes" className="group card card-hover card-pad mb-4 flex max-w-md items-center justify-between gap-3">

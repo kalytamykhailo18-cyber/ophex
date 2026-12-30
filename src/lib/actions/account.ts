@@ -7,6 +7,7 @@ import { users } from "@/db/schema";
 import { requireUser } from "@/lib/guard";
 import { verifyPassword, hashPassword, revokeSessions, createSession } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
+import { emitNotification } from "@/lib/notify";
 
 export type AccountState = { error?: string; ok?: boolean } | undefined;
 
@@ -68,6 +69,24 @@ export async function changeOwnPassword(
     targetLabel: user.email,
     detail: "Alterou a própria senha.",
   });
+  // §13/§4.4 aviso de segurança da conta: o catálogo anuncia "Segurança da conta
+  // (login novo, troca de senha e sessões)" como aviso crítico sempre ligado no
+  // app, mas nada o disparava — um toggle morto. A troca de senha avisa a própria
+  // pessoa (no app e, se inscrita, no celular/desktop): se não foi ela, age. O
+  // evento "security" não tem capability (alcança o próprio usuário) e é crítico
+  // (o canal no app não pode ser desligado). Deduplicado pela nova versão do token,
+  // então cada troca gera um aviso. emitNotification nunca lança.
+  await emitNotification({
+    userId: user.id,
+    companyId: user.companyId,
+    event: "security",
+    title: "Senha alterada",
+    body: "Sua senha foi alterada e as sessões dos outros dispositivos foram encerradas. Se não foi você, troque a senha e avise o administrador.",
+    href: "/conta",
+    entityType: "auth",
+    entityId: user.id,
+    dedupeKey: `security:password:${user.id}:${updated?.tokenVersion ?? 0}`,
+  });
   return { ok: true };
 }
 
@@ -85,6 +104,20 @@ export async function signOutOtherSessions(): Promise<AccountState> {
     targetType: "auth",
     targetLabel: user.email,
     detail: "Encerrou as sessões dos outros dispositivos.",
+  });
+  // §13/§4.4 aviso de segurança: espelha a troca de senha — encerrar as outras
+  // sessões é uma ação de segurança que a pessoa deve ver registrada (no app e no
+  // celular). Deduplicado pela nova versão do token. emitNotification nunca lança.
+  await emitNotification({
+    userId: user.id,
+    companyId: user.companyId,
+    event: "security",
+    title: "Sessões encerradas",
+    body: "As sessões dos outros dispositivos foram encerradas. Este dispositivo continua conectado.",
+    href: "/conta",
+    entityType: "auth",
+    entityId: user.id,
+    dedupeKey: `security:sessions:${user.id}:${newVersion}`,
   });
   return { ok: true };
 }

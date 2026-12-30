@@ -94,6 +94,15 @@ async function getSessionClaims(): Promise<{ sub: string; ver: number } | null> 
   }
 }
 
+// Há um cookie de sessão presente? (independente de ele ainda resolver um
+// usuário). Usado pelos guards para distinguir uma sessão expirada/revogada — o
+// cookie existe mas não resolve mais — de uma visita sem login, e assim avisar
+// "sua sessão expirou" só no primeiro caso (§73).
+export async function hasSessionCookie(): Promise<boolean> {
+  const c = await cookies();
+  return Boolean(c.get(COOKIE)?.value);
+}
+
 export type CurrentUser = {
   id: string;
   name: string;
@@ -120,7 +129,7 @@ export type CurrentUser = {
 //    own administration, whatever custom role might be attached.
 //  - a user with a custom role: exactly that role's (sanitized) capability list.
 //  - otherwise: the default set for the base role.
-function resolveCapabilities(
+export function resolveCapabilities(
   role: Role,
   customRoleCaps: string[] | null,
 ): Capability[] {

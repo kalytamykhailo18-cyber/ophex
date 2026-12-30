@@ -2,6 +2,7 @@
 
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { aiConversations, knowledgeCollections, knowledgeSources } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
@@ -110,7 +111,11 @@ export async function createFaqFromConversation(formData: FormData): Promise<voi
   // al.): criar uma FAQ a partir de uma conversa não pode burlar o limite — sem
   // isto, o atalho "pergunta sem resposta → FAQ" era um caminho sem gate. Checa
   // ANTES do claim atômico para não marcar a conversa como resolvida ao recusar.
-  if (await atKnowledgeSourceCap(user.companyId)) return;
+  // No teto, NÃO retorna em silêncio (o usuário clicava e nada acontecia, sem saber
+  // por quê — fere "todo caso visível" e o auto-atendimento): redireciona com um
+  // marcador que a página lê para mostrar um aviso claro do limite do plano, como o
+  // caminho de assento em professionals.ts (?err=limite).
+  if (await atKnowledgeSourceCap(user.companyId)) redirect(`/ia/conversas/${id}?faq=limite`);
 
   const question = conv.unansweredQuestion;
   const content = `${question}\n${answer}`;

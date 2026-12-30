@@ -14,6 +14,7 @@ import { createProviderCharge, cancelOpenChargesForAppointment } from "@/lib/act
 import { syncAppointmentToCalendar, removeAppointmentFromCalendar } from "@/lib/calendar/sync";
 import { enqueueCapiEvent } from "@/lib/marketing/capi";
 import { logAudit } from "@/lib/audit";
+import { emitNotification } from "@/lib/notify";
 import { okResult, errResult, type FormResult } from "@/lib/form-result";
 
 const createSchema = z.object({
@@ -224,7 +225,7 @@ export async function createAppointment(
   // as linhas sob o advisory lock. A base valida aqui (dentro do lock) para fechar a
   // janela de corrida; conflitos de ocorrências seguintes são pulados (relatados),
   // nunca forçados.
-  const locked = await withDoctorBookingLock(input.doctorId, async (tx) => {
+  const locked = await withDoctorBookingLock(input.doctorId, roomId, async (tx) => {
     const baseCheck = await checkBooking(user, { doctorId: input.doctorId, startsAt: start, durationMin: duration, roomId });
     if (!baseCheck.ok) return { ok: false as const, reason: baseCheck.reason };
     const baseId = await insertOccurrenceRow(tx, start);
@@ -293,16 +294,52 @@ const MANAGEMENT = new Set(["owner", "admin", "manager"]);
 //   notfound  = consulta fora do acesso / inexistente
 export type ApptActionResult =
   | { ok: true }
-  | { ok: false; reason: "invalid" | "forbidden" | "stale" | "notfound" };
+  | { ok: false; reason: "invalid" | "forbidden" | "stale" | "notfound" | "slot_taken" };
 
 // Lê uma consulta no escopo do usuário (ou null). Base de todas as ações 7.2.
 async function loadAppt(user: Awaited<ReturnType<typeof requireUser>>, id: string) {
   const rows = await db
-    .select({ id: appointments.id, status: appointments.status, doctorId: appointments.doctorId, patientId: appointments.patientId, startsAt: appointments.startsAt, endsAt: appointments.endsAt, roomId: appointments.roomId, checkInAt: appointments.checkInAt })
+    .select({ id: appointments.id, status: appointments.status, doctorId: appointments.doctorId, patientId: appointments.patientId, clinicId: appointments.clinicId, startsAt: appointments.startsAt, endsAt: appointments.endsAt, roomId: appointments.roomId, checkInAt: appointments.checkInAt })
     .from(appointments)
     .where(and(eq(appointments.id, id), tenantFilter(user, appointments.companyId, appointments.clinicId)))
     .limit(1);
   return rows[0] ?? null;
+}
+
+// §13 — avisa o PROFISSIONAL quando sua consulta é cancelada/remarcada pela equipe
+// (recepção) e não por ele mesmo. Os caminhos do paciente (link) e da IA já avisam
+// a agenda.view inteira; o caminho interno não avisava ninguém, então o médico só
+// descobria a mudança abrindo a agenda. Aqui é dirigido (um aviso ao dono da
+// consulta), não um leque — a equipe que fez a ação já sabe, e não repingamos quem
+// agiu (doctorId === actorId). emitNotification revê a cap do evento (agenda.view) do
+// destinatário e nunca lança; o aviso é efeito colateral da ação.
+async function notifyProfessionalApptChange(args: {
+  companyId: string;
+  clinicId: string | null;
+  doctorId: string | null;
+  actorId: string;
+  patientId: string;
+  event: "appointment_canceled" | "appointment_rescheduled" | "appointment_no_show";
+  title: string;
+  bodyPrefix: string;
+  apptId: string;
+  dedupeKey: string;
+}): Promise<void> {
+  if (!args.doctorId || args.doctorId === args.actorId) return;
+  const [pat] = await db.select({ name: patients.name }).from(patients).where(eq(patients.id, args.patientId)).limit(1);
+  const who = pat?.name ? ` de ${pat.name}` : "";
+  await emitNotification({
+    userId: args.doctorId,
+    companyId: args.companyId,
+    clinicId: args.clinicId,
+    event: args.event,
+    title: args.title,
+    body: `${args.bodyPrefix}${who}.`,
+    href: "/agenda",
+    entityType: "appointment",
+    entityId: args.apptId,
+    dedupeKey: args.dedupeKey,
+  });
 }
 
 function revalidateAppt() {
@@ -333,6 +370,38 @@ export async function setAppointmentStatus(formData: FormData): Promise<ApptActi
   // secretária não força a confirmação antes do pagamento (spec 7.1).
   if (current === "pending_payment" && status.data === "confirmed" && !MANAGEMENT.has(user.role)) {
     return { ok: false, reason: "forbidden" };
+  }
+
+  // Reativação de vaga (canceled/no_show -> scheduled, ex.: "Desfazer"). Uma
+  // consulta CANCELADA libera a vaga para outras marcações (busyFor exclui
+  // canceled); se, entre o cancelamento e o "Desfazer", alguém marcou esse mesmo
+  // horário com o mesmo profissional/sala, reativar às cegas criaria
+  // duplo-agendamento — o cenário de falha nº1 do cliente. Revalida a vaga sob o
+  // lock por profissional (como o reagendamento) antes de reabrir, e recusa com
+  // motivo claro se a vaga já foi ocupada. (no_show já bloqueia a vaga, então
+  // para ele checkBooking passa — guarda uniforme, no-op seguro.)
+  if (status.data === "scheduled") {
+    const appt = await loadAppt(user, id);
+    if (!appt) return { ok: false, reason: "notfound" };
+    if (appt.doctorId && appt.startsAt && appt.endsAt) {
+      const durationMin = Math.round((appt.endsAt.getTime() - appt.startsAt.getTime()) / 60000) || DEFAULT_DURATION_MIN;
+      const outcome = await withDoctorBookingLock(appt.doctorId, appt.roomId, async (tx) => {
+        const check = await checkBooking(user, { doctorId: appt.doctorId!, startsAt: appt.startsAt!, durationMin, roomId: appt.roomId, excludeApptId: appt.id });
+        if (!check.ok) return "slot_taken" as const;
+        // Condiciona ao estado ainda reativável (lido antes do lock): se outra
+        // aba já reabriu/mudou a consulta, casa zero linhas e sai como corrida.
+        const upd = await tx
+          .update(appointments)
+          .set({ status: "scheduled" })
+          .where(and(eq(appointments.id, id), tenantFilter(user, appointments.companyId, appointments.clinicId), inArray(appointments.status, ["canceled", "no_show"])))
+          .returning({ id: appointments.id });
+        return upd[0] ? ("ok" as const) : ("stale" as const);
+      });
+      revalidateAppt();
+      if (outcome === "ok") return { ok: true };
+      return { ok: false, reason: outcome };
+    }
+    // Consulta sem profissional não ocupa a agenda de ninguém: nada a revalidar.
   }
 
   // Transição atômica: condiciona ao conjunto de estados de origem que permitem
@@ -371,6 +440,30 @@ export async function setAppointmentStatus(formData: FormData): Promise<ApptActi
     // E cancela cobrança(s) aberta(s) vinculada(s) — senão o paciente ainda
     // podia ser cobrado por um horário que não existe mais (espelho do cancelCharge).
     await cancelOpenChargesForAppointment(user.companyId, id, "Consulta cancelada");
+  }
+
+  // §13: falta registrada avisa o PROFISSIONAL (o horário está livre), em paridade
+  // com cancelamento/remarcação (INC1331). O balcão costuma marcar a falta, então o
+  // médico só saberia abrindo a agenda; o aviso é dirigido ao dono da consulta e
+  // pula quem marcou (actor === doctor). A recuperação de falta (§8) continua pelo
+  // motor (sequences.ts varre no_show); este é só o aviso à equipe. Só o vencedor
+  // do UPDATE condicional chega aqui.
+  if (status.data === "no_show") {
+    const appt = await loadAppt(user, id);
+    if (appt?.patientId) {
+      await notifyProfessionalApptChange({
+        companyId: user.companyId,
+        clinicId: appt.clinicId,
+        doctorId: appt.doctorId,
+        actorId: user.id,
+        patientId: appt.patientId,
+        event: "appointment_no_show",
+        title: "Falta registrada",
+        bodyPrefix: "O balcão registrou falta na consulta",
+        apptId: id,
+        dedupeKey: `appointment_no_show:${id}`,
+      });
+    }
   }
 
   revalidateAppt();
@@ -420,6 +513,18 @@ export async function cancelAppointment(formData: FormData): Promise<ApptActionR
   // Cancela cobrança(s) aberta(s) vinculada(s) para o paciente não ser cobrado
   // por um horário cancelado (espelho do cancelCharge, que já libera a consulta).
   await cancelOpenChargesForAppointment(user.companyId, id, reason ? `Consulta cancelada: ${reason}` : "Consulta cancelada");
+  await notifyProfessionalApptChange({
+    companyId: user.companyId,
+    clinicId: appt.clinicId ?? null,
+    doctorId: appt.doctorId,
+    actorId: user.id,
+    patientId: appt.patientId,
+    event: "appointment_canceled",
+    title: "Consulta cancelada",
+    bodyPrefix: "A equipe cancelou uma consulta sua",
+    apptId: id,
+    dedupeKey: `appointment_canceled:${id}`,
+  });
   revalidateAppt();
   return { ok: true };
 }
@@ -468,7 +573,7 @@ export async function rescheduleAppointment(_prev: ApptState, formData: FormData
 
   // Seção crítica sob o advisory lock por profissional: re-check + update do horário
   // juntos, para que duas remarcações concorrentes não caiam no mesmo horário livre.
-  const moved = await withDoctorBookingLock(appt.doctorId, async (tx) => {
+  const moved = await withDoctorBookingLock(appt.doctorId, roomId, async (tx) => {
     const check = await checkBooking(user, { doctorId: appt.doctorId!, startsAt: start, durationMin, roomId, excludeApptId: appt.id });
     if (!check.ok) return { ok: false as const, reason: check.reason };
     // Condiciona o movimento ao estado AINDA reagendável (RETURNING): o status foi
@@ -504,6 +609,22 @@ export async function rescheduleAppointment(_prev: ApptState, formData: FormData
     // caminho da IA e com os textos ao paciente, vide INC400).
     { action: "appointment.reschedule", targetType: "appointment", detail: `Reagendou uma consulta para ${start.toLocaleString("pt-BR", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" })}.` },
   );
+  // start é flutuante (parede SP gravada em UTC): timeZone:"UTC" mostra os dígitos
+  // crus. dedupeKey inclui o novo horário para que remarcar de novo avise outra vez,
+  // mas um duplo-clique no mesmo horário não gere dois avisos (espelho do link).
+  const novoHorario = start.toLocaleString("pt-BR", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" });
+  await notifyProfessionalApptChange({
+    companyId: user.companyId,
+    clinicId: appt.clinicId ?? null,
+    doctorId: appt.doctorId,
+    actorId: user.id,
+    patientId: appt.patientId,
+    event: "appointment_rescheduled",
+    title: "Consulta remarcada",
+    bodyPrefix: `A equipe remarcou para ${novoHorario} uma consulta sua`,
+    apptId: appt.id,
+    dedupeKey: `appointment_rescheduled:${appt.id}:${start.getTime()}`,
+  });
   revalidateAppt();
   return { ok: true };
 }

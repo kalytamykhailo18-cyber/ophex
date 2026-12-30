@@ -2,9 +2,25 @@
 // valores de um registro (contato, agendamento, ...). Renderizador único reusado
 // pelo contato 360 e pelo detalhe da consulta — o registro é abstraído por `action`
 // (server action) e `hidden` (o id do registro que a action espera).
-import { formatValue, editValue } from "@/lib/custom-fields";
+import { formatValue, editValue, validateValue } from "@/lib/custom-fields";
 import type { CustomField } from "@/db/schema";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+
+// Valor que o input deve exibir para um campo deste registro. Quando o registro
+// ainda não tem valor guardado e a definição traz um padrão (defaultValue), o
+// input nasce pré-preenchido com esse padrão — era o propósito do campo "Valor
+// padrão" no construtor (createField/updateField o guardam e validam), mas nenhum
+// consumidor o aplicava: ficava inerte. O padrão é guardado CRU (ex.: "10,50" para
+// Valor); passamos por validateValue→editValue para chegar à MESMA forma que um
+// valor salvo mostraria no input (centavos→reais, vírgula→ponto). É só pré-preencher
+// para digitação: nada é persistido até o usuário salvar (sem salvamento silencioso).
+function inputValue(f: CustomField, stored: string | undefined): string {
+  if (stored !== undefined && stored !== "") return editValue(f, stored);
+  const raw = (f.defaultValue ?? "").trim();
+  if (!raw) return "";
+  const d = validateValue(f, raw);
+  return d.ok ? editValue(f, d.value) : "";
+}
 
 export default function CustomFieldsCard({
   defs,
@@ -48,7 +64,7 @@ export default function CustomFieldsCard({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {defs.map((f) => {
           const name = `cf_${f.key}`;
-          const cur = editValue(f, values[f.key]);
+          const cur = inputValue(f, values[f.key]);
           return (
             <label key={f.id} className="block text-sm">
               <span className="mb-1 block text-xs font-medium text-faint">{f.label}{f.required ? " *" : ""}</span>

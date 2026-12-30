@@ -46,12 +46,19 @@ async function extraChannelConnected(companyId: string, platform: "instagram" | 
 const extraChannelOfflineLabel = (platform: "instagram" | "email") =>
   platform === "email" ? "O e-mail não está conectado." : "O Instagram não está conectado.";
 
-export async function sendMessage(formData: FormData): Promise<void> {
+// Resultado discriminado do envio livre (§52-56): a bolha otimista precisa saber
+// se o envio foi aceito ou recusado para não ficar presa em "enviando". Espelha
+// RetryResult; "offline" cobre canal extra (Instagram/e-mail) desconectado.
+export type SendResult =
+  | { ok: true }
+  | { ok: false; reason: "gone" | "consent" | "window" | "nochannel" | "offline" | "provider" | "error" | "unsupported" | "toobig" | "template"; detail?: string };
+
+export async function sendMessage(formData: FormData): Promise<SendResult> {
   const user = await requireUser();
   await assertCap(user, "inbox.view");
   const conversationId = String(formData.get("conversationId") ?? "");
   const body = String(formData.get("body") ?? "").trim();
-  if (!conversationId || !body) return;
+  if (!conversationId || !body) return { ok: false, reason: "gone" };
 
   // Conversa precisa estar no escopo do inquilino. Já trazemos o consentimento
   // do contato vinculado para bloquear envio quando ele tiver sido retirado.
@@ -66,10 +73,12 @@ export async function sendMessage(formData: FormData): Promise<void> {
       ),
     )
     .limit(1);
-  if (!rows[0]) return;
+  if (!rows[0]) return { ok: false, reason: "gone" };
   const conv = rows[0];
   // Consentimento LGPD retirado: envio ao paciente bloqueado (spec 5.3 / 6.1).
-  if (conv.consent === "withdrawn") return;
+  // Pode acontecer depois que a tela carregou (STOP recebido por webhook), por
+  // isso devolvemos o motivo em vez de sumir em silêncio.
+  if (conv.consent === "withdrawn") return { ok: false, reason: "consent" };
 
   // Canais extras (Fase 7 §1.1 Instagram, §1.2 e-mail): a resposta sai pela API do
   // canal (Graph API do Instagram, ou a conta Google da clínica no e-mail), não
@@ -92,12 +101,13 @@ export async function sendMessage(formData: FormData): Promise<void> {
     });
     await db.update(waConversations).set({ lastMessageAt: new Date(), unread: false }).where(eq(waConversations.id, conversationId));
     revalidatePath("/mensagens");
-    return;
+    return connected ? { ok: true } : { ok: false, reason: "offline", detail: extraChannelOfflineLabel(conv.platform) };
   }
 
   // Fora da janela de 24h (§1.5): texto livre é bloqueado; só um modelo aprovado
-  // reabre a conversa (via sendTemplate). A UI já esconde o campo nesse estado.
-  if (!windowOpen(conv.windowExpiresAt)) return;
+  // reabre a conversa (via sendTemplate). A UI já esconde o campo nesse estado,
+  // mas a janela pode fechar enquanto a conversa está aberta — devolve o motivo.
+  if (!windowOpen(conv.windowExpiresAt)) return { ok: false, reason: "window" };
 
   const channel = await channelForConversation(user, conv.channelId);
 
@@ -116,7 +126,7 @@ export async function sendMessage(formData: FormData): Promise<void> {
     });
     await db.update(waConversations).set({ lastMessageAt: new Date(), unread: false }).where(eq(waConversations.id, conversationId));
     revalidatePath("/mensagens");
-    return;
+    return { ok: false, reason: "nochannel", detail: "Nenhum número de WhatsApp conectado." };
   }
 
   const result = await providerSend({
@@ -145,23 +155,24 @@ export async function sendMessage(formData: FormData): Promise<void> {
     .where(eq(waConversations.id, conversationId));
 
   revalidatePath("/mensagens");
+  return result.ok ? { ok: true } : { ok: false, reason: "provider", detail: result.error };
 }
 
 // Envia mídia ou documento (§1.7). O arquivo é guardado por inquilino (referência
 // com o companyId no caminho; os bytes ficam a cargo do módulo de arquivos, como
 // no resto do app). Exige a janela de 24h aberta, como qualquer envio livre.
-export async function sendMedia(formData: FormData): Promise<void> {
+export async function sendMedia(formData: FormData): Promise<SendResult> {
   const user = await requireUser();
   await assertCap(user, "inbox.view");
   const conversationId = String(formData.get("conversationId") ?? "");
   const fileName = String(formData.get("fileName") ?? "").trim();
   const caption = String(formData.get("caption") ?? "").trim();
   const sizeKb = Number(formData.get("sizeKb") ?? 0) || 0;
-  if (!conversationId || !fileName) return;
+  if (!conversationId || !fileName) return { ok: false, reason: "gone" };
 
   const media = waMediaFor(fileName);
-  if (!media) return; // tipo não suportado
-  if (sizeKb > MAX_MEDIA_KB) return; // acima de 20 MB
+  if (!media) return { ok: false, reason: "unsupported" }; // tipo não suportado
+  if (sizeKb > MAX_MEDIA_KB) return { ok: false, reason: "toobig" }; // acima de 20 MB
 
   const rows = await db
     .select({ id: waConversations.id, phone: waConversations.phone, platform: waConversations.platform, channelId: waConversations.channelId, windowExpiresAt: waConversations.windowExpiresAt, consent: patients.consentStatus })
@@ -169,9 +180,9 @@ export async function sendMedia(formData: FormData): Promise<void> {
     .leftJoin(patients, eq(waConversations.patientId, patients.id))
     .where(and(eq(waConversations.id, conversationId), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
     .limit(1);
-  if (!rows[0]) return;
+  if (!rows[0]) return { ok: false, reason: "gone" };
   const conv = rows[0];
-  if (conv.consent === "withdrawn") return;
+  if (conv.consent === "withdrawn") return { ok: false, reason: "consent" };
 
   const mediaUrl = tenantMediaPath(user.companyId, randomUUID(), fileName);
 
@@ -200,11 +211,11 @@ export async function sendMedia(formData: FormData): Promise<void> {
     });
     await db.update(waConversations).set({ lastMessageAt: new Date(), unread: false }).where(eq(waConversations.id, conversationId));
     revalidatePath("/mensagens");
-    return;
+    return connected ? { ok: true } : { ok: false, reason: "offline", detail: extraChannelOfflineLabel(conv.platform) };
   }
 
   // WhatsApp: fora da janela de 24h, só um modelo aprovado reabre a conversa.
-  if (!windowOpen(conv.windowExpiresAt)) return;
+  if (!windowOpen(conv.windowExpiresAt)) return { ok: false, reason: "window" };
 
   const channel = await channelForConversation(user, conv.channelId);
   const result = channel
@@ -231,17 +242,19 @@ export async function sendMedia(formData: FormData): Promise<void> {
     .set({ lastMessageAt: new Date(), unread: false, channelId: channel?.id ?? conv.channelId })
     .where(eq(waConversations.id, conversationId));
   revalidatePath("/mensagens");
+  if (result.ok) return { ok: true };
+  return channel ? { ok: false, reason: "provider", detail: result.error } : { ok: false, reason: "nochannel", detail: result.error };
 }
 
 // Envia um modelo aprovado (§1.5/§1.6). É o único envio permitido fora da janela
 // de 24h: reabre a conversa de forma válida pela Meta. A resposta do contato é
 // que reabre a janela para texto livre.
-export async function sendTemplate(formData: FormData): Promise<void> {
+export async function sendTemplate(formData: FormData): Promise<SendResult> {
   const user = await requireUser();
   await assertCap(user, "inbox.view");
   const conversationId = String(formData.get("conversationId") ?? "");
   const templateId = String(formData.get("templateId") ?? "");
-  if (!conversationId || !templateId) return;
+  if (!conversationId || !templateId) return { ok: false, reason: "gone" };
 
   const rows = await db
     .select({ id: waConversations.id, phone: waConversations.phone, channelId: waConversations.channelId, consent: patients.consentStatus })
@@ -249,16 +262,16 @@ export async function sendTemplate(formData: FormData): Promise<void> {
     .leftJoin(patients, eq(waConversations.patientId, patients.id))
     .where(and(eq(waConversations.id, conversationId), tenantFilter(user, waConversations.companyId, waConversations.clinicId)))
     .limit(1);
-  if (!rows[0]) return;
+  if (!rows[0]) return { ok: false, reason: "gone" };
   const conv = rows[0];
-  if (conv.consent === "withdrawn") return;
+  if (conv.consent === "withdrawn") return { ok: false, reason: "consent" };
 
   const tpl = await db
     .select({ id: whatsappTemplates.id, name: whatsappTemplates.name, bodyText: whatsappTemplates.bodyText, status: whatsappTemplates.status })
     .from(whatsappTemplates)
     .where(and(eq(whatsappTemplates.id, templateId), eq(whatsappTemplates.companyId, user.companyId)))
     .limit(1);
-  if (!tpl[0] || tpl[0].status !== "approved") return;
+  if (!tpl[0] || tpl[0].status !== "approved") return { ok: false, reason: "template" };
 
   const channel = await channelForConversation(user, conv.channelId);
   const result = channel
@@ -282,15 +295,21 @@ export async function sendTemplate(formData: FormData): Promise<void> {
     .set({ lastMessageAt: new Date(), unread: false, channelId: channel?.id ?? conv.channelId })
     .where(eq(waConversations.id, conversationId));
   revalidatePath("/mensagens");
+  if (result.ok) return { ok: true };
+  return channel ? { ok: false, reason: "provider", detail: result.error } : { ok: false, reason: "nochannel", detail: result.error };
 }
 
 // Reenvia uma mensagem de saída que falhou (§1.8). Mantém a mesma bolha,
 // atualizando o status para enviado quando o provedor aceita.
-export async function retryMessage(formData: FormData): Promise<void> {
+export type RetryResult =
+  | { ok: true }
+  | { ok: false; reason: "gone" | "consent" | "window" | "nochannel" | "provider" | "error"; detail?: string };
+
+export async function retryMessage(formData: FormData): Promise<RetryResult> {
   const user = await requireUser();
   await assertCap(user, "inbox.view");
   const messageId = String(formData.get("messageId") ?? "");
-  if (!messageId) return;
+  if (!messageId) return { ok: false, reason: "gone" };
 
   const rows = await db
     .select({
@@ -317,8 +336,8 @@ export async function retryMessage(formData: FormData): Promise<void> {
     )
     .limit(1);
   const m = rows[0];
-  if (!m || m.direction !== "out" || m.status !== "failed") return;
-  if (m.consent === "withdrawn") return;
+  if (!m || m.direction !== "out" || m.status !== "failed") return { ok: false, reason: "gone" };
+  if (m.consent === "withdrawn") return { ok: false, reason: "consent" };
   // Espelha o guard de sendMessage (§1.5): fora da janela de 24h do WhatsApp, texto
   // livre é recusado pela Meta — só um modelo aprovado reabre a conversa. Um texto
   // que falhou (ex.: "sem número conectado") e é reenviado DEPOIS que a janela fechou
@@ -326,10 +345,10 @@ export async function retryMessage(formData: FormData): Promise<void> {
   // real recusa). Bloqueia o reenvio de texto com a janela fechada; a reabertura é via
   // sendTemplate. Instagram/e-mail não usam a janela do WhatsApp (windowExpiresAt nulo),
   // então ficam de fora deste bloqueio.
-  if (m.kind === "text" && m.platform !== "instagram" && m.platform !== "email" && !windowOpen(m.windowExpiresAt)) return;
+  if (m.kind === "text" && m.platform !== "instagram" && m.platform !== "email" && !windowOpen(m.windowExpiresAt)) return { ok: false, reason: "window" };
 
   const channel = await channelForConversation(user, m.convChannelId);
-  if (!channel) return; // segue falho; sem número não há como reenviar
+  if (!channel) return { ok: false, reason: "nochannel" }; // segue falho; sem número não há como reenviar
 
   // Claim atômico do reenvio: só quem vencer a transição 'failed'→'queued'
   // chama o provedor. Sem isso, dois cliques concorrentes em "Reenviar" (ou um
@@ -340,7 +359,7 @@ export async function retryMessage(formData: FormData): Promise<void> {
     .set({ status: "queued", statusDetail: null })
     .where(and(eq(waMessages.id, m.id), eq(waMessages.status, "failed")))
     .returning({ id: waMessages.id });
-  if (claimed.length === 0) return; // outro reenvio já venceu
+  if (claimed.length === 0) return { ok: true }; // outro reenvio já venceu
 
   try {
     const result = await providerSend({ mode: channel.mode, phoneNumberId: channel.phoneNumberId, toPhone: m.phone ?? "", kind: "text", body: m.body });
@@ -356,14 +375,18 @@ export async function retryMessage(formData: FormData): Promise<void> {
     if (result.ok) {
       await db.update(waConversations).set({ channelId: channel.id }).where(eq(waConversations.id, m.conversationId));
     }
+    revalidatePath("/mensagens");
+    return result.ok ? { ok: true } : { ok: false, reason: "provider", detail: result.error };
   } catch (e) {
     // Nunca deixa a mensagem presa em 'queued': devolve a 'failed' para seguir reenviável.
+    const detail = e instanceof Error ? e.message : "Erro ao reenviar.";
     await db
       .update(waMessages)
-      .set({ status: "failed", statusDetail: e instanceof Error ? e.message : "Erro ao reenviar." })
+      .set({ status: "failed", statusDetail: detail })
       .where(and(eq(waMessages.id, m.id), eq(waMessages.status, "queued")));
+    revalidatePath("/mensagens");
+    return { ok: false, reason: "error", detail };
   }
-  revalidatePath("/mensagens");
 }
 
 export async function markRead(formData: FormData): Promise<void> {

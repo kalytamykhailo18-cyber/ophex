@@ -370,8 +370,19 @@ export const clinics = pgTable(
     businessHours: jsonb("business_hours").$type<BusinessHours>(),
     publicBooking: boolean("public_booking").notNull().default(false),
     publicPayment: boolean("public_payment").notNull().default(false),
-    // Identificador estável da página pública de agendamento (/agendar/<slug>).
-    // Gerado ao ativar o agendamento online; único por instalação.
+    // Página pública de captação de leads (/captar/<slug>): um visitante externo
+    // deixa o contato e vira lead no funil, sem marcar horário nem pagar. Independe
+    // do agendamento online (uma clínica pode captar sem abrir a agenda pública).
+    publicLeadForm: boolean("public_lead_form").notNull().default(false),
+    // Destino do lead capturado (spec 2 "chosen pipeline and stage"). Nulo em ambos
+    // = usa o funil padrão + 1a etapa (defaultIntakeStageKey). Se o funil/etapa
+    // configurado for arquivado/removido, a captação degrada para o padrão (nunca
+    // cria o contato numa etapa órfã). onDelete set null para não travar a exclusão
+    // de um funil.
+    publicLeadPipelineId: uuid("public_lead_pipeline_id").references(() => pipelines.id, { onDelete: "set null" }),
+    publicLeadStageKey: text("public_lead_stage_key"),
+    // Identificador estável das páginas públicas (/agendar/<slug>, /captar/<slug>).
+    // Gerado ao ativar a primeira página pública; único por instalação.
     publicSlug: text("public_slug"),
     // Agendamento online: true = confirma automaticamente; false = entra como
     // solicitado e aguarda a confirmação do balcão (spec 8.3). Pagamento é Fase 4.
@@ -1192,6 +1203,36 @@ export const notifications = pgTable(
 );
 export type Notification = typeof notifications.$inferSelect;
 
+// §13 (cross-cutting): inscrições Web Push por dispositivo. Cada navegador/
+// aparelho que a pessoa autoriza gera um endpoint próprio + chaves (p256dh, auth)
+// definidas pelo próprio navegador; a entrega (RFC 8291, VAPID) é feita em
+// src/lib/push.ts. Escopo por empresa+usuário; o endpoint é único (um registro por
+// inscrição). Quando o push retorna 404/410 (inscrição expirada) a linha é removida.
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("user_agent"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("push_subscriptions_endpoint_unique").on(t.endpoint),
+    index("push_subscriptions_user_idx").on(t.userId),
+    index("push_subscriptions_company_idx").on(t.companyId),
+  ],
+);
+export type PushSubscription = typeof pushSubscriptions.$inferSelect;
+
 // Políticas de retenção por tipo de dado (spec 14.14): por quanto tempo a
 // clínica guarda cada categoria. O catálogo e o piso legal vivem em lib/lgpd;
 // aqui fica só o valor escolhido pela empresa (0 = guardar indefinidamente).
@@ -1580,7 +1621,14 @@ export const patients = pgTable(
     stage: text("stage").notNull().default("lead"),
     // Posição manual do cartão dentro da etapa no funil (menor = mais no topo).
     sortOrder: integer("sort_order").notNull().default(0),
+    // Rastreio de origem do lead (spec 2 "origin, channel, campaign"): source = a
+    // ORIGEM legível (ex.: "Formulário de captação", "Agendamento online"); channel =
+    // o meio/mídia (utm_source/utm_medium, ex.: "instagram", "google"); campaign = a
+    // campanha (utm_campaign, ex.: "verao2026"). Canais públicos preenchem channel/
+    // campaign a partir dos parâmetros do link; nulos quando não informados.
     source: text("source"),
+    sourceChannel: text("source_channel"),
+    sourceCampaign: text("source_campaign"),
     // Responsável pelo contato (spec 5.3 "change stage/owner/tags"): o usuário da
     // equipe dono deste lead/paciente no CRM. Nulo = sem responsável. É DISTINTO de
     // responsibleName (o responsável legal de um menor). onDelete set null para o
@@ -2738,6 +2786,11 @@ export const reminderRules = pgTable(
     template: text("template").notNull().default(""),
     serviceScope: jsonb("service_scope").$type<string[]>().notNull().default([]),
     oneTapConfirm: boolean("one_tap_confirm").notNull().default(true),
+    // §8 "reminders (patients and staff)": além da mensagem ao paciente, avisar
+    // também o profissional da própria agenda, por notificação interna (in-app), no
+    // mesmo horário configurado. Opt-in por regra (padrão desligado) para não gerar
+    // ruído; só vale para o lembrete de consulta.
+    notifyStaff: boolean("notify_staff").notNull().default(false),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

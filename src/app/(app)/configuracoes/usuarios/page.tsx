@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users, roles, clinics } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
+import { hasCap } from "@/lib/rbac";
 import { grantableCapabilities, sanitizeCapabilities } from "@/lib/rbac";
 import { seatCheck } from "@/lib/entitlements";
 import PageHeader from "@/components/PageHeader";
@@ -63,6 +64,11 @@ export default async function UsuariosPage() {
 
   const canAssignOwner = user.role === "owner";
   const seat = await seatCheck(user.companyId);
+  // Admin tem settings.view (vê esta tela) mas NÃO billing.manage por padrão (rbac.ts),
+  // e a tela de Assinatura exige billing.manage. Sem este gate, o "faça upgrade" levava
+  // o admin a uma página sem permissão (regra no-orphan: a visibilidade da entrada casa
+  // com a cap do destino). A quem não pode trocar o plano, mostramos texto claro.
+  const canUpgrade = hasCap(user.capabilities, "billing.manage");
 
   return (
     <div className="stagger">
@@ -78,10 +84,16 @@ export default async function UsuariosPage() {
         {seat.ok ? (
           <span>Você pode adicionar mais {seat.limit - seat.used}.</span>
         ) : (
-          <span>
-            Limite atingido. Desative alguém ou{" "}
-            <Link href="/configuracoes/assinatura" className="link font-semibold">faça upgrade</Link> para adicionar mais.
-          </span>
+          canUpgrade ? (
+            <span>
+              Limite atingido. Desative alguém ou{" "}
+              <Link href="/configuracoes/assinatura" className="link font-semibold">faça upgrade</Link> para adicionar mais.
+            </span>
+          ) : (
+            <span>
+              Limite atingido. Desative alguém, ou peça a quem cuida da assinatura da clínica um plano maior para adicionar mais.
+            </span>
+          )
         )}
       </div>
 

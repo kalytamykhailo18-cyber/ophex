@@ -31,9 +31,19 @@ export function RecategorizeControl({
     fd.set("id", documentId);
     fd.set("category", value);
     start(async () => {
-      await recategorizeDocument(fd);
+      // Ramifica no resultado: uma recusa (documento excluído em paralelo pela
+      // retenção LGPD, fora de escopo, sem permissão) mostra o motivo real em
+      // vez de um "recategorizado" falso (§2, no false success).
+      const res = await recategorizeDocument(fd);
       router.refresh();
-      toast.success("Documento recategorizado.");
+      if (res?.ok) {
+        toast.success("Documento recategorizado.");
+      } else if (res?.info) {
+        toast.info(res.info);
+      } else {
+        toast.error(res?.error ?? "Não foi possível recategorizar o documento.");
+        setValue(category); // volta a seleção ao estado real do servidor
+      }
     });
   }
 

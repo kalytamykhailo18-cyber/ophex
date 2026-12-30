@@ -19,11 +19,16 @@ export async function addDentalEntry(formData: FormData): Promise<void> {
   if (user.role !== "doctor") redirect(`/pacientes/${patientId}/prontuario/odontograma?err=perfil`);
 
   const pat = await db
-    .select({ id: patients.id, clinicId: patients.clinicId })
+    .select({ id: patients.id, clinicId: patients.clinicId, lgpd: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   if (!pat[0]) return;
+  // Titular anonimizado (LGPD §12): o prontuário é preservado por retenção legal
+  // apenas para LEITURA; gravar um NOVO lançamento clínico ressuscitaria atividade
+  // numa ficha legalmente apagada. Recusa de forma visível (a página mostra o aviso
+  // e já esconde o formulário; isto é a rede de segurança para POST direto/corrida).
+  if (pat[0].lgpd === "anonymized") return redirect(`/pacientes/${patientId}/prontuario/odontograma?err=anonimizado`);
 
   const tooth = String(formData.get("tooth") ?? "").trim();
   const condition = String(formData.get("condition") ?? "") as ToothCondition;

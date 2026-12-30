@@ -11,6 +11,7 @@ import { markWelcomeTourSeen } from "@/lib/actions/tour";
 import { ToastProvider } from "@/components/ui/Toast";
 import { UnsavedGuardProvider } from "@/components/ui/UnsavedGuard";
 import CommandPalette from "@/components/CommandPalette";
+import OfflineBanner from "@/components/OfflineBanner";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
@@ -51,6 +52,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </div>
       <Tour initiallySeen={user.welcomeTourSeen} markSeenAction={markWelcomeTourSeen} />
       <CommandPalette allowedCaps={allowedCaps} role={user.role} />
+      <OfflineBanner />
       </UnsavedGuardProvider>
     </ToastProvider>
   );

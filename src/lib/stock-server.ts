@@ -1,7 +1,7 @@
 // §14.11 Estoque (servidor, NÃO "use server"): lista itens no escopo da clínica,
 // conta procedimentos que consomem cada item e monta o histórico de movimentações
 // unindo os lançamentos manuais com o consumo vindo dos procedimentos (8.5).
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { stockItems, stockMovements, procedureMaterials } from "@/db/schema";
 import type { StockItem } from "@/db/schema";
@@ -96,12 +96,22 @@ export async function listStockMovements(user: CurrentUser, clinicId: string, li
     .where(and(eq(stockMovements.companyId, user.companyId), eq(stockMovements.clinicId, clinicId), ...(itemId ? [eq(stockMovements.stockItemId, itemId)] : [])))
     .orderBy(desc(stockMovements.createdAt))
     .limit(limit);
-  const consumption = await db
-    .select({ id: procedureMaterials.id, stockItemId: procedureMaterials.stockItemId, name: procedureMaterials.name, quantity: procedureMaterials.quantity, shortfall: procedureMaterials.shortfall, createdAt: procedureMaterials.createdAt })
-    .from(procedureMaterials)
-    .where(and(eq(procedureMaterials.companyId, user.companyId), eq(procedureMaterials.clinicId, clinicId), ...(itemId ? [eq(procedureMaterials.stockItemId, itemId)] : [])))
-    .orderBy(desc(procedureMaterials.createdAt))
-    .limit(limit);
+  // Consumo AVULSO apenas (material SEM item de estoque vinculado). Um material
+  // VINCULADO já entra no livro stockMovements como saída ("out") em
+  // addProcedureMaterial (com o delta REAL baixado), então uni-lo aqui de novo
+  // duplicaria o mesmo evento no histórico — e com a quantidade PEDIDA, não a de fato
+  // baixada numa falta (ex.: pediu 10, saiu 3 → o livro mostra -3 e esta linha
+  // mostrava -10 para o MESMO consumo). O avulso não tem linha no livro, então é aqui
+  // que ele aparece. Numa visão por item (itemId) pulamos de vez: um avulso não
+  // pertence a nenhum item, e o consumo vinculado àquele item já vem do livro acima.
+  const consumption = itemId
+    ? []
+    : await db
+        .select({ id: procedureMaterials.id, stockItemId: procedureMaterials.stockItemId, name: procedureMaterials.name, quantity: procedureMaterials.quantity, shortfall: procedureMaterials.shortfall, createdAt: procedureMaterials.createdAt })
+        .from(procedureMaterials)
+        .where(and(eq(procedureMaterials.companyId, user.companyId), eq(procedureMaterials.clinicId, clinicId), isNull(procedureMaterials.stockItemId)))
+        .orderBy(desc(procedureMaterials.createdAt))
+        .limit(limit);
 
   const nameOf = new Map<string, string>();
   const itemRows = await db.select({ id: stockItems.id, name: stockItems.name }).from(stockItems).where(and(eq(stockItems.companyId, user.companyId), eq(stockItems.clinicId, clinicId)));

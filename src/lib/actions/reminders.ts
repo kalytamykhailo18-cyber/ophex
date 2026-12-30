@@ -60,9 +60,12 @@ export async function saveReminderRule(formData: FormData): Promise<void> {
   const channel = isChannel(channelRaw) ? channelRaw : row.channel;
   const template = String(formData.get("template") ?? "").trim() || row.template;
   const oneTapConfirm = row.type === "appointment" ? formData.get("oneTapConfirm") === "on" : row.oneTapConfirm;
+  // Avisar a equipe (§8) só existe no lembrete de consulta; nos demais tipos
+  // preserva o valor atual em vez de zerá-lo num submit de outro formulário.
+  const notifyStaff = row.type === "appointment" ? formData.get("notifyStaff") === "on" : row.notifyStaff;
   await db
     .update(reminderRules)
-    .set({ offsetsHours: offsets.length ? offsets : row.offsetsHours, channel, template, oneTapConfirm, updatedAt: new Date() })
+    .set({ offsetsHours: offsets.length ? offsets : row.offsetsHours, channel, template, oneTapConfirm, notifyStaff, updatedAt: new Date() })
     .where(eq(reminderRules.id, id));
   await logAudit(audit(user), { action: "reminder.save", targetType: "reminder_rule", targetId: id, targetLabel: reminderTypeLabel(row.type), detail: `Ajustou o lembrete de ${reminderTypeLabel(row.type).toLowerCase()} (horário/canal/modelo)` });
   revalidatePath("/automacoes/lembretes");

@@ -63,6 +63,13 @@ export default function ImportWizard() {
   async function onFile(file: File | undefined) {
     setParseError(null);
     if (!file) return;
+    // Erro comum no onboarding: a clínica exporta do Excel/sistema atual como
+    // .xlsx/.xls e tenta enviar direto. Uma dica específica (como gerar o CSV)
+    // evita o "não consegui ler" genérico.
+    if (/\.(xlsx|xls|xlsm|ods|numbers)$/i.test(file.name)) {
+      setParseError("Este é um arquivo de planilha (Excel). Abra-o e use Arquivo > Salvar como / Exportar > CSV, depois envie o arquivo .csv.");
+      return;
+    }
     if (!/\.(csv|txt)$/i.test(file.name)) { setParseError("Envie um arquivo .csv."); return; }
     if (file.size > 10 * 1024 * 1024) { setParseError("Arquivo muito grande (máx. 10 MB)."); return; }
     try {

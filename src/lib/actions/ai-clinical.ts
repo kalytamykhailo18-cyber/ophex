@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { encounters, encounterAiDrafts, patients, documents, waConversations, waMessages, whatsappChannels } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
+import { withContactLock } from "@/lib/inbox/contact-lock";
 import { logAudit } from "@/lib/audit";
 import { aiConfigured, aiModelName, chat, parseJsonLoose } from "@/lib/ai";
 import { interpretAttachment, canSendDocumentToPatient, type AttachmentInterpretation } from "@/lib/ai/clinical-aware";
@@ -35,13 +36,29 @@ async function requireAuthorDraft(encounterId: string) {
   return { user, enc };
 }
 async function getOrCreateDraft(user: CurrentUser, enc: typeof encounters.$inferSelect) {
+  // Caminho rápido sem contenção: na grande maioria o rascunho já existe.
   const rows = await db.select().from(encounterAiDrafts).where(eq(encounterAiDrafts.encounterId, enc.id)).limit(1);
   if (rows[0]) return rows[0];
-  const [created] = await db
-    .insert(encounterAiDrafts)
-    .values({ companyId: user.companyId, clinicId: enc.clinicId, encounterId: enc.id, patientId: enc.patientId, createdBy: user.id })
-    .returning();
-  return created;
+  // Não há UNIQUE em encounter_id (só o índice NÃO-único aidraft_encounter_idx),
+  // então o read-then-insert acima tem corrida. Dois writes concorrentes no MESMO
+  // atendimento novo — o médico grava "no celular ou no computador" (§8.9), os dois
+  // abertos ao mesmo tempo; ou duplo-clique entre capturar-consentimento e
+  // gerar-rascunho — passavam ambos pelo "não existe" e criavam DOIS rascunhos para
+  // um único atendimento. Depois, todo .limit(1) em aceitar/descartar/gerar pega um
+  // rascunho arbitrário: consentimento registrado na linha A mas rascunho gerado na
+  // linha B faz acceptAiDraft ver status != "ready" e sair no-op — conteúdo clínico
+  // perdido em silêncio. Re-checa + insere sob a trava (mesmo padrão de
+  // ensureConversation/ensureDefaultReminders), chaveada pelo atendimento, para que
+  // o 2º pedido espere o 1º comitar, releia a linha recém-gravada e a reaproveite.
+  return withContactLock(user.companyId, `enc-ai-draft:${enc.id}`, async (tx) => {
+    const again = await tx.select().from(encounterAiDrafts).where(eq(encounterAiDrafts.encounterId, enc.id)).limit(1);
+    if (again[0]) return again[0];
+    const [created] = await tx
+      .insert(encounterAiDrafts)
+      .values({ companyId: user.companyId, clinicId: enc.clinicId, encounterId: enc.id, patientId: enc.patientId, createdBy: user.id })
+      .returning();
+    return created;
+  });
 }
 function revalidate(patientId: string, encId: string) {
   revalidatePath(`/pacientes/${patientId}/prontuario/atendimento/${encId}`);
@@ -285,7 +302,7 @@ export async function interpretAttachmentAction(documentId: string): Promise<Int
 // caminho da IA (ferramenta send_document) e o do balcão.
 // ---------------------------------------------------------------------------
 
-export type SendDocResult = { ok: boolean; error?: string; sent?: boolean };
+export type SendDocResult = { ok: boolean; error?: string; sent?: boolean; notSentReason?: string };
 
 export async function sendDocumentToPatientAction(documentId: string, patientId: string): Promise<SendDocResult> {
   const user = await requireUser();
@@ -371,5 +388,8 @@ export async function sendDocumentToPatientAction(documentId: string, patientId:
       ? { action: "ai.document.send", targetType: "patient", targetId: pat.id, targetLabel: doc.fileName, detail: "Documento enviado ao paciente (permissão e consentimento conferidos)" }
       : { action: "ai.document.send", targetType: "patient", targetId: pat.id, targetLabel: doc.fileName, detail: `Documento liberado (permissão e consentimento conferidos), mas não enviado: ${notSentReason}` },
   );
-  return { ok: true, sent };
+  // Devolve ao cliente o estado REAL da entrega: autorizado+enviado, ou
+  // autorizado mas não enviado com o motivo específico — a tela não pode dizer
+  // "enviado" quando nada saiu (regra "sem falso sucesso").
+  return { ok: true, sent, notSentReason: sent ? undefined : notSentReason ?? undefined };
 }

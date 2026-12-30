@@ -3,9 +3,11 @@ import PageHeader from "@/components/PageHeader";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { requireUser } from "@/lib/guard";
 import { resolveUserNotifications, getRolePrefRow } from "@/lib/notifications-server";
-import { resolvePrefs, allSilenced, DEFAULT_QUIET, type NotifPrefMap } from "@/lib/notifications";
+import { resolvePrefs, allSilenced, DEFAULT_QUIET, EMAIL_DELIVERY_ENABLED, type NotifPrefMap } from "@/lib/notifications";
 import { defaultCapabilitiesFor } from "@/lib/rbac";
 import { saveNotificationPrefs, resetNotificationPrefs, saveRoleNotificationDefault } from "@/lib/actions/notifications";
+import { pushDeliveryEnabled, vapidPublicKey } from "@/lib/push";
+import PushSubscribeCard from "@/components/conta/PushSubscribeCard";
 import type { Role } from "@/db/schema";
 
 export const metadata = { title: "Notificações" };
@@ -20,7 +22,7 @@ function EventRows({ resolved }: { resolved: Resolved }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-line">
       <table className="w-full text-sm">
-        <thead><tr className="bg-surface-2 text-left text-xs text-muted"><th className="p-2.5 font-medium">Evento</th><th className="p-2.5 text-center font-medium">No app</th><th className="p-2.5 text-center font-medium">E-mail</th></tr></thead>
+        <thead><tr className="bg-surface-2 text-left text-xs text-muted"><th className="p-2.5 font-medium">Evento</th><th className="p-2.5 text-center font-medium">No app</th><th className="p-2.5 text-center font-medium">E-mail{!EMAIL_DELIVERY_ENABLED ? <span className="ml-1 font-normal text-faint">(ainda não ativo)</span> : null}</th></tr></thead>
         <tbody>
           {resolved.map(({ event, pref, critical }) => (
             <tr key={event.key} data-event={event.key} className="border-t border-line align-top">
@@ -42,6 +44,11 @@ function EventRows({ resolved }: { resolved: Resolved }) {
           ))}
         </tbody>
       </table>
+      {!EMAIL_DELIVERY_ENABLED ? (
+        <p className="border-t border-line bg-surface-2 p-2.5 text-xs text-muted">
+          Os avisos <strong>no app</strong> funcionam agora. O <strong>envio por e-mail</strong> ainda não está ativo nesta instalação — sua escolha fica salva e passa a valer assim que o e-mail for ligado.
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -62,6 +69,7 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
 
   const { resolved, quiet } = await resolveUserNotifications(user);
   const silenced = allSilenced(resolved);
+  const pushKey = pushDeliveryEnabled() ? vapidPublicKey() : null;
 
   const isAdmin = user.role === "owner" || user.role === "admin";
   const role = isAdmin && sp.role && EDITABLE_ROLES.includes(sp.role) ? sp.role : "secretary";
@@ -98,6 +106,8 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
           <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Restaurando...">Restaurar padrão</SubmitButton>
         </form>
       </section>
+
+      {pushKey ? <div className="mt-5"><PushSubscribeCard vapidPublicKey={pushKey} /></div> : null}
 
       {isAdmin && (
         <section className="card card-pad mt-5" aria-labelledby="notif-papel-h">

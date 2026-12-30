@@ -102,6 +102,20 @@ function StatusTick({ status }: { status: MsgStatus }) {
   return <span title="Enviada">✓</span>;
 }
 
+// Motivo legível quando o reenvio é recusado (sem detalhe específico do provedor).
+const RETRY_REASON: Record<string, string> = {
+  window: "Janela de 24h fechada. Reabra a conversa com um modelo aprovado.",
+  consent: "O contato retirou o consentimento para receber mensagens.",
+  nochannel: "Nenhum número conectado para reenviar. Verifique o canal.",
+  offline: "Canal desconectado. A mensagem não foi enviada.",
+  provider: "O provedor recusou o envio. Tente novamente.",
+  error: "Erro ao reenviar. Tente novamente.",
+  gone: "Esta mensagem não está mais disponível para reenvio.",
+  unsupported: "Tipo de arquivo não suportado.",
+  toobig: "Arquivo acima do limite de 20 MB.",
+  template: "Modelo indisponível ou não aprovado.",
+};
+
 const POLL_MS = 3000; // how often the thread checks for new messages
 const NEAR_BOTTOM_PX = 80; // within this of the bottom counts as "reading the newest"
 const TOP_TRIGGER_PX = 48; // scrolling this close to the top loads older history
@@ -174,6 +188,7 @@ export default function ConversationView({
   const [editAt, setEditAt] = useState("");
   const [qualification, setQualification] = useState<string | null>(null);
   const [notConfigured, setNotConfigured] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   // Persiste o rascunho do campo de texto (debounced) e restaura ao montar/trocar
   // de conversa. O compositor é não-controlado (usa inputRef), então guardamos o
@@ -380,15 +395,27 @@ export default function ConversationView({
   function askAi() {
     setNotConfigured(false);
     setQualification(null);
+    setAiError(null);
     startAi(async () => {
       const res = await suggestReply(conversationId);
       if (!res.configured) {
         setNotConfigured(true);
         return;
       }
+      // §2 "todo caso é mostrado": a ação do copiloto pode recusar com um motivo
+      // (conversa fora do acesso, sem mensagens para basear a sugestão, falha da
+      // IA). Antes esse ramo era descartado em silêncio — o atendente clicava e
+      // nada acontecia. Agora o motivo aparece num aviso inline com "Tentar
+      // novamente", sem sobrescrever o rascunho que ele já estava digitando.
+      if (res.error) {
+        setAiError(res.error);
+        return;
+      }
       if (res.reply && inputRef.current) {
         inputRef.current.value = res.reply;
         writeDraft(conversationId, res.reply);
+      } else if (!res.reply) {
+        setAiError("Não consegui gerar uma sugestão agora. Tente novamente.");
       }
       if (res.qualification) setQualification(res.qualification);
     });
@@ -397,7 +424,8 @@ export default function ConversationView({
   async function handleSend(fd: FormData) {
     const body = String(fd.get("body") ?? "").trim();
     if (!body || sending) return;
-    const temp: Msg = { id: `optimistic-${Date.now()}`, direction: "out", kind: "text", body, mediaType: null, fileName: null, status: "queued", statusDetail: null, createdAt: new Date() };
+    const tempId = `optimistic-${Date.now()}`;
+    const temp: Msg = { id: tempId, direction: "out", kind: "text", body, mediaType: null, fileName: null, status: "queued", statusDetail: null, createdAt: new Date() };
     stickToBottom.current = true;
     setSending(true);
     setMessages((prev) => [...prev, temp]);
@@ -407,12 +435,23 @@ export default function ConversationView({
     writeDraft(conversationId, "");
     setQualification(null);
     setNotConfigured(false);
+    setAiError(null);
+    // O envio pode ser recusado depois que a tela carregou (consentimento retirado
+    // por webhook, janela de 24h fechada, canal caiu). Ramifica no resultado para
+    // não deixar a bolha presa em "enviando" (§52-56; nunca falhar em silêncio).
     try {
-      await sendMessage(fd);
+      const res = await sendMessage(fd);
+      if (!res.ok) {
+        setMessages((prev) => prev.map((x) => (x.id === tempId ? { ...x, status: "failed" as MsgStatus, statusDetail: res.detail ?? RETRY_REASON[res.reason] ?? "Falha no envio." } : x)));
+      }
+    } catch {
+      setMessages((prev) => prev.map((x) => (x.id === tempId ? { ...x, status: "failed" as MsgStatus, statusDetail: "Erro ao enviar. Tente novamente." } : x)));
     } finally {
       setSending(false);
     }
     // Pull the stored row straight away so the optimistic bubble reconciles fast.
+    // Quando o servidor gravou uma linha real (canal offline, provedor), o poll
+    // substitui a bolha otimista pela linha persistida com o detalhe do servidor.
     void poll();
   }
 
@@ -422,9 +461,25 @@ export default function ConversationView({
     setMessages((prev) => prev.map((x) => (x.id === messageId ? { ...x, status: "queued" as MsgStatus, statusDetail: null } : x)));
     const fd = new FormData();
     fd.set("messageId", messageId);
-    void retryMessage(fd).then(() => {
-      setMessages((prev) => prev.map((x) => (x.id === messageId ? { ...x, status: "sent" as MsgStatus, statusDetail: null } : x)));
-    });
+    // Sem falso sucesso: o reenvio pode ser recusado (janela de 24h fechada, sem
+    // número conectado, consentimento retirado, provedor). Ramifica no resultado —
+    // "enviada" só quando de fato enviou; senão volta a "falha" com o motivo exato
+    // no mesmo aviso inline (que já mostra o detalhe + "Reenviar").
+    void retryMessage(fd)
+      .then((res) => {
+        setMessages((prev) =>
+          prev.map((x) =>
+            x.id === messageId
+              ? res.ok
+                ? { ...x, status: "sent" as MsgStatus, statusDetail: null }
+                : { ...x, status: "failed" as MsgStatus, statusDetail: res.detail ?? RETRY_REASON[res.reason] ?? "Falha ao reenviar." }
+              : x,
+          ),
+        );
+      })
+      .catch(() => {
+        setMessages((prev) => prev.map((x) => (x.id === messageId ? { ...x, status: "failed" as MsgStatus, statusDetail: "Erro ao reenviar. Tente novamente." } : x)));
+      });
   }, []);
 
   // Anexo de mídia/documento (§1.7). Campos controlados para preservar o anexo
@@ -447,11 +502,22 @@ export default function ConversationView({
     const fileName = String(fd.get("fileName") ?? "").trim();
     if (!fileName) return;
     const caption = String(fd.get("caption") ?? "").trim();
-    const temp: Msg = { id: `optimistic-${Date.now()}`, direction: "out", kind: attachKind(fileName), body: caption, mediaType: null, fileName, status: "queued", statusDetail: null, createdAt: new Date() };
+    const tempId = `optimistic-${Date.now()}`;
+    const temp: Msg = { id: tempId, direction: "out", kind: attachKind(fileName), body: caption, mediaType: null, fileName, status: "queued", statusDetail: null, createdAt: new Date() };
     stickToBottom.current = true;
     setMessages((prev) => [...prev, temp]);
     setShowAttach(false);
-    await sendMedia(fd);
+    // Mesmo contrato do texto (§52-56): ramifica no resultado para a bolha não
+    // ficar presa em "enviando" quando o anexo é recusado (tipo/tamanho, janela,
+    // consentimento retirado depois que a tela carregou).
+    try {
+      const res = await sendMedia(fd);
+      if (!res.ok) {
+        setMessages((prev) => prev.map((x) => (x.id === tempId ? { ...x, status: "failed" as MsgStatus, statusDetail: res.detail ?? RETRY_REASON[res.reason] ?? "Falha no envio." } : x)));
+      }
+    } catch {
+      setMessages((prev) => prev.map((x) => (x.id === tempId ? { ...x, status: "failed" as MsgStatus, statusDetail: "Erro ao enviar. Tente novamente." } : x)));
+    }
     // Anexo enviado: o rascunho de anexo já cumpriu seu papel, limpa.
     writeAttachDraft(conversationId, null);
     setAttachFile("");
@@ -466,10 +532,20 @@ export default function ConversationView({
     const id = String(fd.get("templateId") ?? "");
     const tpl = templates.find((t) => t.id === id);
     if (!tpl) return;
-    const temp: Msg = { id: `optimistic-${Date.now()}`, direction: "out", kind: "text", body: tpl.bodyText, mediaType: null, fileName: null, status: "queued", statusDetail: null, createdAt: new Date() };
+    const tempId = `optimistic-${Date.now()}`;
+    const temp: Msg = { id: tempId, direction: "out", kind: "text", body: tpl.bodyText, mediaType: null, fileName: null, status: "queued", statusDetail: null, createdAt: new Date() };
     stickToBottom.current = true;
     setMessages((prev) => [...prev, temp]);
-    await sendTemplate(fd);
+    // Mesmo contrato do texto (§52-56): o modelo pode ser recusado (consentimento
+    // retirado, modelo não aprovado, canal caiu) — a bolha mostra o motivo.
+    try {
+      const res = await sendTemplate(fd);
+      if (!res.ok) {
+        setMessages((prev) => prev.map((x) => (x.id === tempId ? { ...x, status: "failed" as MsgStatus, statusDetail: res.detail ?? RETRY_REASON[res.reason] ?? "Falha no envio." } : x)));
+      }
+    } catch {
+      setMessages((prev) => prev.map((x) => (x.id === tempId ? { ...x, status: "failed" as MsgStatus, statusDetail: "Erro ao enviar. Tente novamente." } : x)));
+    }
     void poll();
   }
 
@@ -547,17 +623,22 @@ export default function ConversationView({
                 <span>{m.createdAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
                 {m.direction === "out" ? <StatusTick status={m.status} /> : null}
               </div>
-              {m.direction === "out" && m.status === "failed" && !m.id.startsWith("optimistic-") ? (
+              {m.direction === "out" && m.status === "failed" ? (
                 <div className="mt-1 flex items-center justify-end gap-2 text-[10px] text-white/90">
                   <span title={m.statusDetail ?? undefined}>{m.statusDetail ?? "Falha no envio"}</span>
-                  <button
-                    type="button"
-                    data-retry={m.id}
-                    onClick={() => retry(m.id)}
-                    className="rounded-full bg-white/20 px-2 py-0.5 font-semibold transition-colors hover:bg-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-                  >
-                    Reenviar
-                  </button>
+                  {/* Reenviar só numa linha já gravada (tem id real). A bolha otimista
+                      recusada (consentimento/janela) mostra o motivo sem reenvio: o
+                      reenvio não ajudaria e não há mensagem persistida para repetir. */}
+                  {!m.id.startsWith("optimistic-") ? (
+                    <button
+                      type="button"
+                      data-retry={m.id}
+                      onClick={() => retry(m.id)}
+                      className="rounded-full bg-white/20 px-2 py-0.5 font-semibold transition-colors hover:bg-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                    >
+                      Reenviar
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -676,6 +757,21 @@ export default function ConversationView({
         {notConfigured ? (
           <div className="anim-field bg-warn-50 px-4 py-2 text-xs text-warn">
             Conecte uma chave de IA para sugestões automáticas (ver aba Inteligência).
+          </div>
+        ) : null}
+        {aiError ? (
+          <div className="anim-field flex items-center justify-between gap-2 bg-danger-50 px-4 py-2 text-xs text-danger" role="alert">
+            <span>{aiError}</span>
+            <button
+              type="button"
+              onClick={askAi}
+              disabled={aiPending}
+              aria-busy={aiPending}
+              data-pending={aiPending ? "" : undefined}
+              className="shrink-0 rounded-md px-2 py-1 font-semibold underline underline-offset-2 transition-colors hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-inset disabled:opacity-60"
+            >
+              {aiPending ? "Tentando…" : "Tentar novamente"}
+            </button>
           </div>
         ) : null}
         <div className="relative">

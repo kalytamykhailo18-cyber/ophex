@@ -3,6 +3,7 @@ import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { whatsappChannels, waConversations, waMessages, patients, clinics } from "@/db/schema";
 import { resolveInboundAssignment } from "@/lib/assignment-server";
+import { emitNotification, notifyNewInboundMessage } from "@/lib/notify";
 import { withContactLock, type ContactTx } from "@/lib/inbox/contact-lock";
 
 // Recebe os webhooks da WhatsApp Cloud API (Meta). No modo sandbox, o mesmo
@@ -178,6 +179,8 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
               convReturning: true,
               // Atendimento humano assumido (§6.3): se true, a IA não responde.
               convAiPaused: existing[0].aiPaused ?? false,
+              // Conversa já existia: ninguém é "novo responsável" a avisar aqui.
+              convAssigneeId: null as string | null,
               // A conversa já existia: nenhum lead nasceu agora (sem conversão Lead).
               isNewLead: false,
             };
@@ -200,6 +203,7 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
             channel.companyId,
             clinicInfo,
             { businessTeamId: channel.businessTeamId, afterTeamId: channel.afterTeamId },
+            tx,
           );
           const [conv] = await tx
             .insert(waConversations)
@@ -224,6 +228,8 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
             isNewConversation: true,
             convReturning: !!pat,
             convAiPaused: false,
+            // Responsável resolvido pela distribuição (para avisá-lo da nova conversa).
+            convAssigneeId: routed.assigneeId,
             // Lead novo = contato criado agora (não casou com paciente existente).
             isNewLead: !pat,
           };
@@ -245,6 +251,24 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
             const { enqueueCapiEvent } = await import("@/lib/marketing/capi");
             await enqueueCapiEvent(channel.companyId, { eventName: "Lead", patientId: convPatientId, sourceType: "contact", sourceId: convPatientId });
           } catch { /* silencioso */ }
+        }
+
+        // Aviso ao responsável de uma conversa NOVA auto-atribuída pela distribuição
+        // (§13: assignments/new messages). Sem isto, o rodízio entregava a conversa a
+        // um atendente que só descobria olhando o inbox. Paridade com a atribuição
+        // manual (actions/assignment.ts). Fora do lock, best-effort, dedupe por conversa.
+        if (isNewConversation && resolved.convAssigneeId) {
+          await emitNotification({
+            userId: resolved.convAssigneeId,
+            companyId: channel.companyId,
+            event: "new_conversation",
+            title: "Nova conversa atribuída a você",
+            body: convContactName,
+            href: `/mensagens?c=${conversationId}`,
+            entityType: "conversation",
+            entityId: conversationId,
+            dedupeKey: `new_conversation:${conversationId}:${resolved.convAssigneeId}`,
+          });
         }
 
         // Claim atômico de idempotência: a checagem de wamid acima só blinda a
@@ -275,6 +299,13 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
         if (inserted.length === 0) continue;
         messages++;
 
+        // §13 "new messages": avisa o responsável de uma mensagem nova numa conversa
+        // JÁ existente (a nova já pingou em "new_conversation"). Depois do claim de
+        // idempotência (reentrega perdedora caiu no continue acima), dedupe por mensagem.
+        if (!isNewConversation) {
+          await notifyNewInboundMessage({ companyId: channel.companyId, conversationId, messageId: inserted[0].id, contactName: convContactName });
+        }
+
         // Confirmação com um toque do lembrete (§5 §2.2): uma resposta curta
         // SIM/REAGENDAR/CANCELAR a um lembrete que enviamos aplica a transição
         // real na consulta — determinística, independente do add-on de IA. Só
@@ -294,8 +325,18 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
           }
         }
 
+        // Gate !convAiPaused: quando um humano assumiu a conversa (takeover ou
+        // handoff da IA/bot), quem conduz é o humano (§5/§14.5) — a confirmação
+        // automática NÃO deve aplicar a transição nem, sobretudo, injetar uma
+        // resposta automática ("Perfeito, sua consulta está confirmada...") por
+        // cima do operador no meio do atendimento. O "sim/ok/cancelar" do paciente
+        // cai na fila do humano (a mensagem já foi gravada acima) e o operador
+        // trata pela agenda. Mesmo portão da runtime de IA logo abaixo. Clínica
+        // 100% humana não regride: suas conversas ficam aiPaused=false (não há IA
+        // de quem assumir), então a confirmação de um toque segue funcionando. O
+        // opt-out de campanha acima permanece incondicional (obrigação de LGPD).
         let reminderHandled = false;
-        if (!campaignHandled && info.kind === "text" && info.body && convPatientId) {
+        if (!campaignHandled && info.kind === "text" && info.body && convPatientId && !convAiPaused) {
           try {
             const { handleReminderReply } = await import("@/lib/automation/reminder-reply");
             const rr = await handleReminderReply(channel, { conversationId, patientId: convPatientId, phone: from, text: info.body });
@@ -310,23 +351,33 @@ export async function handleWebhookPayload(channel: WebhookChannel, payload: Met
         // reais. Best-effort: uma falha aqui nunca derruba a entrada do inbox.
         if (!campaignHandled && !reminderHandled && info.kind === "text" && info.body && convPatientId && !convAiPaused) {
           try {
-            const agentCtx = {
-              conversationId,
-              patientId: convPatientId,
-              patientName: convContactName,
-              phone: from,
-              clinicId,
-              text: info.body,
-              isNewConversation,
-              returning: convReturning,
-              clinicInfo,
-            };
-            const { runInboundAgent } = await import("@/lib/ai/runtime");
-            const r = await runInboundAgent(channel, agentCtx);
-            // Canal em modo chatbot de menu (§7.3): roda o fluxo fixo.
-            if (!r.handled) {
-              const { runMenuChatbot } = await import("@/lib/ai/chatbot-runtime");
-              await runMenuChatbot(channel, agentCtx);
+            // Assinatura suspensa (Fase 7 §6): a conta está cortada. Não gastamos
+            // tokens de IA nem enviamos resposta automática (agente ou chatbot de
+            // menu) por um inquilino suspenso — a mensagem do paciente fica salva
+            // no inbox para quando o operador reativar. Espelha o corte que o
+            // layout do app faz na UI e que loadClinicBySlug faz no agendamento/
+            // captação públicos; antes, só a UI era cortada e a IA/chatbot seguiam
+            // respondendo e gastando por uma conta inadimplente.
+            const { tenantSuspended } = await import("@/lib/entitlements");
+            if (!(await tenantSuspended(channel.companyId))) {
+              const agentCtx = {
+                conversationId,
+                patientId: convPatientId,
+                patientName: convContactName,
+                phone: from,
+                clinicId,
+                text: info.body,
+                isNewConversation,
+                returning: convReturning,
+                clinicInfo,
+              };
+              const { runInboundAgent } = await import("@/lib/ai/runtime");
+              const r = await runInboundAgent(channel, agentCtx);
+              // Canal em modo chatbot de menu (§7.3): roda o fluxo fixo.
+              if (!r.handled) {
+                const { runMenuChatbot } = await import("@/lib/ai/chatbot-runtime");
+                await runMenuChatbot(channel, agentCtx);
+              }
             }
           } catch {
             // silencioso: o atendimento humano continua disponível na conversa.

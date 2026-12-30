@@ -152,7 +152,7 @@ export async function deactivateProfessional(formData: FormData): Promise<void> 
         .select({ id: appointments.id, clinicId: appointments.clinicId, startsAt: appointments.startsAt, endsAt: appointments.endsAt })
         .from(appointments)
         .where(and(inArray(appointments.id, future), tenantFilter(user, appointments.companyId, appointments.clinicId)));
-      const outcome = await withDoctorBookingLock(target.id, async (tx) => {
+      const outcome = await withDoctorBookingLock(target.id, null, async (tx) => {
         for (const a of toMove) {
           const durationMin = a.endsAt ? Math.max(1, Math.round((a.endsAt.getTime() - a.startsAt.getTime()) / 60000)) : DEFAULT_DURATION_MIN;
           const check = await checkBooking(

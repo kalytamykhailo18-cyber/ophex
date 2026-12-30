@@ -47,6 +47,10 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
       {sp.saved === "anon" && <div className="anim-field mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Titular anonimizado. Os dados pessoais foram removidos.</div>}
       {sp.err === "confirm" && <div className="anim-field mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn">Digite {ANONYMIZE_CONFIRM_WORD} para confirmar a anonimização.</div>}
       {sp.err === "jaanon" && <div className="anim-field mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Este titular já estava anonimizado.</div>}
+      {/* saveRetentionPolicy redireciona ?err=tipo quando o tipo de dado não é
+          reconhecido; antes a página não mostrava nada e o "Salvar" parecia não
+          responder (recusa silenciosa numa tela de conformidade, §2/§12). */}
+      {sp.err === "tipo" && <div className="anim-field mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn">Escolha um tipo de dado válido. A política de retenção não foi alterada.</div>}
 
       {!manage && (
         <div className="mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">
@@ -151,11 +155,17 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
               </div>
             )}
 
-            {/* Exportação */}
-            <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-              <a href={`/configuracoes/lgpd/export/${selected.id}`} className="btn btn-xs btn-outline" data-export>Exportar dados (JSON)</a>
-              <span className="text-xs text-faint">Reúne tudo o que guardamos sobre a pessoa. A exportação é auditada.</span>
-            </div>
+            {/* Exportação — ação privilegiada (dono/admin), igual às demais: a rota
+                /export checa canManageLgpd e devolve 403. Sem este gate, um usuário
+                com settings.view mas papel-base fora de dono/admin via o botão e só
+                recebia 403 ao clicar (afordância órfã, contra o aviso de "ações
+                bloqueadas" acima). */}
+            {manage && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                <a href={`/configuracoes/lgpd/export/${selected.id}`} className="btn btn-xs btn-outline" data-export>Exportar dados (JSON)</a>
+                <span className="text-xs text-faint">Reúne tudo o que guardamos sobre a pessoa. A exportação é auditada.</span>
+              </div>
+            )}
 
             {/* Anonimização */}
             {manage && selected.lgpdStatus !== "anonymized" && (

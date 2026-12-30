@@ -183,13 +183,33 @@ export async function handleAsaasEvent(company: AsaasWebhookCompany, payload: As
       // RETURNING para saber se a virada venceu e se era reserva ONLINE: o Schedule
       // da CAPI foi adiado no publicBook para este momento (ver abaixo).
       let onlineApptForSchedule: { id: string; patientId: string | null } | null = null;
+      // Resultado VERDADEIRO da virada da consulta (p/ auditoria honesta e para
+      // detectar pagamento órfão): "confirmed" só quando ESTE webhook virou a
+      // consulta retida; "released" quando havia consulta vinculada mas ela já não
+      // estava retida (reserva liberada/expirada antes do pagamento — o cenário de
+      // falha nº1 do cliente: pagamento tardio após a janela); "already" quando já
+      // estava confirmada por outro caminho (confirmação manual de gestão); "none"
+      // quando a cobrança não tem consulta vinculada (cobrança avulsa).
+      let apptOutcome: "confirmed" | "released" | "already" | "none" = charge.appointmentId ? "released" : "none";
       if (charge.appointmentId) {
         const apptFlip = await db
           .update(appointments)
           .set({ status: "confirmed" })
           .where(and(eq(appointments.id, charge.appointmentId), eq(appointments.companyId, company.companyId), eq(appointments.status, "pending_payment")))
           .returning({ id: appointments.id, patientId: appointments.patientId, bookedOnline: appointments.bookedOnline });
-        if (apptFlip[0]?.bookedOnline) onlineApptForSchedule = { id: apptFlip[0].id, patientId: apptFlip[0].patientId };
+        if (apptFlip[0]) {
+          apptOutcome = "confirmed";
+          if (apptFlip[0].bookedOnline) onlineApptForSchedule = { id: apptFlip[0].id, patientId: apptFlip[0].patientId };
+        } else {
+          // Não virou: a consulta não estava mais retida. Lê o estado atual para
+          // distinguir "já confirmada" (benigno) de "liberada/cancelada" (órfã).
+          const [cur] = await db
+            .select({ status: appointments.status })
+            .from(appointments)
+            .where(and(eq(appointments.id, charge.appointmentId), eq(appointments.companyId, company.companyId)))
+            .limit(1);
+          apptOutcome = cur && (cur.status === "confirmed" || cur.status === "done") ? "already" : "released";
+        }
       }
       // Fase 7 §1.5: conversão Schedule da reserva ONLINE pré-paga. O publicBook ADIA
       // o Schedule enquanto a consulta está retida (pending_payment) para não inflar a
@@ -201,11 +221,25 @@ export async function handleAsaasEvent(company: AsaasWebhookCompany, payload: As
       }
       // Fase 7 §1.5: conversão Purchase para a Meta CAPI (respeita consentimento).
       await enqueueCapiEvent(company.companyId, { eventName: "Purchase", patientId: charge.patientId, valueCents: charge.amountCents, sourceType: "payment", sourceId: charge.id });
-      await sysEvent(company.companyId, charge.id, "paid", "Pagamento confirmado (webhook Asaas)", "Consulta vinculada confirmada automaticamente.", charge.amountCents);
+      const paidNote =
+        apptOutcome === "confirmed" ? "Consulta vinculada confirmada automaticamente."
+        : apptOutcome === "already" ? "A consulta vinculada já estava confirmada."
+        : apptOutcome === "released" ? "Pagamento recebido, mas a reserva do horário já havia sido liberada: nenhuma consulta foi confirmada. Concilie (reagendar ou estornar)."
+        : null;
+      await sysEvent(company.companyId, charge.id, "paid", "Pagamento confirmado (webhook Asaas)", paidNote, charge.amountCents);
       // Trilha de auditoria: a confirmação automática também é registrada (ator de
       // sistema, sem usuário), para o pagamento confirmado pelo webhook ficar na
       // auditoria como qualquer ação manual — exigência do portão da Fase 8 §4.
-      await logAudit({ id: null, name: "Webhook Asaas", companyId: company.companyId }, { action: "payment.paid_webhook", targetType: "payment", targetId: charge.id, detail: `Webhook do Asaas confirmou ${brl(charge.amountCents)}${charge.appointmentId ? " e confirmou a consulta vinculada" : ""}.` });
+      // O detalhe reflete o resultado VERDADEIRO: antes dizia sempre "e confirmou a
+      // consulta vinculada" sempre que havia appointmentId, mesmo quando a consulta
+      // já não estava retida (reserva expirada) e nada foi confirmado — auditoria
+      // falsa (§42/§52). Agora cada desfecho tem seu texto.
+      const auditDetail =
+        apptOutcome === "confirmed" ? `Webhook do Asaas confirmou ${brl(charge.amountCents)} e confirmou a consulta vinculada.`
+        : apptOutcome === "already" ? `Webhook do Asaas confirmou ${brl(charge.amountCents)}; a consulta vinculada já estava confirmada.`
+        : apptOutcome === "released" ? `Webhook do Asaas confirmou ${brl(charge.amountCents)}, mas a reserva do horário já havia sido liberada antes do pagamento: nenhuma consulta foi confirmada (conciliar/estornar).`
+        : `Webhook do Asaas confirmou ${brl(charge.amountCents)}.`;
+      await logAudit({ id: null, name: "Webhook Asaas", companyId: company.companyId }, { action: "payment.paid_webhook", targetType: "payment", targetId: charge.id, detail: auditDetail });
       // Aviso "payment_received": leque por capability (finance.view) para a equipe
       // financeira, só na virada vencedora (um aviso por confirmação). dedupeKey
       // por pagamento garante idempotência sob reentrega.
@@ -220,7 +254,24 @@ export async function handleAsaasEvent(company: AsaasWebhookCompany, payload: As
         entityId: charge.id,
         dedupeKey: `payment_received:${charge.id}`,
       });
-      return { handled: true, action: "paid", paymentId: charge.id };
+      // Pagamento órfão: entrou dinheiro para um horário que já havia sido liberado
+      // (reserva expirada antes do pagamento tardio). Não ressuscitamos a consulta
+      // (evita duplo-agendamento), mas o financeiro PRECISA ver — senão o paciente
+      // pagou e não há consulta, nem aviso. Torna o caso visível e acionável.
+      if (apptOutcome === "released") {
+        await emitNotificationByCap({
+          companyId: company.companyId,
+          clinicId: charge.clinicId,
+          event: "payment_received",
+          title: "Pagamento sem consulta ativa",
+          body: `${brl(charge.amountCents)} recebido, mas a reserva do horário já havia sido liberada. Concilie: reagendar o paciente ou estornar.`,
+          href: "/financeiro",
+          entityType: "payment",
+          entityId: charge.id,
+          dedupeKey: `payment_orphaned:${charge.id}`,
+        });
+      }
+      return { handled: true, action: apptOutcome === "released" ? "paid-orphaned" : "paid", paymentId: charge.id };
     }
     case "PAYMENT_REFUNDED": {
       if (charge.status !== "paid" && charge.status !== "partially_refunded") return { handled: true, action: "ignored", paymentId: charge.id };
@@ -249,6 +300,17 @@ export async function handleAsaasEvent(company: AsaasWebhookCompany, payload: As
         if (flippedPartial.length === 0) return { handled: true, action: "ignored", paymentId: charge.id };
         await sysEvent(company.companyId, charge.id, "partial_refunded", "Estorno parcial confirmado (webhook Asaas)", "Valor do estorno parcial disponível no painel do provedor.", null);
         await logAudit({ id: null, name: "Webhook Asaas", companyId: company.companyId }, { action: "payment.refunded_webhook", targetType: "payment", targetId: charge.id, detail: "Webhook do Asaas confirmou um estorno parcial." });
+        await emitNotificationByCap({
+          companyId: company.companyId,
+          clinicId: charge.clinicId,
+          event: "payment_refunded",
+          title: "Estorno parcial confirmado",
+          body: `Estorno parcial de ${brl(charge.amountCents)} confirmado pelo Asaas.`,
+          href: "/financeiro",
+          entityType: "payment",
+          entityId: charge.id,
+          dedupeKey: `payment_refunded:${charge.id}:partial`,
+        });
         return { handled: true, action: "partially_refunded", paymentId: charge.id };
       }
       // Estorno TOTAL. A checagem de status acima blinda só a reentrega SEQUENCIAL;
@@ -265,6 +327,21 @@ export async function handleAsaasEvent(company: AsaasWebhookCompany, payload: As
       if (flipped.length === 0) return { handled: true, action: "ignored", paymentId: charge.id };
       await sysEvent(company.companyId, charge.id, "refunded", "Estorno confirmado (webhook Asaas)", null, charge.amountCents);
       await logAudit({ id: null, name: "Webhook Asaas", companyId: company.companyId }, { action: "payment.refunded_webhook", targetType: "payment", targetId: charge.id, detail: `Webhook do Asaas confirmou o estorno de ${brl(charge.amountCents)}.` });
+      // §13 evento de pagamento: estorno confirmado (inclusive feito direto no painel
+      // do Asaas, que de outra forma só apareceria na linha do tempo da cobrança).
+      // Leque para finance.view, deduplicado por cobrança (a virada atômica acima já
+      // barra a reentrega sequencial; a dedupeKey blinda a concorrente). Nunca lança.
+      await emitNotificationByCap({
+        companyId: company.companyId,
+        clinicId: charge.clinicId,
+        event: "payment_refunded",
+        title: "Estorno confirmado",
+        body: `Estorno de ${brl(charge.amountCents)} confirmado pelo Asaas.`,
+        href: "/financeiro",
+        entityType: "payment",
+        entityId: charge.id,
+        dedupeKey: `payment_refunded:${charge.id}:total`,
+      });
       return { handled: true, action: "refunded", paymentId: charge.id };
     }
     case "PAYMENT_OVERDUE": {
@@ -281,6 +358,23 @@ export async function handleAsaasEvent(company: AsaasWebhookCompany, payload: As
         .limit(1);
       if (priorOverdue) return { handled: true, action: "ignored", paymentId: charge.id };
       await sysEvent(company.companyId, charge.id, "overdue", "Cobrança vencida (webhook Asaas)", "Pagamento não recebido até o vencimento.", null);
+      // §13 avisos de eventos de pagamento à equipe: uma cobrança que vence sem
+      // pagamento é um evento financeiro que o time precisa ver (recuperar o
+      // paciente ou conciliar), não só uma linha na linha do tempo da cobrança.
+      // Espelha o payment_received: leque para quem tem finance.view, deduplicado
+      // por cobrança (o 2o webhook já saiu em "ignored" acima, mas a dedupeKey
+      // blinda também uma reentrega concorrente). Nunca lança.
+      await emitNotificationByCap({
+        companyId: company.companyId,
+        clinicId: charge.clinicId,
+        event: "payment_overdue",
+        title: "Cobrança vencida",
+        body: `${brl(charge.amountCents)} não foi pago até o vencimento.`,
+        href: "/financeiro",
+        entityType: "payment",
+        entityId: charge.id,
+        dedupeKey: `payment_overdue:${charge.id}`,
+      });
       return { handled: true, action: "overdue", paymentId: charge.id };
     }
     case "PAYMENT_CHARGEBACK_REQUESTED":

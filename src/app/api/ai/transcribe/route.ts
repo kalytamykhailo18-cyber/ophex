@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { patients } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
+import { tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { transcribe, aiConfigured, AiNotConfigured } from "@/lib/ai";
 import { rateLimit } from "@/lib/rate-limit";
@@ -66,6 +70,40 @@ export async function POST(req: Request) {
   const file = form?.get("audio");
   if (!(file instanceof Blob)) {
     return NextResponse.json({ error: "Áudio ausente." }, { status: 400 });
+  }
+
+  // Gravar/transcrever a consulta envia o áudio do paciente a um provedor externo de
+  // STT: é "recording / AI clinical use", ação dependente de consentimento (regras §39;
+  // plano §63 scribe). A trava de consentimento NÃO pode viver só no cliente (regras §23
+  // "a UI é conveniência, nunca a barreira"); o passo irmão summarizeTranscript já exige
+  // patientId + consentStatus="granted" no servidor. Aqui era o único passo de IA clínica
+  // sem checagem no servidor — um request autenticado com patients.view transcrevia sem
+  // consentimento. Agora exige o patientId, confirma o escopo do tenant e o consentimento
+  // ANTES de gastar a chamada paga de STT, e audita o bloqueio.
+  const patientId = String(form?.get("patientId") ?? "");
+  if (!patientId) {
+    return NextResponse.json({ error: "Paciente não informado." }, { status: 400 });
+  }
+  const pt = await db
+    .select({ consentStatus: patients.consentStatus })
+    .from(patients)
+    .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
+    .limit(1);
+  // Fora do escopo do tenant => inexistente (regras §20), nunca confirma a existência.
+  if (!pt[0]) {
+    return NextResponse.json({ error: "Paciente fora do seu acesso." }, { status: 404 });
+  }
+  if (pt[0].consentStatus !== "granted") {
+    await logAudit(user, {
+      action: "ai.transcribe.blocked",
+      targetType: "patient",
+      targetId: patientId,
+      detail: "Transcrição de consulta bloqueada: sem consentimento do paciente (LGPD).",
+    });
+    return NextResponse.json(
+      { error: "Sem consentimento do paciente para uso de IA clínica. Registre o consentimento no cadastro (LGPD) antes de gravar a consulta." },
+      { status: 409 },
+    );
   }
   // Checagem confiável (o content-length pode faltar ou mentir): o tamanho real
   // do arquivo recebido manda, inclusive para rejeitar áudio vazio.

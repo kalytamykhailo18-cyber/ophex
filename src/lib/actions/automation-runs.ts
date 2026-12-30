@@ -78,13 +78,20 @@ export async function retryRunStep(formData: FormData): Promise<void> {
 }
 
 // Tirar um contato da sequência (spec 12.4): encerra a inscrição sem mais passos.
-export async function removeFromSequence(formData: FormData): Promise<void> {
+export type RemoveFromSequenceResult = { ok: true } | { ok: false; error: string };
+
+export async function removeFromSequence(formData: FormData): Promise<RemoveFromSequenceResult> {
   const user = await requireUser();
   await assertCap(user, CAP);
   const id = String(formData.get("id") ?? "");
   const run = await loadRun(user, id);
-  if (!run) return;
-  if (run.status !== "running") return; // pré-check rápido fora da trava
+  // Sem falso sucesso (§52-56): o botão é ciente-de-resultado. Antes era void — o
+  // motor roda por tick de cron e pode avançar o run a um estado terminal
+  // (concluído/saiu) entre carregar a página e confirmar; o retorno silencioso
+  // deixava o botão afirmar "Contato removido da sequência." embora o contato
+  // tivesse na verdade CONCLUÍDO a sequência sozinho (estado ≠ do aviso).
+  if (!run) return { ok: false, error: "Execução não encontrada. Atualizamos a tela." };
+  if (run.status !== "running") return { ok: false, error: "Esta execução não está mais em andamento (o contato concluiu ou saiu da sequência). Atualizamos a tela." }; // pré-check rápido fora da trava
   // Seção crítica sob trava de linha (SELECT ... FOR UPDATE), igual ao retryRunStep:
   // relê status E o array JSON steps DENTRO da transação e só então muta. Antes o
   // steps vinha de uma leitura de FORA da transação (loadRun) e o UPDATE só
@@ -108,7 +115,8 @@ export async function removeFromSequence(formData: FormData): Promise<void> {
       .where(eq(automationRuns.id, id));
     return true;
   });
-  if (!won) return;
+  if (!won) return { ok: false, error: "A execução mudou de estado antes da remoção (o contato concluiu ou saiu da sequência em paralelo). Atualizamos a tela." };
   await logAudit(audit(user), { action: "automation_run.remove_contact", targetType: "automation_run", targetId: id, targetLabel: run.contactLabel, detail: `Removeu ${run.contactLabel} da sequência` });
   revalidate(id);
+  return { ok: true };
 }

@@ -3,9 +3,22 @@ import PublicBookingForm from "@/components/public/PublicBookingForm";
 
 export const metadata = { title: "Agendar consulta" };
 
-export default async function PublicBookingPage({ params }: { params: Promise<{ slug: string }> }) {
+// Primeiro valor de um parâmetro de busca como string limpa.
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)?.trim() || undefined;
+
+export default async function PublicBookingPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { slug } = await params;
+  const sp = await searchParams;
   const clinic = await loadPublicClinic(slug);
+  // Rastreio de campanha (spec 2): canal = utm_source/medium; campanha = utm_campaign.
+  const channel = one(sp.utm_source) ?? one(sp.utm_medium);
+  const campaign = one(sp.utm_campaign);
 
   if (!clinic) {
     return (
@@ -47,7 +60,7 @@ export default async function PublicBookingPage({ params }: { params: Promise<{ 
         </div>
       ) : (
         <div className="card card-pad">
-          <PublicBookingForm slug={slug} services={services} professionals={professionals} />
+          <PublicBookingForm slug={slug} services={services} professionals={professionals} channel={channel} campaign={campaign} />
         </div>
       )}
     </main>

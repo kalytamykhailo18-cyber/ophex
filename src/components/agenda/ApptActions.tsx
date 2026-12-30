@@ -23,12 +23,13 @@ const STATUS_MSG: Record<ApptStatus, string> = {
 
 // Retorno honesto quando a ação NÃO se aplicou (antes tudo virava "sucesso", mesmo
 // numa transição inválida ou numa corrida perdida). Regra RBAC+UX: todo caso visível.
-type FailReason = "invalid" | "forbidden" | "stale" | "notfound";
+type FailReason = "invalid" | "forbidden" | "stale" | "notfound" | "slot_taken";
 const FAIL_MSG: Record<FailReason, string> = {
   forbidden: "Só a gestão pode confirmar uma consulta antes do pagamento.",
   stale: "A consulta mudou de situação em outro lugar. Atualizamos a tela.",
   notfound: "Consulta não encontrada. Atualizamos a tela.",
   invalid: "Essa mudança não é possível na situação atual da consulta.",
+  slot_taken: "Este horário já foi ocupado por outra consulta. Reabra em um novo horário.",
 };
 
 // Ações de uma consulta na agenda e no detalhe: mudança de situação, cancelar

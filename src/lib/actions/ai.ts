@@ -102,11 +102,17 @@ export async function summarizeTranscript(
   if (!transcriptText.trim()) return { configured: true, error: "Sem transcrição." };
 
   const owns = await db
-    .select({ id: patients.id })
+    .select({ id: patients.id, consentStatus: patients.consentStatus })
     .from(patients)
     .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   if (!owns[0]) return { configured: true, error: "Paciente fora do seu acesso." };
+  // Uso clínico de IA sobre os dados do paciente depende de consentimento (regras §39:
+  // "recording ... AI clinical use"; §63 scribe). Sem consentimento registrado não
+  // envia a transcrição da consulta ao provedor de IA — mesma régua dos envios ao
+  // paciente (exames/receitas/documentos). Resultado discriminado: a tela mostra o erro.
+  if (owns[0].consentStatus !== "granted")
+    return { configured: true, error: "Sem consentimento do paciente para uso de IA clínica. Registre o consentimento no cadastro (LGPD) antes de resumir a consulta." };
 
   try {
     const out = await chat(

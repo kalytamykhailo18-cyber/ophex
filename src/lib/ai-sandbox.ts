@@ -6,7 +6,7 @@
 // simular sucesso — a má configuração fica visível antes de publicar.
 
 import { flowLabel, toolByKey } from "@/lib/ai-agents";
-import { has, CLINICAL, URGENCY, COMPLAINT, RECORD_REQUEST, pickFlow, toolForFlow, argsFor, retrieveKnowledge } from "@/lib/ai/agent-plan";
+import { has, CLINICAL, URGENCY, COMPLAINT, RECORD_REQUEST, PAYMENT_DONE, PAYMENT_NEGATED, PAYMENT_STATUS_QUERY, pickFlow, toolForFlow, argsFor, retrieveKnowledge } from "@/lib/ai/agent-plan";
 import type { RetrievalDepth } from "@/lib/retrieval";
 
 export type SandboxConfig = {
@@ -40,6 +40,8 @@ function dryRunResult(key: string): string {
     case "reschedule_appointment": return "Remarcação seria aplicada após validar a consulta de origem. Nada foi alterado.";
     case "cancel_appointment": return "Cancelamento seria aplicado após o backend confirmar a consulta. Nada foi cancelado.";
     case "generate_payment_link": return "Link de cobrança (Asaas) seria gerado e enviado. Nenhuma cobrança real foi criada.";
+    case "check_payment_status": return "O status real da cobrança mais recente do paciente seria consultado (só leitura; nunca confirma pagamento por texto). Nada foi consultado nesta simulação.";
+    case "lookup_service_info": return "O preço, a duração e as regras do serviço seriam consultados no catálogo real da clínica (só leitura; nunca inventa valor). Nada foi consultado nesta simulação.";
     case "refund_payment": return "Estorno seria submetido ao provedor após validação. Nenhum valor foi devolvido.";
     case "qualify_lead": return "Qualificação (necessidade/urgência) seria registrada no cadastro. Nada foi gravado.";
     case "move_stage": return "Paciente avançaria de etapa no funil. Nada foi movido.";
@@ -112,10 +114,48 @@ export function simulateTurn(cfg: SandboxConfig, message: string, retrievalDepth
     return turn;
   }
 
+  // §6/§14.2 — o paciente PERGUNTA pelo status da cobrança. Espelha o
+  // planAgentTurn ao vivo (mesma ordem, antes de "já paguei" e do flow): quando a
+  // ferramenta foi concedida, a assistente consultaria o status real (só leitura).
+  // Sem a concessão, cai para "já paguei"/fluxo normal (handoff).
+  if (has(msg, PAYMENT_STATUS_QUERY) && cfg.tools.includes("check_payment_status")) {
+    turn.flow = "payment";
+    turn.flowLabel = flowLabel["payment"] ?? "payment";
+    turn.tool = { key: "check_payment_status", label: toolByKey["check_payment_status"].label, args: argsFor("check_payment_status"), dryRun: dryRunResult("check_payment_status") };
+    turn.reply = "Deixa eu verificar o status da sua cobrança.";
+    return turn;
+  }
+
+  // §14.3 — paciente avisa que JÁ pagou (ou manda comprovante): a IA não confere
+  // o status real da cobrança, então não reenvia um novo link nem diz que está
+  // pago; passa para um humano confirmar. (Espelha o planAgentTurn ao vivo, mesma
+  // ordem — antes do flow/ferramenta — e reusa as listas exportadas de lá.)
+  if (has(msg, PAYMENT_DONE) && !has(msg, PAYMENT_NEGATED)) {
+    turn.flow = "payment";
+    turn.flowLabel = flowLabel["payment"] ?? "payment";
+    turn.handoff = true;
+    turn.tool = handoffHuman("confirmação de pagamento");
+    turn.reply = "Obrigado por avisar! Vou pedir para a nossa equipe confirmar o seu pagamento e já te retornamos, tudo bem?";
+    return turn;
+  }
+
   // Conhecimento que puxaria (quando há nota e a mensagem é uma pergunta).
   const isQuestion = message.includes("?") || has(msg, ["valor", "preço", "preco", "quanto", "horário", "horario", "onde", "como"]);
   if (isQuestion && cfg.knowledgeNote.trim()) {
     turn.retrieved = retrieveKnowledge(cfg.knowledgeNote, message, retrievalDepth);
+  }
+
+  // §6 lookup_service_info (espelha o planAgentTurn ao vivo, mesma ordem — depois
+  // do conhecimento e antes do "preço sem conhecimento → humano"): quando a
+  // ferramenta foi concedida, a assistente consultaria o CATÁLOGO real (preço
+  // ciente de convênio, duração, pré-pagamento). Nunca inventa valor.
+  const infoQuery = has(msg, ["valor", "preço", "preco", "quanto", "quanto custa", "dura", "duração", "duracao", "quanto tempo"]);
+  if (infoQuery && cfg.tools.includes("lookup_service_info")) {
+    turn.flow = flow === "payment" ? "payment" : "questions";
+    turn.flowLabel = flowLabel[turn.flow] ?? turn.flow;
+    turn.tool = { key: "lookup_service_info", label: toolByKey["lookup_service_info"].label, args: argsFor("lookup_service_info"), dryRun: dryRunResult("lookup_service_info") };
+    turn.reply = "Deixa eu verificar essa informação para você.";
+    return turn;
   }
 
   // Pergunta de preço sem conhecimento → não inventa, passa para humano.

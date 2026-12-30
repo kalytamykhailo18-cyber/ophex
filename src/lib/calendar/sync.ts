@@ -114,6 +114,13 @@ export async function handleCalendarPayload(
   for (const ev of batch) {
     const extId = (ev.externalEventId ?? "").trim();
     if (!extId) continue;
+    // Anti-eco da sincronização de dois sentidos: um id no namespace "ophex-" é um
+    // espelho de uma consulta ORIGINADA no Ophex (ver syncAppointmentToCalendar). Se
+    // esse evento voltar pelo webhook (eco da agenda do Google), virar bloqueio
+    // duplicaria o horário que a própria consulta já ocupa — a agenda subtrairia a
+    // consulta E o bloqueio do mesmo intervalo. O Google atribui ids próprios, então
+    // o prefixo "ophex-" só aparece em eventos nossos; pular é sempre correto.
+    if (extId.startsWith("ophex-")) continue;
     const prof = ev.professionalEmail ? await professionalByEmail(companyId, ev.professionalEmail) : null;
     if (!prof || !prof.clinicId) continue;
 

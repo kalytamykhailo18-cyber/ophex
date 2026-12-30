@@ -115,12 +115,18 @@ export async function consumeSession(formData: FormData): Promise<void> {
   redirect(`/pacientes/${patientId}/pacotes?ok=sessao`);
 }
 
-export async function revertSessionUse(formData: FormData): Promise<void> {
+// Resultado discriminado: desfazer uma sessão devolve DINHEIRO (saldo pré-pago),
+// então o botão nunca pode afirmar "saldo devolvido" quando nada mudou. Cada
+// recusa silenciosa (fora do acesso, uso inexistente/corrida, duplo-clique)
+// retorna um motivo que o cliente mostra, em vez de um sucesso falso.
+export type RevertUseResult = { ok: true } | { ok: false; error: string };
+
+export async function revertSessionUse(formData: FormData): Promise<RevertUseResult> {
   const patientId = String(formData.get("patientId") ?? "");
   const useId = String(formData.get("useId") ?? "");
-  if (!patientId || !useId) return;
+  if (!patientId || !useId) return { ok: false, error: "Não foi possível identificar a sessão a desfazer." };
   const { user, patient } = await gate(patientId);
-  if (!patient) return;
+  if (!patient) return { ok: false, error: "Paciente fora do seu acesso." };
 
   // Desfazer uma sessão registrada por engano (sessão pré-paga = dinheiro do
   // cliente; antes não havia correção). Confirma que o uso pertence a um pacote
@@ -147,7 +153,7 @@ export async function revertSessionUse(formData: FormData): Promise<void> {
   // uso inexistente, apenas revalida e volta sem alterar nada.
   if (!o) {
     revalidatePath(`/pacientes/${patientId}/pacotes`);
-    return;
+    return { ok: false, error: "Esta sessão não está mais disponível para desfazer. Atualizamos a tela." };
   }
 
   // DELETE do uso + devolução do saldo na MESMA transação: sem isso, uma falha
@@ -183,11 +189,12 @@ export async function revertSessionUse(formData: FormData): Promise<void> {
   });
   if (!reverted) {
     revalidatePath(`/pacientes/${patientId}/pacotes`);
-    return;
+    return { ok: false, error: "Esta sessão já tinha sido desfeita. Atualizamos a tela." };
   }
 
   await logAudit(user, { action: "session_package.revert_use", targetType: "patient", targetId: patientId, detail: "Desfez 1 sessão registrada de um pacote (devolveu o saldo)." });
   revalidatePath(`/pacientes/${patientId}/pacotes`);
+  return { ok: true };
 }
 
 export async function cancelSessionPackage(formData: FormData): Promise<void> {

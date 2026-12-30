@@ -37,7 +37,7 @@ export async function GET(req: Request) {
   const cfFields = cfP ? await listFieldDefs(user, { entity: "contact", activeOnly: true }) : [];
   const cfField = cfP ? cfFields.find((f) => f.key === cfP) ?? null : null;
 
-  const { rows, total, won, lost, bySource, lostByReason, byCustomField } = await conversionFunnel(user, {
+  const { rows, total, won, lost, bySource, byCampaign, lostByReason, byCustomField } = await conversionFunnel(user, {
     pipelineId: selected.id,
     isDefault: !!selected.isDefault,
     start,
@@ -57,6 +57,7 @@ export async function GET(req: Request) {
   lostByReason.forEach(([reason, n]) => lines.push(["Perdas por motivo", reason, n].map(csvCell).join(";")));
   if (cfField) byCustomField.forEach(([val, n]) => lines.push([`Contatos por ${cfField.label}`, val, n].map(csvCell).join(";")));
   bySource.forEach(([src, n]) => lines.push(["Leads por origem", src, n].map(csvCell).join(";")));
+  byCampaign.forEach(([camp, n]) => lines.push(["Leads por campanha", camp, n].map(csvCell).join(";")));
 
   await logAudit(user, { action: "report.export", targetType: "report", targetLabel: "comercial-funil", detail: `Exportou o funil comercial "${selected.name}" (CSV, ${rangeLabel(range)})` });
 

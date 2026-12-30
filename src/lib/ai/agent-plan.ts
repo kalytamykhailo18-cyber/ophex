@@ -46,6 +46,38 @@ export const RECORD_REQUEST = [
   "meu diagnostico", "o que o médico escreveu", "o que o medico escreveu", "minha receita",
 ];
 
+// §14.3: o paciente avisa que JÁ pagou (ou manda o comprovante). O agente de
+// DEV não lê o status real da cobrança, então NUNCA responde "pago/não pago"
+// nem reenvia um novo link de cobrança a quem acabou de pagar — isso seria uma
+// ação errada e confusa. Passa para um humano, que confere o pagamento na
+// origem (Asaas) e confirma com o paciente.
+export const PAYMENT_DONE = [
+  "já paguei", "ja paguei", "paguei", "acabei de pagar", "fiz o pix", "fiz o pagamento",
+  "fiz a transferência", "fiz a transferencia", "efetuei o pagamento", "efetuei o pix",
+  "pagamento feito", "pagamento realizado", "já fiz o pagamento", "ja fiz o pagamento",
+  "realizei o pagamento", "comprovante", "transferência feita", "transferencia feita",
+];
+// Negações: "ainda não paguei" / "não consigo pagar" NÃO são confirmação — o
+// paciente quer pagar, então segue o fluxo normal (envio do link).
+export const PAYMENT_NEGATED = [
+  "não paguei", "nao paguei", "ainda não paguei", "ainda nao paguei",
+  "não consigo pagar", "nao consigo pagar", "não fiz o pagamento", "nao fiz o pagamento",
+  "não fiz o pix", "nao fiz o pix",
+];
+// §6/§14.2 — o paciente PERGUNTA pelo status da cobrança (não afirma que pagou).
+// Diferente de PAYMENT_DONE: aqui a assistente consulta o status REAL no backend
+// (check_payment_status), nunca confirma por texto (§7.2). Frases específicas de
+// pagamento para não colidir com um "já caiu" solto fora de contexto financeiro.
+export const PAYMENT_STATUS_QUERY = [
+  "pagamento foi confirmado", "pagamento já foi confirmado", "pagamento ja foi confirmado",
+  "confirmou o pagamento", "confirmaram o pagamento", "confirmou meu pagamento", "confirmaram meu pagamento",
+  "pagamento confirmado", "cobrança foi paga", "cobranca foi paga",
+  "caiu o pagamento", "caiu o pix", "pix caiu", "pagamento caiu",
+  "recebeu o pagamento", "receberam o pagamento", "recebeu meu pagamento", "receberam meu pagamento",
+  "status do pagamento", "status da cobrança", "status da cobranca", "status da minha cobrança", "status da minha cobranca",
+  "pagamento aprovado", "foi compensado", "compensou o pagamento",
+];
+
 // Decide o flow a partir da mensagem (heurística determinística).
 export function pickFlow(msg: string): string {
   if (has(msg, ["cancelar", "desmarcar"])) return "scheduling";
@@ -70,6 +102,8 @@ export function argsFor(key: string): string {
   switch (key) {
     case "check_availability": return "período: próximos 3 dias";
     case "generate_payment_link": return "método: pix, valor: a confirmar";
+    case "check_payment_status": return "cobrança: mais recente do paciente";
+    case "lookup_service_info": return "serviço: a partir da menção/mensagem";
     case "cancel_appointment": return "consulta: a identificar";
     case "qualify_lead": return "necessidade/urgência: a partir da conversa";
     case "create_task": return "tarefa: acompanhar paciente";
@@ -146,6 +180,10 @@ export type AgentPlan = {
   retrieved: string[];
   guardrail?: string;
   handoff: boolean;
+  // Motivo curto do encaminhamento, quando o planejador já o conhece (ex.:
+  // "confirmação de pagamento", "valor não confirmado"). O runtime usa isto na
+  // nota interna para quem assume, em vez de um motivo genérico.
+  handoffReason?: string;
   // Ferramenta que o agente pediria (pode não estar concedida — o runtime checa).
   tool?: PlannedTool;
 };
@@ -231,13 +269,57 @@ export function planAgentTurn(cfg: PlanConfig, message: string, ctx: PlanContext
     return plan;
   }
 
+  // §6/§14.2 — o paciente PERGUNTA pelo status ("já caiu? foi confirmado?").
+  // Diferente de "já paguei" (afirmação → handoff para conferir): aqui a
+  // assistente CONSULTA o status real da cobrança pelo backend (nunca confirma
+  // por texto, §7.2). Só quando a ferramenta foi concedida; sem concessão, cai
+  // para o tratamento de "já paguei"/fluxo normal (que encaminha a um humano).
+  if (has(msg, PAYMENT_STATUS_QUERY) && cfg.tools.includes("check_payment_status")) {
+    plan.flow = "payment";
+    plan.flowLabel = flowLabel["payment"] ?? "payment";
+    plan.tool = { key: "check_payment_status" };
+    plan.reply = "Deixa eu verificar o status da sua cobrança.";
+    return plan;
+  }
+
+  // §14.3 — o paciente avisa que JÁ pagou (ou envia comprovante): o agente de
+  // DEV não confere o status real da cobrança, então não reenvia um novo link
+  // nem afirma que está pago. Passa para um humano confirmar na origem. (A
+  // negação "ainda não paguei" não entra aqui: segue o fluxo normal de cobrança.)
+  if (has(msg, PAYMENT_DONE) && !has(msg, PAYMENT_NEGATED)) {
+    plan.flow = "payment";
+    plan.flowLabel = flowLabel["payment"] ?? "payment";
+    plan.handoff = true;
+    plan.handoffReason = "confirmação de pagamento";
+    if (cfg.tools.includes("handoff_human")) plan.tool = { key: "handoff_human" };
+    plan.reply = "Obrigado por avisar! Vou pedir para a nossa equipe confirmar o seu pagamento e já te retornamos, tudo bem?";
+    return plan;
+  }
+
   // Conhecimento que embasaria a resposta (quando há nota e é uma pergunta).
   const isQuestion = message.includes("?") || has(msg, ["valor", "preço", "preco", "quanto", "horário", "horario", "onde", "como"]);
   if (isQuestion && cfg.knowledgeNote.trim()) plan.retrieved = retrieveKnowledge(cfg.knowledgeNote, message, retrievalDepth);
 
+  // §6 lookup_service_info — pergunta de valor/duração de um serviço: quando a
+  // ferramenta foi concedida, a assistente responde pelo CATÁLOGO real (preço
+  // ciente de convênio, duração, pré-pagamento), em vez de depender da nota de
+  // conhecimento em texto livre ou de encaminhar por falta de valor. Nunca
+  // inventa: o executor lê o serviço real; sem casar um serviço, lista os
+  // ativos. Supera tanto o "preço sem conhecimento → humano" quanto a resposta
+  // ancorada em conhecimento, porque o catálogo é a fonte autoritativa do preço.
+  const infoQuery = has(msg, ["valor", "preço", "preco", "quanto", "quanto custa", "dura", "duração", "duracao", "quanto tempo"]);
+  if (infoQuery && cfg.tools.includes("lookup_service_info")) {
+    plan.flow = flow === "payment" ? "payment" : "questions";
+    plan.flowLabel = flowLabel[plan.flow] ?? plan.flow;
+    plan.tool = { key: "lookup_service_info", serviceHint: interp?.entities.serviceMention ?? null };
+    plan.reply = "Deixa eu verificar essa informação para você.";
+    return plan;
+  }
+
   // Preço sem conhecimento → não inventa, passa para humano.
   if (flow === "payment" && has(msg, ["valor", "preço", "preco", "quanto"]) && !cfg.knowledgeNote.trim()) {
     plan.handoff = true;
+    plan.handoffReason = "valor não confirmado";
     if (cfg.tools.includes("handoff_human")) plan.tool = { key: "handoff_human" };
     plan.reply = "Não tenho esse valor confirmado aqui para não passar uma informação errada. Vou te encaminhar para a equipe, que confirma certinho.";
     return plan;

@@ -30,6 +30,8 @@ import {
   tags,
   metaCapiEvents,
   tasks,
+  aiConversations,
+  aiConversationTurns,
 } from "@/db/schema";
 import { tenantFilter } from "@/lib/guard";
 import { likeContains } from "@/lib/sql-like";
@@ -145,6 +147,7 @@ export type SubjectExport = {
   tags: unknown[];
   capiEvents: unknown[];
   tasks: unknown[];
+  aiConversationTurns: unknown[];
 };
 
 // Reúne tudo o que a clínica guarda sobre um titular, em um objeto estruturado
@@ -153,7 +156,7 @@ export async function assembleSubjectData(user: CurrentUser, patientId: string):
   const p = await findScopedPatient(user, patientId);
   if (!p) return null;
 
-  const [appts, recs, pays, rxs, exams, procs, docs, refs, probs, meds, convs, msgs, tline, dents, packs, cdocs, guides, camps, waits, aidrafts, ptags, capi, tsks] = await Promise.all([
+  const [appts, recs, pays, rxs, exams, procs, docs, refs, probs, meds, convs, msgs, tline, dents, packs, cdocs, guides, camps, waits, aidrafts, ptags, capi, tsks, aiturns] = await Promise.all([
     db.select({ startsAt: appointments.startsAt, status: appointments.status, reason: appointments.reason })
       .from(appointments).where(and(eq(appointments.patientId, patientId), tenantFilter(user, appointments.companyId, appointments.clinicId))).orderBy(desc(appointments.startsAt)),
     db.select({ happenedAt: encounters.happenedAt, complaint: encounters.complaint, diagnosis: encounters.diagnosis, notes: encounters.notes })
@@ -247,6 +250,26 @@ export async function assembleSubjectData(user: CurrentUser, patientId: string):
     // aqui ela é entregue ao titular como dado pessoal dele.
     db.select({ titulo: tasks.title, descricao: tasks.description, tipo: tasks.type, status: tasks.status, prioridade: tasks.priority, prazo: tasks.dueAt, concluidoEm: tasks.completedAt, criadoEm: tasks.createdAt })
       .from(tasks).where(and(eq(tasks.linkContactId, patientId), tenantFilter(user, tasks.companyId, tasks.clinicId))).orderBy(desc(tasks.createdAt)),
+    // Diálogo das conversas atendidas pela IA (acesso ⇄ anonimização, Art. 18): a
+    // anonimização trata aiConversationTurns.text como dado pessoal do titular (o
+    // limpa em anonymizePatient), então o acesso precisa REVELAR o que foi dito —
+    // o turno a turno do atendimento por IA (papel + texto), com o agente e a
+    // ordem. É store distinto do waMessages (inclui turnos do simulador/sandbox e
+    // a resposta elaborada pela IA, não só o que foi enviado). Ligado pelo MESMO
+    // caminho da anonimização: conversas de IA das waConversations do titular. A
+    // anotação interna de NLU (annotation) fica de fora — metadado, não dado do
+    // titular (mesma regra do encounterAiDrafts, que omite modelo/flag).
+    db.select({ agente: aiConversations.agentName, papel: aiConversationTurns.role, texto: aiConversationTurns.text, ordem: aiConversationTurns.position, em: aiConversationTurns.createdAt })
+      .from(aiConversationTurns)
+      .innerJoin(aiConversations, eq(aiConversationTurns.conversationId, aiConversations.id))
+      .where(and(
+        eq(aiConversationTurns.companyId, user.companyId),
+        inArray(
+          aiConversations.waConversationId,
+          db.select({ id: waConversations.id }).from(waConversations).where(and(eq(waConversations.patientId, patientId), tenantFilter(user, waConversations.companyId, waConversations.clinicId))),
+        ),
+      ))
+      .orderBy(asc(aiConversationTurns.createdAt)),
   ]);
 
   return {
@@ -300,6 +323,7 @@ export async function assembleSubjectData(user: CurrentUser, patientId: string):
       etiquetas: ptags.length,
       eventosConversao: capi.length,
       tarefas: tsks.length,
+      turnosConversaIa: aiturns.length,
     },
     appointments: appts,
     encounters: recs,
@@ -324,5 +348,6 @@ export async function assembleSubjectData(user: CurrentUser, patientId: string):
     tags: ptags,
     capiEvents: capi,
     tasks: tsks,
+    aiConversationTurns: aiturns,
   };
 }

@@ -1885,7 +1885,7 @@ async function main() {
   await db.insert(notifications).values([
     { companyId: demo.id, clinicId: centro.id, userId: ownerCentro.id, event: "task_assigned", title: "Nova tarefa atribuída", body: "Preparar relatório de retorno de pacientes.", href: "/tarefas", entityType: "task", dedupeKey: "seed-notif-1", createdAt: new Date(now.getTime() - 3 * 60 * 60 * 1000) },
     { companyId: demo.id, clinicId: centro.id, userId: ownerCentro.id, event: "payment_overdue", title: "Cobrança vencida", body: "Infiltração guiada de Carlos Mendes está vencida.", href: "/financeiro", entityType: "payment", dedupeKey: "seed-notif-2", createdAt: new Date(now.getTime() - 26 * 60 * 60 * 1000) },
-    { companyId: demo.id, clinicId: centro.id, userId: ownerCentro.id, event: "stock_low", title: "Estoque baixo", body: "Corticoide injetável abaixo do nível mínimo.", href: "/configuracoes/estoque", entityType: "stock", dedupeKey: "seed-notif-3", readAt: new Date(now.getTime() - 40 * 60 * 60 * 1000), createdAt: new Date(now.getTime() - 48 * 60 * 60 * 1000) },
+    { companyId: demo.id, clinicId: centro.id, userId: ownerCentro.id, event: "low_stock", title: "Estoque baixo", body: "Corticoide injetável abaixo do nível mínimo.", href: "/configuracoes/estoque", entityType: "stock", dedupeKey: "seed-notif-3", readAt: new Date(now.getTime() - 40 * 60 * 60 * 1000), createdAt: new Date(now.getTime() - 48 * 60 * 60 * 1000) },
   ]);
 
   // Papéis personalizados (spec 14.8): perfis de permissão montados pela clínica.

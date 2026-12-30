@@ -3,6 +3,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { integrations, waConversations, waMessages, patients, clinics } from "@/db/schema";
 import { resolveInboundAssignment } from "@/lib/assignment-server";
+import { emitNotification, notifyNewInboundMessage } from "@/lib/notify";
 import { withContactLock } from "@/lib/inbox/contact-lock";
 
 // Fase 7 §1.1 — Instagram Direct no mesmo inbox. A Meta chama
@@ -127,7 +128,7 @@ export async function handleInstagramPayload(
             .update(waConversations)
             .set({ lastMessageAt: now, unread: true, status: "open", snoozedUntil: null })
             .where(eq(waConversations.id, existing[0].id));
-          return { conversationId: existing[0].id, isNew: false, patientId: existing[0].patientId };
+          return { conversationId: existing[0].id, isNew: false, patientId: existing[0].patientId, assigneeId: null as string | null, contactName: existing[0].contactName };
         }
         // Contato novo pelo Instagram = lead (sem duplicar). O vínculo a um
         // paciente já existente entre canais é tratado no §1.3.
@@ -139,7 +140,7 @@ export async function handleInstagramPayload(
         const routed = await resolveInboundAssignment(conn.companyId, clinicInfo, {
           businessTeamId: null,
           afterTeamId: null,
-        });
+        }, tx);
         const [conv] = await tx
           .insert(waConversations)
           .values({
@@ -157,9 +158,25 @@ export async function handleInstagramPayload(
             unread: true,
           })
           .returning({ id: waConversations.id });
-        return { conversationId: conv.id, isNew: true, patientId: createdPatient.id };
+        return { conversationId: conv.id, isNew: true, patientId: createdPatient.id, assigneeId: routed.assigneeId, contactName };
       });
       const conversationId = resolved.conversationId;
+
+      // §13 assignments/new messages: avisa o responsável de uma conversa NOVA
+      // auto-atribuída pela distribuição (paridade com WhatsApp/atribuição manual).
+      if (resolved.isNew && resolved.assigneeId) {
+        await emitNotification({
+          userId: resolved.assigneeId,
+          companyId: conn.companyId,
+          event: "new_conversation",
+          title: "Nova conversa atribuída a você",
+          body: resolved.contactName,
+          href: `/mensagens?c=${conversationId}`,
+          entityType: "conversation",
+          entityId: conversationId,
+          dedupeKey: `new_conversation:${conversationId}:${resolved.assigneeId}`,
+        });
+      }
       // Fase 7 §1.5: um lead novo vindo do Instagram é uma conversão Lead (CAPI).
       // Fora do lock (efeito externo); só quando a conversa/lead nasceu agora.
       if (resolved.isNew && resolved.patientId) {
@@ -193,6 +210,12 @@ export async function handleInstagramPayload(
         .returning({ id: waMessages.id });
       if (inserted.length === 0) continue;
       messages++;
+
+      // §13 "new messages": avisa o responsável de uma mensagem nova numa conversa
+      // JÁ existente (a nova já pingou em "new_conversation"). Dedupe por mensagem.
+      if (!resolved.isNew) {
+        await notifyNewInboundMessage({ companyId: conn.companyId, conversationId, messageId: inserted[0].id, contactName: resolved.contactName });
+      }
     }
   }
 

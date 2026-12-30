@@ -4,6 +4,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, dentalEntries } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { logAudit } from "@/lib/audit";
 import { addDentalEntry, removeDentalEntry } from "@/lib/actions/dental";
 import {
   PERMANENT_UPPER_RIGHT, PERMANENT_UPPER_LEFT, PERMANENT_LOWER_LEFT, PERMANENT_LOWER_RIGHT,
@@ -33,12 +34,32 @@ export default async function OdontogramaPage({
   const { tooth: toothP, err, ok } = await searchParams;
 
   const patRows = await db
-    .select({ id: patients.id, name: patients.name })
+    .select({ id: patients.id, name: patients.name, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   const patient = patRows[0];
   if (!patient) notFound();
+  // Titular anonimizado (LGPD §12): prontuário preservado só para LEITURA — sem
+  // novos lançamentos. Esconde o formulário e mostra o motivo (o server também
+  // recusa, para POST direto). Evita o clique sem efeito (regra "todo caso visível").
+  const isAnonymized = patient.lgpdStatus === "anonymized";
+
+  // Acesso a dado clínico é auditado (§1 "abrir prontuário vai ao log" / §12
+  // "acesso clínico na trilha"): o odontograma é a evolução por dente do paciente,
+  // conteúdo clínico como qualquer outra sub-página do prontuário (atendimento,
+  // exame, procedimento, documentos já auditam o open). Sem isto, navegar direto
+  // para esta sub-página exibia o histórico odontológico sem registro de acesso —
+  // o único furo na trilha entre as sub-páginas clínicas. Só depois de resolver um
+  // paciente real e no escopo do tenant; os perfis não clínicos já foram barrados
+  // acima (redirect /sem-permissao), então só quem pode ver o clínico chega aqui.
+  await logAudit(user, {
+    action: "dental.chart.open",
+    targetType: "patient",
+    targetId: patient.id,
+    targetLabel: patient.name,
+    detail: "Abriu o odontograma",
+  });
 
   const entries = await db
     .select({ id: dentalEntries.id, tooth: dentalEntries.tooth, condition: dentalEntries.condition, surface: dentalEntries.surface, note: dentalEntries.note, performedByName: dentalEntries.performedByName, createdAt: dentalEntries.createdAt })
@@ -52,8 +73,12 @@ export default async function OdontogramaPage({
 
   const selected = toothP && isValidTooth(toothP) ? toothP : null;
   const selectedHistory = selected ? entries.filter((e) => e.tooth === selected) : [];
+  // "arcada" é o lançamento geral (higiene, observação da boca) que o backend e o
+  // isValidTooth já aceitam; damos a ele um ponto de entrada clicável no mapa para
+  // não ficar uma capacidade órfã (regra "sem páginas órfãs" §66).
+  const selLabel = selected === "arcada" ? "Arcada (geral)" : `Dente ${selected}`;
 
-  const errMsg = err === "perfil" ? "Apenas o profissional registra no odontograma." : err === "dente" ? "Dente inválido." : err === "condicao" ? "Escolha uma condição." : null;
+  const errMsg = err === "perfil" ? "Apenas o profissional registra no odontograma." : err === "dente" ? "Dente inválido." : err === "condicao" ? "Escolha uma condição." : err === "anonimizado" ? "Titular anonimizado (LGPD): o odontograma fica em leitura e não aceita novos lançamentos." : null;
 
   const base = `/pacientes/${id}/prontuario/odontograma`;
   const Tooth = ({ code }: { code: string }) => {
@@ -108,16 +133,33 @@ export default async function OdontogramaPage({
           <Row teeth={DECIDUOUS_UPPER} label="Superior (decíduos)" />
           <Row teeth={DECIDUOUS_LOWER} label="Inferior (decíduos)" />
         </div>
-        <p className="mt-3 text-xs text-faint">Clique num dente para ver a evolução e registrar.</p>
+        <div className="mt-3 flex items-center gap-3 border-t border-line pt-3">
+          <span className="w-28 shrink-0 text-xs text-faint">Geral</span>
+          <Link
+            href={`${base}?tooth=arcada`}
+            data-tooth="arcada"
+            aria-label={`Arcada, lançamento geral${current.get("arcada") ? `, ${conditionLabel[current.get("arcada")!]}` : ", sem registro"}`}
+            aria-current={selected === "arcada" || undefined}
+            className={`inline-flex cursor-pointer items-center rounded border px-3 py-1.5 text-xs font-medium shadow-[0_1px_1px_rgba(16,24,40,0.05)] transition-all duration-150 ease-out hover:-translate-y-0.5 hover:border-brand hover:shadow-[var(--shadow-card)] active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${selected === "arcada" ? "-translate-y-0.5 border-brand bg-brand-50 text-brand ring-2 ring-brand ring-offset-1" : "bg-surface-2 text-muted border-line"}`}
+            title="Lançamento geral da arcada (sem dente específico): higiene, observação da boca"
+          >
+            Arcada / geral
+          </Link>
+        </div>
+        <p className="mt-3 text-xs text-faint">Clique num dente — ou em Arcada / geral — para ver a evolução e registrar.</p>
       </div>
 
       {/* Dente selecionado: evolução + registro */}
       {selected ? (
         <div className="anim-field card card-pad" data-tooth-detail data-selected-tooth={selected}>
-          <h2 className="section-title mb-1">Dente {selected}</h2>
+          <h2 className="section-title mb-1">{selLabel}</h2>
           <p className="mb-3 text-xs text-faint">Estado atual: <span className="text-ink" data-tooth-current>{current.get(selected) ? conditionLabel[current.get(selected)!] : "sem registro"}</span></p>
 
-          {canAuthor ? (
+          {isAnonymized ? (
+            <p className="mb-4 rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs text-muted" data-dental-anonymized>
+              Titular anonimizado (LGPD): o odontograma fica preservado para retenção legal, em leitura. Não há novos lançamentos.
+            </p>
+          ) : canAuthor ? (
             <form action={addDentalEntry} className="mb-4 grid gap-2 border-b border-line pb-4 sm:grid-cols-4" data-dental-form>
               <input type="hidden" name="patientId" value={id} />
               <input type="hidden" name="tooth" value={selected} />
@@ -134,7 +176,7 @@ export default async function OdontogramaPage({
                 <input name="note" maxLength={500} placeholder="Observação do lançamento" className="input input-sm w-full" data-dental-note />
               </label>
               <div className="sm:col-span-4">
-                <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Registrando..." data-dental-save>Registrar no dente {selected}</SubmitButton>
+                <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Registrando..." data-dental-save>{selected === "arcada" ? "Registrar na arcada" : `Registrar no dente ${selected}`}</SubmitButton>
               </div>
             </form>
           ) : (

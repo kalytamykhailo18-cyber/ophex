@@ -5,10 +5,11 @@ import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { clinicalTemplates, clinicalFavorites, favoriteKindEnum } from "@/db/schema";
+import { clinicalTemplates, clinicalFavorites, favoriteKindEnum, companies } from "@/db/schema";
 import type { TemplateSection, TemplateVital } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
+import { starterTemplateForSpecialty } from "@/lib/onboarding";
 import type { CurrentUser } from "@/lib/auth";
 
 export type TemplateState = { error?: string; ok?: boolean } | undefined;
@@ -102,6 +103,47 @@ export async function createTemplate(_prev: TemplateState, formData: FormData): 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: "template.create", targetType: "template", targetId: created.id, targetLabel: parsed.data.name, detail: `Criou o modelo clínico ${parsed.data.name}` },
+  );
+  redirect(`/configuracoes/modelos-clinicos/${created.id}`);
+}
+
+// Aplica o modelo de prontuário inicial (STARTER_RECORD_TEMPLATE) para empresas já
+// integradas que ainda não têm nenhum modelo clínico — mesma ação que o onboarding
+// faz para inquilinos novos (§11), agora acionável no estado vazio da biblioteca.
+// Guard por empresa: SÓ cria se não houver nenhum modelo (idempotente; barra um POST
+// direto que duplicaria). Leva o usuário ao modelo criado para ele ajustar.
+export async function applyStarterTemplate(): Promise<void> {
+  const user = await requireConfig();
+  const existing = await db
+    .select({ id: clinicalTemplates.id })
+    .from(clinicalTemplates)
+    .where(eq(clinicalTemplates.companyId, user.companyId))
+    .limit(1);
+  if (existing[0]) {
+    // Já tem modelo: no-op idempotente, volta à lista (nada é duplicado).
+    revalidatePath("/configuracoes/modelos-clinicos");
+    redirect("/configuracoes/modelos-clinicos");
+  }
+  // Usa o layout tailored da especialidade da empresa quando houver (§11), senão o
+  // modelo geral SOAP — mesma escolha que o onboarding faz.
+  const [co] = await db.select({ specialty: companies.specialty }).from(companies).where(eq(companies.id, user.companyId)).limit(1);
+  const starter = starterTemplateForSpecialty(co?.specialty ?? null);
+  const [created] = await db
+    .insert(clinicalTemplates)
+    .values({
+      companyId: user.companyId,
+      name: starter.name,
+      kind: "encounter",
+      specialty: co?.specialty ?? null,
+      sections: starter.sections,
+      vitals: starter.vitals,
+      isDefault: true,
+      createdBy: user.id,
+    })
+    .returning({ id: clinicalTemplates.id });
+  await logAudit(
+    { id: user.id, name: user.name, companyId: user.companyId },
+    { action: "template.create", targetType: "template", targetId: created.id, targetLabel: starter.name, detail: `Aplicou o modelo clínico inicial "${starter.name}"` },
   );
   redirect(`/configuracoes/modelos-clinicos/${created.id}`);
 }

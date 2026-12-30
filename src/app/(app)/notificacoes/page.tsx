@@ -23,7 +23,7 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
 
   return (
     <div className="stagger">
-      <PageHeader title="Avisos" subtitle="O que precisa da sua atenção: tarefas atribuídas a você e prazos vencendo. Nada se perde no meio do dia.">
+      <PageHeader title="Avisos" subtitle="O que precisa da sua atenção, dentro do seu acesso: conversas e tarefas atribuídas, menções, pedidos de agendamento, pagamentos, prazos e segurança da conta. Nada se perde no meio do dia.">
         {unread > 0 ? <MarkAllReadButton /> : null}
       </PageHeader>
 
@@ -45,7 +45,7 @@ export default async function NotificacoesPage({ searchParams }: { searchParams:
         <div className="empty">
           <IconBell className="mx-auto h-8 w-8 text-faint" />
           <p className="mt-2 text-sm font-medium text-ink">Nenhum aviso por aqui</p>
-          <p className="text-xs text-faint">Quando algo precisar de você — uma tarefa atribuída ou um prazo vencido — aparece nesta lista.</p>
+          <p className="text-xs text-faint">Quando algo precisar de você — uma conversa ou tarefa atribuída, uma menção, um pagamento ou um prazo — aparece nesta lista.</p>
         </div>
         )
       ) : (

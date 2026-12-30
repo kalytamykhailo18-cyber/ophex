@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import Link from "next/link";
 import { loginAction } from "@/lib/actions/auth";
 import { IconActivity, IconCheck } from "@/components/icons";
@@ -9,6 +9,15 @@ import { PasswordInput } from "@/components/ui/PasswordInput";
 
 export default function LoginPage() {
   const [state, action, pending] = useActionState(loginAction, undefined);
+  // Motivo de ter caído no login: uma sessão expirada/revogada avisa a pessoa (§73),
+  // em vez de ela adivinhar por que precisa entrar de novo. Lido do query no cliente
+  // (sem exigir fronteira de Suspense do useSearchParams nesta tela sem SEO).
+  const [sessionMsg, setSessionMsg] = useState<string | null>(null);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("motivo") === "sessao") {
+      setSessionMsg("Sua sessão expirou. Entre novamente para continuar.");
+    }
+  }, []);
 
   return (
     <main className="grid min-h-screen lg:grid-cols-2">
@@ -65,6 +74,10 @@ export default function LoginPage() {
 
           <h1 className="page-title">Entrar</h1>
           <p className="page-sub">Acesse o painel da sua clínica.</p>
+
+          {sessionMsg ? (
+            <p role="status" aria-live="polite" className="anim-field mt-4 rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-sm text-warn">{sessionMsg}</p>
+          ) : null}
 
           <form action={action} className="mt-6 space-y-4">
             <div>

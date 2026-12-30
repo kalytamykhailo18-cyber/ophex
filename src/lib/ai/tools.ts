@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "crypto";
-import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { saoPauloWallNow, saoPauloCalendarDateUtc } from "@/lib/tz";
 import {
@@ -272,7 +272,7 @@ async function doCreateAppointment(ctx: ToolContext, call: PlannedTool): Promise
   if (prepayRequired && amountCents > 0 && svc) {
     // Seção crítica sob o advisory lock por profissional: re-check + insert juntos,
     // para que dois pedidos concorrentes não reservem o mesmo horário.
-    const reserved = await withDoctorBookingLock(chosen.doctorId, async (tx) => {
+    const reserved = await withDoctorBookingLock(chosen.doctorId, null, async (tx) => {
       const recheck = await checkBooking(scope, { doctorId: chosen.doctorId, startsAt: start, durationMin: duration });
       if (!recheck.ok) return { ok: false as const, reason: recheck.reason };
       const [row] = await tx
@@ -360,7 +360,7 @@ async function doCreateAppointment(ctx: ToolContext, call: PlannedTool): Promise
   const clinicRow = await db.select({ onlineAutoConfirm: clinics.onlineAutoConfirm }).from(clinics).where(eq(clinics.id, ctx.clinicId)).limit(1);
   const autoConfirm = clinicRow[0]?.onlineAutoConfirm ?? false;
   // Seção crítica sob o advisory lock por profissional: re-check + insert juntos.
-  const booked = await withDoctorBookingLock(chosen.doctorId, async (tx) => {
+  const booked = await withDoctorBookingLock(chosen.doctorId, null, async (tx) => {
     const recheck = await checkBooking(scope, { doctorId: chosen.doctorId, startsAt: start, durationMin: duration });
     if (!recheck.ok) return { ok: false as const, reason: recheck.reason };
     const [row] = await tx
@@ -492,7 +492,7 @@ async function doReschedule(ctx: ToolContext, call: PlannedTool): Promise<ToolRe
 
   // Seção crítica sob o advisory lock por profissional: re-check + update juntos,
   // para que duas remarcações concorrentes não caiam no mesmo horário livre.
-  const moved = await withDoctorBookingLock(appt.doctorId, async (tx) => {
+  const moved = await withDoctorBookingLock(appt.doctorId, null, async (tx) => {
     const recheck = await checkBooking(scope, { doctorId: appt.doctorId!, startsAt: start, durationMin: duration, excludeApptId: appt.id });
     if (!recheck.ok) return { ok: false as const, reason: recheck.reason };
     // Condiciona a um estado ainda ativo: se a consulta foi cancelada/concluída
@@ -523,6 +523,21 @@ async function doReschedule(ctx: ToolContext, call: PlannedTool): Promise<ToolRe
     detail: `Consulta remarcada pela assistente virtual para ${start.toLocaleString("pt-BR", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" })}.`,
   });
   await auditTool(ctx, "reschedule_appointment", `consulta=${appt.id} novo=${start.toISOString()}`, "consulta remarcada");
+  // §13 — a equipe precisa saber de uma remarcação feita pelo paciente (aqui, via
+  // assistente): o horário mudou na agenda sem ninguém do balcão envolvido, espelho
+  // do aviso de cancelamento. dedupeKey inclui o novo horário para que uma segunda
+  // remarcação real avise de novo, mas uma repetição no mesmo horário não duplique.
+  await emitNotificationByCap({
+    companyId: ctx.companyId,
+    clinicId: ctx.clinicId,
+    event: "appointment_rescheduled",
+    title: "Consulta remarcada",
+    body: `${ctx.patientName} remarcou a consulta pela assistente virtual para ${start.toLocaleString("pt-BR", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" })}.`,
+    href: "/agenda",
+    entityType: "appointment",
+    entityId: appt.id,
+    dedupeKey: `appointment_rescheduled:${appt.id}:${start.getTime()}`,
+  });
   // start é um horário FLUTUANTE (parede da clínica gravada como UTC). Renderiza
   // com timeZone:"UTC" para mostrar os dígitos crus (= hora de parede SP), robusto
   // ao fuso do servidor; sem isto, só acerta porque o servidor roda em UTC e um
@@ -576,6 +591,20 @@ async function doCancel(ctx: ToolContext): Promise<ToolResult> {
     detail: "Consulta cancelada pela assistente virtual (a pedido do paciente).",
   });
   await auditTool(ctx, "cancel_appointment", `consulta=${appt.id}`, "consulta cancelada");
+  // §13 — a equipe precisa saber de um cancelamento feito pelo paciente (aqui, via
+  // assistente): o horário foi liberado e pode exigir remarcação/encaixe. Mesmo
+  // leque por agenda.view e dedupe por consulta do appointment_request.
+  await emitNotificationByCap({
+    companyId: ctx.companyId,
+    clinicId: ctx.clinicId,
+    event: "appointment_canceled",
+    title: "Consulta cancelada",
+    body: `${ctx.patientName} cancelou a consulta pela assistente virtual. O horário foi liberado.`,
+    href: "/agenda",
+    entityType: "appointment",
+    entityId: appt.id,
+    dedupeKey: `appointment_canceled:${appt.id}`,
+  });
   return { ok: true, confirmation: "Pronto, cancelei sua consulta. Se quiser, posso ajudar a marcar outra.", data: { appointmentId: appt.id, status: "canceled" } };
 }
 
@@ -839,6 +868,91 @@ async function doGeneratePaymentLink(ctx: ToolContext, call: PlannedTool): Promi
   return { ok: true, confirmation: `Preparei a cobrança de ${formatBRL(amountCents)} via PIX para garantir o seu horário.${linkLine}`, data: { paymentId: p.id, amountCents, status: "pending", invoiceUrl: charge.ok ? charge.invoiceUrl : null } };
 }
 
+// Consulta o status REAL da cobrança do paciente (spec §6 check_payment_status,
+// §14.2 "acompanhar o status da cobrança"). SOMENTE LEITURA: nunca marca como
+// pago — a confirmação é exclusiva do webhook do provedor (§7.2). É o par honesto
+// do generate_payment_link: em vez de tratar "já paguei" como prova (isso é
+// handoff), aqui a assistente lê o status gravado pelo backend. Lê a cobrança
+// mais recente do paciente no escopo do inquilino e devolve uma mensagem segura.
+async function doCheckPaymentStatus(ctx: ToolContext): Promise<ToolResult> {
+  const [pay] = await db
+    .select({ id: payments.id, status: payments.status, amountCents: payments.amountCents, invoiceUrl: payments.asaasInvoiceUrl })
+    .from(payments)
+    .where(and(eq(payments.companyId, ctx.companyId), eq(payments.patientId, ctx.patientId)))
+    .orderBy(desc(payments.createdAt))
+    .limit(1);
+  if (!pay) {
+    await auditTool(ctx, "check_payment_status", `paciente=${ctx.patientName}`, "sem cobrança no nome do paciente");
+    return { ok: true, confirmation: "Não encontrei nenhuma cobrança no seu nome no momento. Se precisar, posso preparar uma para você.", data: { status: "none" } };
+  }
+  let confirmation: string;
+  if (pay.status === "paid") {
+    confirmation = "Seu pagamento está confirmado. Seu horário está garantido.";
+  } else if (pay.status === "partially_paid") {
+    confirmation = `Consta um pagamento parcial da sua cobrança de ${formatBRL(pay.amountCents)}. Ainda falta concluir o restante.`;
+  } else if (pay.status === "pending" || pay.status === "sent" || pay.status === "awaiting") {
+    const linkLine = pay.invoiceUrl ? ` Se ainda não pagou, aqui está o link: ${pay.invoiceUrl}` : "";
+    confirmation = `Sua cobrança de ${formatBRL(pay.amountCents)} ainda consta como aguardando pagamento.${linkLine}`;
+  } else if (pay.status === "failed" || pay.status === "expired") {
+    confirmation = `A última cobrança de ${formatBRL(pay.amountCents)} não foi concluída. Posso gerar um novo link para você.`;
+  } else if (pay.status === "canceled") {
+    confirmation = "Sua última cobrança foi cancelada. Se precisar, posso preparar uma nova.";
+  } else if (pay.status === "refunded" || pay.status === "partially_refunded") {
+    confirmation = `Sua cobrança de ${formatBRL(pay.amountCents)} consta como estornada.`;
+  } else {
+    // in_dispute e quaisquer outros estados sensíveis: não arrisca uma leitura
+    // errada ao paciente — encaminha para a equipe conferir na origem.
+    await auditTool(ctx, "check_payment_status", `paciente=${ctx.patientName} status=${pay.status}`, "status requer revisão humana — encaminhado");
+    return { ok: false, deferred: true, error: "Vou pedir para a equipe verificar o status do seu pagamento e já te retorno." };
+  }
+  await auditTool(ctx, "check_payment_status", `paciente=${ctx.patientName}`, `status consultado: ${pay.status}`);
+  return { ok: true, confirmation, data: { paymentId: pay.id, status: pay.status, amountCents: pay.amountCents } };
+}
+
+// Consulta informações de um serviço (spec §6 lookup_service_info, SOMENTE
+// LEITURA, a partir do catálogo REAL da clínica). Responde preço (ciente de
+// convênio), duração e regra de pré-pagamento com autoridade — nunca inventa
+// valor. Tenta casar o serviço citado (dica do planejador OU nome presente na
+// mensagem); sem casar, apresenta os serviços ativos para o paciente escolher.
+// É o par de venda do generate_payment_link: informa o valor e já oferece
+// seguir para o agendamento.
+async function doLookupServiceInfo(ctx: ToolContext, call: PlannedTool, message: string): Promise<ToolResult> {
+  const rows = await db
+    .select({ id: services.id, name: services.name, priceCents: services.priceCents, insurancePriceCents: services.insurancePriceCents, prepayRule: services.prepayRule, durationMin: services.durationMin })
+    .from(services)
+    .where(and(eq(services.companyId, ctx.companyId), eq(services.active, true)))
+    .orderBy(asc(services.name));
+  if (rows.length === 0) {
+    await auditTool(ctx, "lookup_service_info", `dica=${call.serviceHint ?? "—"}`, "sem serviços no catálogo — encaminhado");
+    return { ok: false, deferred: true, error: "Vou confirmar com a equipe os serviços e valores e já te retorno." };
+  }
+  const hint = call.serviceHint && call.serviceHint.trim().length >= 3 ? normName(call.serviceHint) : "";
+  const msgN = normName(message);
+  const match = rows.find((r) => {
+    const n = normName(r.name);
+    if (hint && (n === hint || n.includes(hint) || hint.includes(n))) return true;
+    // Casa o nome do serviço presente na própria mensagem (caminho determinístico,
+    // sem NLU por modelo); >=4 chars evita casamento espúrio de nomes curtos.
+    return n.length >= 4 && msgN.includes(n);
+  });
+  if (match) {
+    const payer = await patientPayer(ctx);
+    const price = priceForPayer(match, payer.payerType);
+    const priceLine = price > 0 ? `custa ${formatBRL(price)}` : "tem o valor confirmado pela nossa equipe";
+    const durLine = match.durationMin && match.durationMin > 0 ? ` e dura cerca de ${match.durationMin} min` : "";
+    const prepayLine = match.prepayRule === "required" ? " O pagamento é feito no momento do agendamento para garantir o horário." : "";
+    await auditTool(ctx, "lookup_service_info", `serviço=${match.name} convênio=${payer.payerType}`, `consulta de serviço: ${match.name} valor=${price}`);
+    return {
+      ok: true,
+      confirmation: `A ${match.name} ${priceLine}${durLine}.${prepayLine} Quer que eu veja um horário para você?`,
+      data: { serviceId: match.id, name: match.name, amountCents: price, durationMin: match.durationMin, prepayRule: match.prepayRule },
+    };
+  }
+  const names = rows.slice(0, 12).map((r) => r.name).join(", ");
+  await auditTool(ctx, "lookup_service_info", `dica=${call.serviceHint ?? "—"}`, `serviço não identificado; listados ${Math.min(rows.length, 12)}`);
+  return { ok: true, confirmation: `Atendemos: ${names}. Sobre qual você gostaria de saber o valor e a duração?`, data: { services: rows.map((r) => r.name) } };
+}
+
 // Sinaliza a passagem para humano. A transferência de fato para o inbox (atribuir
 // a conversa, carregar o contexto) é feita pelo runtime; aqui só auditamos.
 async function doHandoff(ctx: ToolContext, reason: string): Promise<ToolResult> {
@@ -878,6 +992,10 @@ export async function executeAgentTool(ctx: ToolContext, call: PlannedTool, mess
       return doMoveStage(ctx);
     case "generate_payment_link":
       return doGeneratePaymentLink(ctx, call);
+    case "check_payment_status":
+      return doCheckPaymentStatus(ctx);
+    case "lookup_service_info":
+      return doLookupServiceInfo(ctx, call, message);
     case "create_task":
       return doCreateTask(ctx, message);
     case "handoff_human":

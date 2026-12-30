@@ -7,7 +7,7 @@ import { db } from "@/db";
 import { roles, users, clinics, roleEnum } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { hashPassword } from "@/lib/auth";
-import { sanitizeCapabilities, grantableCapabilities } from "@/lib/rbac";
+import { sanitizeCapabilities, grantableCapabilities, defaultCapabilitiesFor } from "@/lib/rbac";
 import { seatCheck, underSeatCap } from "@/lib/entitlements";
 import { logAudit } from "@/lib/audit";
 import { releaseUserWork } from "@/lib/user-offboarding";
@@ -142,6 +142,23 @@ export async function deleteRole(formData: FormData): Promise<void> {
 
 const baseRoleSchema = z.enum(roleEnum.enumValues);
 
+// Teto de concessão para o PAPEL-BASE (espelha o de resolveCustomRole para papéis
+// personalizados, INC608/1474). O papel-base também carrega um conjunto padrão de
+// permissões (ver MATRIX em rbac): base "admin" concede quase tudo. Sem este teto,
+// quem tem settings.view mas poucas permissões (ex.: um papel "administrativo"
+// enxuto = só {settings.view} atribuído pelo dono a uma recepcionista) podia CRIAR
+// ou PROMOVER uma conta para base "admin"/"manager" — permissões muito acima das
+// próprias — e, no createUser, definindo a senha dessa conta, entrar como ela e
+// escalar privilégio. O dono tem todas, então concede qualquer base. Retorna false
+// quando o ator tentaria conceder uma permissão padrão do base que ele não possui.
+function canGrantBaseRole(
+  actor: Awaited<ReturnType<typeof requireUser>>,
+  role: (typeof roleEnum.enumValues)[number],
+): boolean {
+  const grantable = new Set(grantableCapabilities(actor));
+  return defaultCapabilitiesFor(role).every((c) => grantable.has(c));
+}
+
 // Resolve o customRoleId do formulário garantindo que pertence à empresa E que o
 // ator pode conceder TODAS as permissões do papel (mesmo teto de createRole/
 // updateRole, INC608). Sem este teto, um admin podia ATRIBUIR a outra pessoa — ou,
@@ -208,6 +225,10 @@ export async function createUser(_prev: RoleState, formData: FormData): Promise<
   // Só um dono pode criar outro dono.
   if (roleParsed.data === "owner" && user.role !== "owner") {
     return { error: "Apenas o dono pode criar outro dono." };
+  }
+  // Teto do papel-base: não concede um base com permissões acima das próprias.
+  if (!canGrantBaseRole(user, roleParsed.data)) {
+    return { error: "Você não pode atribuir um papel com permissões que você mesmo não possui." };
   }
 
   const custom = await resolveCustomRole(user, formData.get("customRoleId"), null);
@@ -290,6 +311,13 @@ export async function updateUser(_prev: RoleState, formData: FormData): Promise<
   // Mexer num dono, ou promover alguém a dono, é exclusivo de um dono.
   if ((target.role === "owner" || roleParsed.data === "owner") && user.role !== "owner") {
     return { error: "Apenas o dono pode gerenciar a conta de um dono." };
+  }
+  // Teto do papel-base na edição: só barra quando o base MUDA (promover/trocar),
+  // isentando manter o que o alvo já tem — espelha o keepId de resolveCustomRole,
+  // para que ajustar só clínica/ativo não seja bloqueado. Fecha a promoção a um
+  // base acima das permissões do próprio ator.
+  if (roleParsed.data !== target.role && !canGrantBaseRole(user, roleParsed.data)) {
+    return { error: "Você não pode atribuir um papel com permissões que você mesmo não possui." };
   }
 
   const custom = await resolveCustomRole(user, formData.get("customRoleId"), target.customRoleId ?? null);

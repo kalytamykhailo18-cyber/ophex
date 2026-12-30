@@ -27,7 +27,7 @@ async function requireDoctor(): Promise<CurrentUser> {
 
 async function ownedPatient(user: CurrentUser, patientId: string) {
   const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, allergies: patients.allergies, consentStatus: patients.consentStatus })
+    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, allergies: patients.allergies, consentStatus: patients.consentStatus, lgpd: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
@@ -82,6 +82,10 @@ export async function createPrescription(formData: FormData): Promise<void> {
   const encounterId = String(formData.get("encounterId") ?? "") || null;
   const patient = await ownedPatient(user, patientId);
   if (!patient) throw new Error("Paciente fora do seu acesso.");
+  // Titular anonimizado (LGPD §12): prontuário em leitura; não abre nova receita numa
+  // ficha apagada. Redireciona com o motivo visível (a página já esconde a autoria;
+  // isto cobre POST direto).
+  if (patient.lgpd === "anonymized") redirect(`/pacientes/${patient.id}/prontuario?err=anonimizado`);
 
   const [created] = await db
     .insert(prescriptions)
@@ -379,6 +383,10 @@ export async function reissuePrescription(formData: FormData): Promise<void> {
   const user = await requireDoctor();
   const rx = await loadRx(user, String(formData.get("id") ?? ""));
   if (!rx) throw new Error("Receita fora do seu acesso.");
+  // Titular anonimizado (LGPD §12): não reemite (cria nova receita) sobre uma ficha
+  // apagada, preservada só para leitura. Cobre POST direto.
+  const rxPatient = await ownedPatient(user, rx.patientId);
+  if (rxPatient?.lgpd === "anonymized") redirect(`/pacientes/${rx.patientId}/prontuario?err=anonimizado`);
   const srcItems = await db.select().from(prescriptionItems).where(eq(prescriptionItems.prescriptionId, rx.id));
 
   // Cria a nova receita (rascunho) e copia os itens ATOMICAMENTE: antes eram dois

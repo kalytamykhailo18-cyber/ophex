@@ -33,9 +33,17 @@ export default function ChargeBar({
     setRunning("send");
     startTransition(async () => {
       try {
-        await operatorSendCharge(fd);
+        const r = await operatorSendCharge(fd);
         router.refresh();
-        toast.success("Cobrança enviada na conversa.");
+        if (!r.ok) {
+          toast.error(r.reason === "no_patient"
+            ? "Esta conversa não está vinculada a um paciente para cobrar."
+            : "Escolha um serviço ou informe um valor em centavos.");
+        } else if (!r.sent) {
+          toast.info("Cobrança criada, mas a mensagem não saiu (sem canal de WhatsApp nesta conversa). Envie o link por outra via.");
+        } else {
+          toast.success("Cobrança enviada na conversa.");
+        }
       } catch {
         toast.error("Não foi possível enviar a cobrança. Tente novamente.");
       } finally {
@@ -50,9 +58,21 @@ export default function ChargeBar({
     setRunning("confirm");
     startTransition(async () => {
       try {
-        await operatorConfirmCharge(fd);
+        const r = await operatorConfirmCharge(fd);
         router.refresh();
-        toast.success("Pagamento confirmado.");
+        if (r.ok) {
+          if (r.appointmentOutcome === "released") {
+            toast.info("Pagamento confirmado, mas a reserva do horário já havia sido liberada. Reagende o paciente ou estorne.");
+          } else {
+            toast.success("Pagamento confirmado.");
+          }
+        } else if (r.reason === "not_open") {
+          toast.info("Esta cobrança já não estava aberta — pode já ter sido confirmada ou cancelada.");
+        } else if (r.reason === "race") {
+          toast.info("A cobrança foi atualizada em paralelo. Confira o status na conversa.");
+        } else {
+          toast.error("Cobrança não encontrada.");
+        }
       } catch {
         toast.error("Não foi possível confirmar o pagamento. Tente novamente.");
       } finally {

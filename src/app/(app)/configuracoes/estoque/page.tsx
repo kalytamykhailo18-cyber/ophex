@@ -1,12 +1,11 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { clinics } from "@/db/schema";
-import { requireUser, tenantFilter } from "@/lib/guard";
+import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { listStockItems, listStockMovements } from "@/lib/stock-server";
 import { createStockItem, updateStockItem } from "@/lib/actions/stock";
-import { movementKindLabel, isLowStock, deltaLabel, canManageStock } from "@/lib/stock";
+import { movementKindLabel, isLowStock, deltaLabel, STOCK_CAP } from "@/lib/stock";
 import PageHeader from "@/components/PageHeader";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import StockMovementForm from "@/components/configuracoes/StockMovementForm";
@@ -19,6 +18,7 @@ const ERRORS: Record<string, string> = {
   item: "Informe um nome para o item.",
   amount: "Informe uma quantidade válida.",
   reason: "Um ajuste de saldo exige um motivo.",
+  mov: "Tipo de movimentação inválido. Escolha entrada, saída ou ajuste.",
   negative: "A movimentação deixou o saldo negativo. Revise a contagem.",
 };
 const fmtDateTime = (d: Date | string) => new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" });
@@ -27,7 +27,7 @@ type SP = { clinic?: string; err?: string; item?: string };
 
 export default async function StockPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requireUser();
-  if (!canManageStock(user.role)) redirect("/sem-permissao");
+  await requireCap(user, STOCK_CAP);
   const sp = await searchParams;
 
   const clinicList = await db.select({ id: clinics.id, name: clinics.name }).from(clinics).where(and(eq(clinics.companyId, user.companyId), tenantFilter(user, clinics.companyId, clinics.id))).orderBy(asc(clinics.name));

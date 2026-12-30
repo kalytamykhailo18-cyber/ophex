@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { randomUUID } from "crypto";
-import { and, eq, or, inArray } from "drizzle-orm";
+import { and, eq, isNull, or, inArray } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
@@ -12,6 +12,8 @@ import { syncAppointmentToCalendar, removeAppointmentFromCalendar } from "@/lib/
 import { enqueueCapiEvent } from "@/lib/marketing/capi";
 import { logAudit } from "@/lib/audit";
 import { logContactEvent } from "@/lib/contact-events";
+import { defaultIntakeStageKey } from "@/lib/pipelines-server";
+import { resolveInboundAssignment } from "@/lib/assignment-server";
 import { reopenWaitlistForCanceledAppointment } from "@/lib/waitlist";
 import { clearPendingAppointmentReminders } from "@/lib/reminders-server";
 import { cancelOpenChargesForAppointment, createProviderCharge } from "@/lib/actions/payments";
@@ -48,6 +50,10 @@ const bookSchema = z.object({
   name: z.string().trim().min(2, "Informe seu nome completo.").max(160),
   phone: z.string().trim().min(8, "Informe um telefone válido.").max(40),
   email: z.string().trim().email("E-mail inválido.").optional().or(z.literal("")),
+  // Rastreio de campanha (spec 2): utm_source/medium → channel, utm_campaign →
+  // campaign; capturados do link do anúncio. Opcionais e limitados.
+  channel: z.string().trim().max(120).optional().or(z.literal("")),
+  campaign: z.string().trim().max(120).optional().or(z.literal("")),
 });
 
 // slotTaken: a falha veio da re-checagem de disponibilidade sob o lock (o horário
@@ -76,9 +82,13 @@ export async function publicBook(_prev: PublicBookState, formData: FormData): Pr
     name: formData.get("name"),
     phone: formData.get("phone"),
     email: formData.get("email") || "",
+    channel: formData.get("channel") || "",
+    campaign: formData.get("campaign") || "",
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
   const data = parsed.data;
+  const leadChannel = (data.channel || "").trim().toLowerCase() || null;
+  const leadCampaign = (data.campaign || "").trim() || null;
 
   const clinic = await loadClinicBySlug(data.slug);
   if (!clinic) return { error: "Esta página de agendamento não está disponível." };
@@ -136,6 +146,9 @@ export async function publicBook(_prev: PublicBookState, formData: FormData): Pr
   // lock por (empresa, telefone): dois agendamentos online concorrentes do MESMO
   // contato novo não criam dois leads (o 2o espera e reaproveita). Separado da
   // seção crítica do horário (o lock de profissional, mais abaixo).
+  // Etapa de entrada REAL do funil padrão (não a chave fixa "lead", que pode ter
+  // sido renomeada/arquivada — o que faria o novo contato sumir do board).
+  const intakeStage = await defaultIntakeStageKey(companyId);
   const resolvedPatient = await withContactLock(companyId, `wa:${phone}`, async (tx) => {
     const matchConds = [eq(patients.phone, phone)];
     if (email) matchConds.push(eq(patients.email, email));
@@ -147,12 +160,30 @@ export async function publicBook(_prev: PublicBookState, formData: FormData): Pr
     if (existing[0]) return { patientId: existing[0].id, isNew: false };
     const [created] = await tx
       .insert(patients)
-      .values({ companyId, clinicId, name: data.name.trim(), phone, email: email || null, stage: "lead", source: "Agendamento online" })
+      .values({ companyId, clinicId, name: data.name.trim(), phone, email: email || null, stage: intakeStage, source: "Agendamento online", sourceChannel: leadChannel, sourceCampaign: leadCampaign })
       .returning({ id: patients.id });
     return { patientId: created.id, isNew: true };
   });
   const patientId = resolvedPatient.patientId;
   const isNew = resolvedPatient.isNew;
+
+  // Distribuição de leads (spec 2 "distribute contacts across a team"): dá um
+  // responsável ao contato novo criado pelo agendamento online, pela MESMA regra do
+  // inbox (manual/rodízio/fixo). Fora do lock de contato; só para o novo e só se sem
+  // dono; manual → segue sem responsável. Best-effort — nunca derruba o agendamento.
+  if (isNew) {
+    try {
+      const { assigneeId } = await resolveInboundAssignment(companyId, null, { businessTeamId: null, afterTeamId: null });
+      if (assigneeId) {
+        await db
+          .update(patients)
+          .set({ ownerId: assigneeId })
+          .where(and(eq(patients.id, patientId), eq(patients.companyId, companyId), isNull(patients.ownerId)));
+      }
+    } catch {
+      /* best-effort */
+    }
+  }
 
   // Pré-pagamento exigido retém a consulta (pending_payment) até o webhook do
   // provedor confirmar o pagamento — nunca confirma/agenda de graça, mesmo com
@@ -164,7 +195,7 @@ export async function publicBook(_prev: PublicBookState, formData: FormData): Pr
   const token = randomUUID().replace(/-/g, "");
   // Seção crítica: re-checa a disponibilidade e grava a consulta sob o advisory
   // lock por profissional, fechando a janela de double-booking (spec 7.0).
-  const reserved = await withDoctorBookingLock(data.doctorId, async (tx) => {
+  const reserved = await withDoctorBookingLock(data.doctorId, null, async (tx) => {
     const check = await checkBooking(scope, { doctorId: data.doctorId, startsAt: start, durationMin: duration });
     if (!check.ok) return { ok: false as const, reason: check.reason };
     const [row] = await tx
@@ -316,11 +347,16 @@ const CANCELABLE_FROM = STATUSES.filter((s) => VALID_TRANSITIONS[s].includes("ca
 // atômico no UPDATE da remarcação (o estado lido antes do lock pode estar velho).
 const RESCHEDULABLE_FROM = STATUSES.filter((s) => s !== "canceled" && s !== "done");
 
-// Paciente confirma a própria consulta pelo link.
-export async function publicConfirm(formData: FormData): Promise<void> {
+// Paciente confirma a própria consulta pelo link. Retorna resultado discriminado
+// (§52/§75): uma confirmação com êxito vira status "Confirmada", o que faz o botão
+// "Confirmar presença" sumir (confirmed->confirmed não é transição válida) — sem um
+// retorno explícito o paciente ficava sem NENHUM aviso de que funcionou (só o botão
+// desaparecia), a mesma classe de furo que o publicReschedule já fechou. Agora o
+// painel mostra "Presença confirmada." ao vencedor; uma corrida perdida não mente.
+export async function publicConfirm(_prev: PublicManageState, formData: FormData): Promise<PublicManageState> {
   const token = String(formData.get("token") ?? "");
   const a = await loadApptByToken(token);
-  if (!a) return;
+  if (!a) return { error: "Consulta não encontrada." };
   // Usa o conjunto RECORTADO (sem pending_payment): o paciente não confirma pelo link
   // uma reserva de pré-pagamento não paga — essa confirmação é do webhook/balcão.
   if (!CONFIRMABLE_FROM.includes(a.status as ApptStatus)) {
@@ -336,6 +372,9 @@ export async function publicConfirm(formData: FormData): Promise<void> {
     .where(and(eq(appointments.id, a.id), inArray(appointments.status, CONFIRMABLE_FROM)))
     .returning({ id: appointments.id });
   if (!done[0]) {
+    // Corrida perdida (a clínica cancelou/realizou no intervalo): não afirma sucesso.
+    // A página revalida e mostra o estado real (cancelada/realizada têm seu próprio
+    // bloco; o painel nem é renderizado nesses casos).
     revalidatePath(`/consulta/${token}`);
     return;
   }
@@ -343,16 +382,20 @@ export async function publicConfirm(formData: FormData): Promise<void> {
   await logContactEvent({ companyId: a.companyId, clinicId: a.clinicId, patientId: a.patientId, actor: { id: null, name: "Agendamento online" }, kind: "lifecycle", detail: "Confirmou a consulta pelo link." });
   revalidatePath("/agenda");
   revalidatePath(`/consulta/${token}`);
+  return { ok: "Presença confirmada." };
 }
 
 // Paciente cancela a própria consulta pelo link.
-export async function publicCancel(formData: FormData): Promise<void> {
+export async function publicCancel(_prev: PublicManageState, formData: FormData): Promise<PublicManageState> {
   const token = String(formData.get("token") ?? "");
   const a = await loadApptByToken(token);
-  if (!a) return;
+  if (!a) return { error: "Não encontramos esta consulta. O link pode ter expirado." };
   if (!VALID_TRANSITIONS[a.status as keyof typeof VALID_TRANSITIONS].includes("canceled")) {
+    // Estado já não permite cancelar (ex.: consulta realizada, ou cancelada por
+    // outra via). Em vez de um refresh silencioso, diz o que aconteceu e atualiza
+    // a tela para o status atual (§UX "a corrida que o usuário perdeu").
     revalidatePath(`/consulta/${token}`);
-    return;
+    return { error: "Esta consulta não pode mais ser cancelada. Atualizamos a tela com a situação atual." };
   }
   // Cancelamento atômico (RETURNING): só o vencedor dispara os efeitos colaterais.
   // Antes, um duplo-clique (ou corrida com a clínica) rodava toda a cadeia duas
@@ -363,8 +406,10 @@ export async function publicCancel(formData: FormData): Promise<void> {
     .where(and(eq(appointments.id, a.id), inArray(appointments.status, CANCELABLE_FROM)))
     .returning({ id: appointments.id });
   if (!done[0]) {
+    // Corrida perdida sob a trava atômica: outra via mudou o status entre o load
+    // e o clique. Avisa e reflete o estado atual em vez de sumir sem resposta.
     revalidatePath(`/consulta/${token}`);
-    return;
+    return { error: "Esta consulta já teve seu status alterado. Atualizamos a tela." };
   }
   // Mesmo cuidado dos demais cancelamentos: se a consulta havia encaixado uma
   // vaga da fila de espera, o paciente volta à lista ativa em vez de sumir.
@@ -376,8 +421,22 @@ export async function publicCancel(formData: FormData): Promise<void> {
   await cancelOpenChargesForAppointment(a.companyId, a.id, "Consulta cancelada pelo paciente (online)");
   await logAudit(ONLINE_ACTOR(a.companyId), { action: "appointment.online_cancel", targetType: "appointment", targetId: a.id, detail: `${a.patientName} cancelou a consulta pelo link.` });
   await logContactEvent({ companyId: a.companyId, clinicId: a.clinicId, patientId: a.patientId, actor: { id: null, name: "Agendamento online" }, kind: "lifecycle", detail: "Cancelou a consulta pelo link." });
+  // §13 — avisa a equipe (agenda.view) que o paciente liberou o horário pelo link,
+  // para remarcar/encaixar. Mesmo evento/leque do cancelamento pela assistente.
+  await emitNotificationByCap({
+    companyId: a.companyId,
+    clinicId: a.clinicId,
+    event: "appointment_canceled",
+    title: "Consulta cancelada",
+    body: `${a.patientName} cancelou a consulta pelo link de autoatendimento. O horário foi liberado.`,
+    href: "/agenda",
+    entityType: "appointment",
+    entityId: a.id,
+    dedupeKey: `appointment_canceled:${a.id}`,
+  });
   revalidatePath("/agenda");
   revalidatePath(`/consulta/${token}`);
+  return { ok: "Consulta cancelada." };
 }
 
 const rescheduleSchema = z.object({ token: z.string().min(1), startsAt: z.string().min(1, "Escolha um novo horário.") });
@@ -400,7 +459,7 @@ export async function publicReschedule(_prev: PublicManageState, formData: FormD
   const scope: TenantScope = { companyId: a.companyId, clinicId: a.clinicId };
   // Seção crítica: re-check + update do horário sob o advisory lock por
   // profissional, fechando a janela de double-booking na remarcação (spec 7.0).
-  const moved = await withDoctorBookingLock(a.doctorId, async (tx) => {
+  const moved = await withDoctorBookingLock(a.doctorId, null, async (tx) => {
     const check = await checkBooking(scope, { doctorId: a.doctorId!, startsAt: start, durationMin: duration, excludeApptId: a.id });
     if (!check.ok) return { ok: false as const, reason: check.reason };
     // Remarcação atômica: condiciona ao estado ainda remarcável (RETURNING). Se a
@@ -424,6 +483,24 @@ export async function publicReschedule(_prev: PublicManageState, formData: FormD
   await clearPendingAppointmentReminders(a.companyId, a.id);
   await logAudit(ONLINE_ACTOR(a.companyId), { action: "appointment.online_reschedule", targetType: "appointment", targetId: a.id, detail: `${a.patientName} remarcou a consulta pelo link.` });
   await logContactEvent({ companyId: a.companyId, clinicId: a.clinicId, patientId: a.patientId, actor: { id: null, name: "Agendamento online" }, kind: "lifecycle", detail: "Remarcou a consulta pelo link." });
+  // §13 — a equipe precisa saber de uma remarcação feita pelo próprio paciente
+  // (aqui, pelo link): o horário mudou na agenda sem ninguém do balcão envolvido,
+  // espelho do aviso de cancelamento (appointment_canceled). dedupeKey inclui o
+  // novo horário para que uma segunda remarcação real avise de novo, mas um
+  // duplo-clique no mesmo horário não gere dois avisos. `start` é flutuante
+  // (parede SP gravada como UTC): timeZone:"UTC" mostra os dígitos crus.
+  const novoHorario = start.toLocaleString("pt-BR", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" });
+  await emitNotificationByCap({
+    companyId: a.companyId,
+    clinicId: a.clinicId,
+    event: "appointment_rescheduled",
+    title: "Consulta remarcada",
+    body: `${a.patientName} remarcou a consulta pelo link de autoatendimento para ${novoHorario}.`,
+    href: "/agenda",
+    entityType: "appointment",
+    entityId: a.id,
+    dedupeKey: `appointment_rescheduled:${a.id}:${start.getTime()}`,
+  });
   revalidatePath("/agenda");
   revalidatePath(`/consulta/${parsed.data.token}`);
   return { ok: "Consulta remarcada." };

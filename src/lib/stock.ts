@@ -1,6 +1,7 @@
 // §14.11 Estoque e materiais — helpers puros (sem servidor): rótulos de
 // movimentação, alerta de estoque baixo e cálculo do saldo resultante.
 import type { StockItem } from "@/db/schema";
+import { hasCap, type Capability } from "@/lib/rbac";
 
 export const MOVEMENT_KINDS: { value: string; label: string; hint: string }[] = [
   { value: "in", label: "Entrada", hint: "Chegada de material (compra, reposição)." },
@@ -31,9 +32,16 @@ export function deltaLabel(delta: number): string {
   return delta > 0 ? `+${delta}` : String(delta);
 }
 
-// Papéis que gerenciam o estoque (spec 14.11): dono/admin/gerente. Balcão e médico
-// não gerenciam materiais.
-export const STOCK_ROLES = new Set(["owner", "admin", "manager"]);
-export function canManageStock(role: string): boolean {
-  return STOCK_ROLES.has(role);
+// Quem gerencia o estoque (spec 14.11). Antes era fixo em papéis-base
+// (dono/admin/gerente), o que impedia o dono de DELEGAR o estoque pela matriz de
+// permissões — uma secretária ou um papel personalizado nunca podiam receber acesso
+// sem um desenvolvedor mexer no código (viola §10 no-code e §35 por-ação). Agora usa
+// a capability financeira restrita `finance.books` (contas/conciliação, "não o
+// balcão"): seu padrão é exatamente dono/admin/gerente — o MESMO conjunto de antes,
+// então o acesso padrão não muda — mas passa a ser concedível pela matriz. É também
+// a capability já usada no aviso de estoque baixo, então quem gerencia o estoque e
+// quem é avisado dele coincidem (§32 visibilidade⟺enforcement).
+export const STOCK_CAP: Capability = "finance.books";
+export function canManageStock(user: { capabilities: readonly Capability[] }): boolean {
+  return hasCap(user.capabilities, STOCK_CAP);
 }

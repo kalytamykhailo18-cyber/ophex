@@ -30,7 +30,7 @@ async function requireOperator(): Promise<CurrentUser> {
 
 async function ownedPatient(user: CurrentUser, patientId: string) {
   const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, consentStatus: patients.consentStatus })
+    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, consentStatus: patients.consentStatus, lgpd: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
@@ -56,6 +56,9 @@ export async function createExamRequest(formData: FormData): Promise<void> {
   const encounterId = String(formData.get("encounterId") ?? "") || null;
   const patient = await ownedPatient(user, patientId);
   if (!patient) throw new Error("Paciente fora do seu acesso.");
+  // Titular anonimizado (LGPD §12): prontuário em leitura; não abre pedido de exame
+  // numa ficha apagada. Cobre POST direto (a página já esconde a autoria).
+  if (patient.lgpd === "anonymized") redirect(`/pacientes/${patient.id}/prontuario?err=anonimizado`);
 
   const [created] = await db
     .insert(examRequests)

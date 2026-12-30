@@ -17,10 +17,11 @@ const MANAGEMENT = new Set(["owner", "admin", "manager"]);
 const statusLabel: Record<string, string> = { open: "Aberto", sent: "Enviado", settled: "Conciliado", cancelled: "Cancelado" };
 const statusBadge: Record<string, string> = { open: "badge-muted", sent: "badge-warn", settled: "badge-success", cancelled: "badge-danger" };
 
-export default async function LoteDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function LoteDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ err?: string }> }) {
   const user = await requireUser();
   await requireCap(user, "finance.view");
   const { id } = await params;
+  const { err } = await searchParams;
   const isManagement = MANAGEMENT.has(user.role);
 
   const rows = await db
@@ -68,6 +69,12 @@ export default async function LoteDetailPage({ params }: { params: Promise<{ id:
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <span className={`badge ${statusBadge[bt.status] ?? "badge-muted"}`} data-batch-badge><span className="dot" /> {statusLabel[bt.status] ?? bt.status}</span>
       </div>
+
+      {err === "estado" ? (
+        <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn" role="alert" data-batch-error>
+          O lote mudou de estado antes da ação (por exemplo, já foi conciliado ou cancelado). Nada foi alterado; atualizamos a tela.
+        </div>
+      ) : null}
 
       <div className="stagger-cards mb-5 grid gap-3 sm:grid-cols-3">
         <div className="card card-pad"><p className="text-xs text-faint">Faturado</p><p className="text-xl font-semibold text-ink" data-batch-billed>{brl(bt.totalCents)}</p></div>

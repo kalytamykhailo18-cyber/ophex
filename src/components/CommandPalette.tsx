@@ -10,6 +10,8 @@ import { useFocusTrap } from "@/components/ui/useFocusTrap";
 import { CmdKHint } from "@/components/ui/CmdKHint";
 import { useDelayedUnmount } from "@/components/ui/useDelayedUnmount";
 import { RECENT_PATIENTS_KEY } from "@/components/pacientes/RecentPatientTracker";
+import { visibleReports } from "@/lib/reports";
+import { canBuild } from "@/lib/report-builder";
 
 // Paleta de comandos (⌘K / Ctrl+K): de qualquer tela, o usuário salta para uma
 // página permitida ou acha um paciente por nome/telefone sem navegar até a lista.
@@ -18,7 +20,11 @@ import { RECENT_PATIENTS_KEY } from "@/components/pacientes/RecentPatientTracker
 // busca de pacientes é escopada ao tenant no servidor (searchContacts).
 export const PALETTE_OPEN_EVENT = "ophex:palette:open";
 
-type Page = { href: string; label: string; cap: string; roles?: string[] };
+// `show`: quando presente, decide SOZINHO a visibilidade (ignora cap/roles), para
+// destinos sem uma única capability fixa — tem que casar com o gate real da página
+// (mesmo contrato do Sidebar), senão a paleta reintroduz shown-but-403 /
+// reachable-but-hidden que a barra lateral já fecha.
+type Page = { href: string; label: string; cap: string; roles?: string[]; show?: (caps: string[], role: string) => boolean };
 
 // Mesmas rotas/caps da barra lateral (dados puros, sem ícones).
 const PAGES: Page[] = [
@@ -37,8 +43,8 @@ const PAGES: Page[] = [
   { href: "/automacoes", label: "Automações", cap: "automations.view" },
   { href: "/campanhas", label: "Campanhas", cap: "automations.view" },
   { href: "/ia", label: "Inteligência", cap: "ai.view" },
-  { href: "/relatorios", label: "Relatórios", cap: "dashboard.view" },
-  { href: "/configuracoes/estoque", label: "Estoque", cap: "tasks.view", roles: ["owner", "admin", "manager"] },
+  { href: "/relatorios", label: "Relatórios", cap: "dashboard.view", show: (caps, role) => visibleReports(caps, role).length > 0 },
+  { href: "/configuracoes/estoque", label: "Estoque", cap: "finance.books" },
   { href: "/configuracoes", label: "Administração", cap: "settings.view" },
   { href: "/configuracoes/assinatura", label: "Assinatura Ophex", cap: "billing.manage" },
   { href: "/conta", label: "Minha conta", cap: "dashboard.view" },
@@ -54,7 +60,10 @@ const ACTIONS: Page[] = [
   { href: "/tarefas#novo", label: "Nova tarefa", cap: "tasks.view" },
   { href: "/mensagens/novo", label: "Novo lead", cap: "inbox.view" },
   { href: "/campanhas/nova", label: "Nova campanha", cap: "automations.view" },
-  { href: "/relatorios/novo", label: "Novo relatório", cap: "dashboard.view" },
+  // O construtor de relatórios exige canBuild (owner/admin/manager), não só
+  // dashboard.view — senão médico/secretária (que têm dashboard.view) veriam a ação
+  // e tomariam 403. Gate pela MESMA regra da página (/relatorios/novo).
+  { href: "/relatorios/novo", label: "Novo relatório", cap: "dashboard.view", show: (_caps, role) => canBuild(role) },
 ];
 
 type Contact = { id: string; name: string; phone: string | null; stage: string };
@@ -97,7 +106,7 @@ export default function CommandPalette({ allowedCaps, role }: { allowedCaps: str
   const term = q.trim().toLowerCase();
 
   const pages = useMemo(
-    () => PAGES.filter((p) => allowedCaps.includes(p.cap) && (!p.roles || p.roles.includes(role))),
+    () => PAGES.filter((p) => (p.show ? p.show(allowedCaps, role) : allowedCaps.includes(p.cap) && (!p.roles || p.roles.includes(role)))),
     [allowedCaps, role],
   );
   const navMatches = useMemo(
@@ -105,7 +114,7 @@ export default function CommandPalette({ allowedCaps, role }: { allowedCaps: str
     [pages, term],
   );
   const actions = useMemo(
-    () => ACTIONS.filter((a) => allowedCaps.includes(a.cap) && (!a.roles || a.roles.includes(role))),
+    () => ACTIONS.filter((a) => (a.show ? a.show(allowedCaps, role) : allowedCaps.includes(a.cap) && (!a.roles || a.roles.includes(role)))),
     [allowedCaps, role],
   );
   const actionMatches = useMemo(

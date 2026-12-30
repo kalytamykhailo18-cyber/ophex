@@ -113,11 +113,13 @@ export async function addToWaitlist(_prev: WaitlistState, formData: FormData): P
 const idSchema = z.object({ id: z.string().uuid() });
 
 // Remove um contato da fila (desistiu ou não é mais necessário).
-export async function removeFromWaitlist(formData: FormData): Promise<void> {
+export type RemoveFromWaitlistResult = { ok: true } | { ok: false; error: string };
+
+export async function removeFromWaitlist(formData: FormData): Promise<RemoveFromWaitlistResult> {
   const user = await requireUser();
   await assertCap(user, "agenda.view");
   const parsed = idSchema.safeParse({ id: formData.get("id") });
-  if (!parsed.success) return;
+  if (!parsed.success) return { ok: false, error: "Não foi possível identificar a entrada. Atualizamos a tela." };
 
   // Remoção atômica e condicionada a entrada AINDA "waiting" (mesmo padrão de
   // resolveWaitlistEntry/reopenWaitlistForCanceledAppointment). O read-then-write
@@ -138,7 +140,14 @@ export async function removeFromWaitlist(formData: FormData): Promise<void> {
       tenantFilter(user, appointmentWaitlist.companyId, appointmentWaitlist.clinicId),
     ))
     .returning({ patientId: appointmentWaitlist.patientId });
-  if (!removed[0]) return; // outra ação já resolveu/removeu a entrada
+  // Sem falso sucesso (§52-56): o botão é ciente-de-resultado. Antes era void — se um
+  // encaixe tivesse resolvido a entrada (waiting -> scheduled) em paralelo entre
+  // carregar a lista e confirmar, o retorno silencioso deixava o botão afirmar
+  // "removido da lista de espera" embora o paciente tivesse na verdade sido ENCAIXADO
+  // numa vaga (estado "scheduled", com consulta). Agora mostra o desfecho real.
+  if (!removed[0]) {
+    return { ok: false, error: "Esta pessoa já saiu da lista de espera (encaixada numa vaga ou removida em paralelo). Atualizamos a tela." };
+  }
 
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
@@ -146,4 +155,5 @@ export async function removeFromWaitlist(formData: FormData): Promise<void> {
   );
   revalidatePath("/agenda/espera");
   revalidatePath("/agenda");
+  return { ok: true };
 }

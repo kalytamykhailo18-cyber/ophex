@@ -1,9 +1,9 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { clinics } from "@/db/schema";
+import { clinics, pipelines, pipelineStages } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
 import { isHexColor, isLogoUrl, TIMEZONES, LANGUAGES, validateDay, WEEKDAYS } from "@/lib/clinic-profile";
@@ -111,7 +111,7 @@ export async function togglePublicPage(_prev: FormResult, formData: FormData): P
   const field = String(formData.get("field") ?? "");
   const c = await loadClinic(user, clinicId);
   if (!c) return errResult("Clínica fora do seu acesso.");
-  if (field !== "booking" && field !== "payment" && field !== "autoconfirm") return errResult("Opção inválida.");
+  if (field !== "booking" && field !== "payment" && field !== "autoconfirm" && field !== "lead") return errResult("Opção inválida.");
 
   // Cada toggle é um read-then-write (lê c.<campo>, inverte). Sem condicionar o
   // UPDATE ao valor OBSERVADO, dois cliques rápidos (ou duas abas) liam o mesmo
@@ -127,6 +127,14 @@ export async function togglePublicPage(_prev: FormResult, formData: FormData): P
     const done = await db.update(clinics).set({ publicBooking: next, publicSlug: slug }).where(and(eq(clinics.id, clinicId), eq(clinics.publicBooking, c.publicBooking))).returning({ id: clinics.id });
     if (done[0]) await logAudit(user, { action: "clinic.public.toggle", targetType: "clinic", targetId: clinicId, targetLabel: c.name, detail: `${next ? "Ativou" : "Desativou"} o agendamento online (página pública) da clínica "${c.name}".` });
     message = next ? "Agendamento online ativado." : "Agendamento online desativado.";
+  } else if (field === "lead") {
+    const next = !c.publicLeadForm;
+    // Ao ativar pela primeira vez, garante o mesmo slug público estável das demais
+    // páginas (a captação pode ser ligada mesmo com o agendamento desligado).
+    const slug = next && !c.publicSlug ? makeSlug(c.name) : c.publicSlug;
+    const done = await db.update(clinics).set({ publicLeadForm: next, publicSlug: slug }).where(and(eq(clinics.id, clinicId), eq(clinics.publicLeadForm, c.publicLeadForm))).returning({ id: clinics.id });
+    if (done[0]) await logAudit(user, { action: "clinic.public.toggle", targetType: "clinic", targetId: clinicId, targetLabel: c.name, detail: `${next ? "Ativou" : "Desativou"} a página pública de captação de leads da clínica "${c.name}".` });
+    message = next ? "Página de captação ativada." : "Página de captação desativada.";
   } else if (field === "autoconfirm") {
     const next = !c.onlineAutoConfirm;
     const done = await db.update(clinics).set({ onlineAutoConfirm: next }).where(and(eq(clinics.id, clinicId), eq(clinics.onlineAutoConfirm, c.onlineAutoConfirm))).returning({ id: clinics.id });
@@ -140,4 +148,50 @@ export async function togglePublicPage(_prev: FormResult, formData: FormData): P
   }
   revalidatePath(base);
   return okResult(message);
+}
+
+// Destino da captação de leads (spec 2 "chosen pipeline and stage"): define em qual
+// funil + etapa o contato novo cai. Vazio = volta ao padrão (funil padrão + 1a
+// etapa). Valida que o funil e a etapa pertencem à empresa e estão ativos — nunca
+// grava um destino órfão. settings.view (mesmo cap das demais páginas públicas).
+export async function setLeadTarget(_prev: FormResult, formData: FormData): Promise<FormResult> {
+  const user = await requireUser();
+  await assertCap(user, "settings.view");
+  const clinicId = String(formData.get("clinicId") ?? "");
+  const c = await loadClinic(user, clinicId);
+  if (!c) return errResult("Clínica fora do seu acesso.");
+  const pipelineRaw = String(formData.get("pipelineId") ?? "").trim();
+  const stageRaw = String(formData.get("stageKey") ?? "").trim();
+
+  if (!pipelineRaw) {
+    await db
+      .update(clinics)
+      .set({ publicLeadPipelineId: null, publicLeadStageKey: null })
+      .where(and(eq(clinics.id, clinicId), eq(clinics.companyId, user.companyId)));
+    await logAudit(user, { action: "clinic.public.leadtarget", targetType: "clinic", targetId: clinicId, targetLabel: c.name, detail: `Captação de leads voltou a usar o funil padrão na clínica "${c.name}".` });
+    revalidatePath(base);
+    return okResult("Captação volta a usar o funil padrão.");
+  }
+
+  const [pipe] = await db
+    .select({ id: pipelines.id, name: pipelines.name })
+    .from(pipelines)
+    .where(and(eq(pipelines.id, pipelineRaw), eq(pipelines.companyId, user.companyId), isNull(pipelines.archivedAt)))
+    .limit(1);
+  if (!pipe) return errResult("Escolha um funil válido.");
+  if (!stageRaw) return errResult("Escolha a etapa de entrada do funil.");
+  const [stage] = await db
+    .select({ key: pipelineStages.key, label: pipelineStages.label })
+    .from(pipelineStages)
+    .where(and(eq(pipelineStages.companyId, user.companyId), eq(pipelineStages.pipelineId, pipelineRaw), eq(pipelineStages.key, stageRaw), isNull(pipelineStages.archivedAt)))
+    .limit(1);
+  if (!stage) return errResult("Essa etapa não existe nesse funil.");
+
+  await db
+    .update(clinics)
+    .set({ publicLeadPipelineId: pipelineRaw, publicLeadStageKey: stageRaw })
+    .where(and(eq(clinics.id, clinicId), eq(clinics.companyId, user.companyId)));
+  await logAudit(user, { action: "clinic.public.leadtarget", targetType: "clinic", targetId: clinicId, targetLabel: c.name, detail: `Definiu o destino da captação de leads: funil "${pipe.name}", etapa "${stage.label}" na clínica "${c.name}".` });
+  revalidatePath(base);
+  return okResult(`Novos leads caem no funil "${pipe.name}", etapa "${stage.label}".`);
 }

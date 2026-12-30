@@ -30,6 +30,7 @@ import { SubmitButton } from "@/components/ui/SubmitButton";
 import LinkPending from "@/components/ui/LinkPending";
 import ConfirmReasonButton from "@/components/ui/ConfirmReasonButton";
 import ConfirmSubmitButton from "@/components/ui/ConfirmSubmitButton";
+import MoneyInput from "@/components/ui/MoneyInput";
 import { IconArrowRight, IconWallet } from "@/components/icons";
 
 export const metadata = { title: "Contas e conciliação" };
@@ -185,7 +186,7 @@ function ReceivablesTab({ rows, clinicSelect, overdueOnly }: { rows: { id: strin
           <p className="text-[11px] text-faint">Um recebível que não vem do provedor (ex.: repasse de convênio). É marcado como manual.</p>
           {clinicSelect}
           <div><label className="label">Descrição</label><input name="description" required className="input" placeholder="Ex.: Repasse convênio Unimed" /></div>
-          <div><label className="label">Valor</label><input name="amount" required inputMode="decimal" className="input" placeholder="0,00" /></div>
+          <div><label className="label">Valor</label><MoneyInput name="amount" /></div>
           <div><label className="label">Vencimento</label><input name="dueDate" type="date" className="input" /></div>
           <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Lançando...">Lançar recebível</SubmitButton>
         </form>
@@ -290,7 +291,7 @@ function PayablesTab({ rows, clinicSelect, overdueOnly }: { rows: (typeof payabl
           <div><label className="label">Categoria</label><select name="category" className="select">{PAYABLE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}</select></div>
           <div><label className="label">Fornecedor</label><input name="supplier" className="input" placeholder="Ex.: Imobiliária Centro" /></div>
           <div><label className="label">Descrição</label><input name="description" required className="input" placeholder="Ex.: Aluguel da unidade" /></div>
-          <div><label className="label">Valor</label><input name="amount" required inputMode="decimal" className="input" placeholder="0,00" /></div>
+          <div><label className="label">Valor</label><MoneyInput name="amount" /></div>
           <div><label className="label">Vencimento</label><input name="dueDate" type="date" className="input" /></div>
           <div><label className="label">Recorrência</label><select name="recurrence" className="select"><option value="none">Sem recorrência</option><option value="monthly">Mensal</option><option value="weekly">Semanal</option></select></div>
           <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Criando...">Criar conta</SubmitButton>
@@ -379,7 +380,7 @@ function ReconcileTab({ settleRows, paidRows, clinicSelect }: { settleRows: (typ
           <p className="text-[11px] text-faint">Na Fase 4 os lotes chegam do Asaas automaticamente. Aqui você registra um lote para conciliar.</p>
           {clinicSelect}
           <div><label className="label">Referência</label><input name="reference" required className="input" placeholder="Ex.: Repasse Asaas 2026-12-05" /></div>
-          <div><label className="label">Valor repassado</label><input name="amount" required inputMode="decimal" className="input" placeholder="0,00" /></div>
+          <div><label className="label">Valor repassado</label><MoneyInput name="amount" /></div>
           <div><label className="label">Data do repasse</label><input name="settledAt" type="date" required className="input" /></div>
           <SubmitButton className="btn btn-sm btn-primary w-full" pendingLabel="Registrando...">Registrar repasse</SubmitButton>
         </form>

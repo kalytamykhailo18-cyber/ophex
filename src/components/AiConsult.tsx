@@ -7,7 +7,7 @@ import { useRevealFocus } from "@/components/ui/useRevealFocus";
 import { IconSparkles } from "@/components/icons";
 import { Spinner } from "@/components/ui/SubmitButton";
 
-export default function AiConsult({ patientId }: { patientId: string }) {
+export default function AiConsult({ patientId, consentGranted }: { patientId: string; consentGranted: boolean }) {
   const [open, setOpen] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [complaint, setComplaint] = useState("");
@@ -52,6 +52,9 @@ export default function AiConsult({ patientId }: { patientId: string }) {
     try {
       const fd = new FormData();
       fd.append("audio", blob, `consulta.${audioExt(blob.type)}`);
+      // O servidor confirma o consentimento do paciente antes de transcrever (§39); envia
+      // o patientId para que a checagem não dependa só da trava do cliente.
+      fd.append("patientId", patientId);
       const r = await fetch("/api/ai/transcribe", { method: "POST", body: fd });
       const d = await r.json();
       if (d.configured === false) setNotConfigured(true);
@@ -65,6 +68,10 @@ export default function AiConsult({ patientId }: { patientId: string }) {
   }
 
   async function toggleRec() {
+    // Gravar a consulta é ação dependente de consentimento (§39). Guarda defensiva:
+    // a UI já desabilita o botão sem consentimento; isto evita capturar/transcrever
+    // áudio do paciente caso o clique ocorra de outra forma.
+    if (!consentGranted) { setError("Consentimento do paciente necessário para gravar a consulta."); return; }
     if (recording) {
       mediaRef.current?.stop();
       setRecording(false);
@@ -93,6 +100,7 @@ export default function AiConsult({ patientId }: { patientId: string }) {
   }
 
   function generate() {
+    if (!consentGranted) { setError("Consentimento do paciente necessário para o resumo por IA."); return; }
     setError(null);
     setNotConfigured(false);
     startAi(async () => {
@@ -136,11 +144,20 @@ export default function AiConsult({ patientId }: { patientId: string }) {
         <button onClick={() => setOpen(false)} className="rounded text-xs font-medium text-muted underline decoration-line decoration-1 underline-offset-2 transition-colors hover:text-ink hover:decoration-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">fechar</button>
       </div>
 
+      {!consentGranted ? (
+        <p className="rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-xs text-warn" data-ai-consent-block>
+          Gravação e resumo por IA exigem o consentimento do paciente (LGPD). Registre o consentimento no cadastro do paciente para habilitar. Você ainda pode escrever o atendimento manualmente abaixo.
+        </p>
+      ) : null}
+
       <div className="flex items-center gap-2" aria-live="polite">
         <button
           type="button"
           onClick={toggleRec}
-          className={`btn btn-sm text-white ${recording ? "bg-danger hover:brightness-95" : "bg-brand hover:bg-brand-600"}`}
+          disabled={!consentGranted}
+          aria-disabled={!consentGranted || undefined}
+          title={!consentGranted ? "Consentimento do paciente necessário para gravar" : undefined}
+          className={`btn btn-sm text-white disabled:opacity-50 ${recording ? "bg-danger hover:brightness-95" : "bg-brand hover:bg-brand-600"}`}
         >
           <span className={`h-2 w-2 rounded-full ${recording ? "animate-pulse bg-white" : "bg-white/80"}`} />
           {recording ? "Parar gravação" : "Gravar consulta"}
@@ -156,7 +173,7 @@ export default function AiConsult({ patientId }: { patientId: string }) {
         className="textarea bg-surface"
       />
 
-      <button type="button" onClick={generate} disabled={aiPending || !transcript.trim()} aria-busy={aiPending || undefined} data-pending={aiPending ? "" : undefined} className="btn btn-sm btn-accent">
+      <button type="button" onClick={generate} disabled={aiPending || !transcript.trim() || !consentGranted} aria-busy={aiPending || undefined} data-pending={aiPending ? "" : undefined} className="btn btn-sm btn-accent disabled:opacity-50">
         {aiPending ? <Spinner className="h-4 w-4" /> : <IconSparkles className="h-4 w-4" />} {aiPending ? "Resumindo..." : "Gerar resumo com IA"}
       </button>
 

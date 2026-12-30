@@ -124,7 +124,12 @@ export async function DuplicatesIndicator({
   const selfEmail = (email ?? "").trim().toLowerCase();
   const selfDoc = onlyDigits(document ?? "");
   const dupOr: SQL[] = [];
-  if (selfDigits.length >= 8) dupOr.push(sql`regexp_replace(coalesce(${patients.phone}, ''), '[^0-9]', '', 'g') = ${selfDigits}`);
+  // Telefone casa pelos ÚLTIMOS 8 dígitos, não por igualdade exata: um contato
+  // vindo do WhatsApp guarda o número com o código do país (55…) enquanto um
+  // digitado à mão costuma vir sem — a mesma pessoa não casaria por igualdade.
+  // Mesma convenção do matchPatient do inbox (src/lib/whatsapp/inbound.ts).
+  const selfLast8 = selfDigits.slice(-8);
+  if (selfDigits.length >= 8) dupOr.push(sql`right(regexp_replace(coalesce(${patients.phone}, ''), '[^0-9]', '', 'g'), 8) = ${selfLast8}`);
   if (selfEmail) dupOr.push(sql`lower(coalesce(${patients.email}, '')) = ${selfEmail}`);
   if (selfDoc.length >= 11) dupOr.push(sql`regexp_replace(coalesce(${patients.document}, ''), '[^0-9]', '', 'g') = ${selfDoc}`);
   if (dupOr.length === 0) return null;

@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, ne, isNull, isNotNull } from "drizzle-orm";
+import { and, eq, isNull, isNotNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { payables, settlements, payments, paymentEvents, clinics } from "@/db/schema";
@@ -79,13 +79,22 @@ export async function createPayable(formData: FormData): Promise<void> {
   revalidateBooks();
 }
 
-export async function markPayablePaid(formData: FormData): Promise<void> {
+export type PayableActionResult = { ok: true } | { ok: false; error: string };
+
+export async function markPayablePaid(formData: FormData): Promise<PayableActionResult> {
   const user = await requireUser();
   await assertCap(user, BOOKS);
   const id = String(formData.get("id") ?? "");
   const rows = await db.select({ id: payables.id, status: payables.status, amountCents: payables.amountCents }).from(payables).where(and(eq(payables.id, id), tenantFilter(user, payables.companyId, payables.clinicId))).limit(1);
   const p = rows[0];
-  if (!p || p.status !== "open") return;
+  // Sem falso sucesso (§52-56): o botão é ciente-de-resultado, então uma recusa
+  // mostra o motivo REAL em vez de "Conta marcada como paga." fixo. Antes era void:
+  // se a conta tivesse sido CANCELADA noutra aba entre carregar a lista e confirmar,
+  // o retorno silencioso deixava o botão afirmar que foi paga — mentira (o estado
+  // final é "cancelada", não casa com o aviso).
+  if (!p) return { ok: false, error: "Conta não encontrada. Atualizamos a tela." };
+  if (p.status === "paid") return { ok: false, error: "Esta conta já estava paga. Atualizamos a tela." };
+  if (p.status === "canceled") return { ok: false, error: "Esta conta foi cancelada e não pode ser marcada como paga. Atualizamos a tela." };
   // Escrita condicionada ao estado lido (RETURNING): se a conta foi cancelada entre
   // a leitura e a escrita (ex.: noutra aba), NÃO a marca como paga — registrar
   // pagamento sobre uma conta cancelada é inconsistência financeira. Só audita se
@@ -95,31 +104,41 @@ export async function markPayablePaid(formData: FormData): Promise<void> {
     .set({ status: "paid", paidAt: new Date(), updatedAt: new Date() })
     .where(and(eq(payables.id, id), eq(payables.status, "open")))
     .returning({ id: payables.id });
-  if (!paid[0]) return;
+  if (!paid[0]) return { ok: false, error: "A conta mudou de estado antes da ação (foi paga ou cancelada em paralelo). Atualizamos a tela." };
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payable.paid", targetType: "payable", targetId: id, detail: `Pagou uma conta de ${brl(p.amountCents)}` });
   revalidateBooks();
+  return { ok: true };
 }
 
-export async function cancelPayable(formData: FormData): Promise<void> {
+export async function cancelPayable(formData: FormData): Promise<PayableActionResult> {
   const user = await requireUser();
   await assertCap(user, BOOKS);
   const id = String(formData.get("id") ?? "");
   const reason = String(formData.get("reason") ?? "").trim();
-  if (!reason) return;
+  if (!reason) return { ok: false, error: "Informe o motivo para cancelar a conta." };
   const rows = await db.select({ id: payables.id, status: payables.status }).from(payables).where(and(eq(payables.id, id), tenantFilter(user, payables.companyId, payables.clinicId))).limit(1);
-  if (!rows[0] || rows[0].status === "canceled") return;
+  const p = rows[0];
+  if (!p) return { ok: false, error: "Conta não encontrada. Atualizamos a tela." };
+  if (p.status === "canceled") return { ok: false, error: "Esta conta já estava cancelada. Atualizamos a tela." };
+  // Só uma conta ABERTA pode ser cancelada. Antes a guarda bloqueava apenas o estado
+  // "canceled" e o UPDATE usava ne("canceled"), então uma conta PAGA noutra aba entre
+  // carregar a lista e clicar "Cancelar" (o botão só aparece em "open", mas o estado
+  // pode ter mudado) seria cancelada mesmo já paga — inconsistência financeira
+  // (um pagamento já lançado no caixa viraria uma conta cancelada). Agora exige "open".
+  if (p.status === "paid") return { ok: false, error: "Esta conta já foi paga e não pode ser cancelada. Atualizamos a tela." };
   // Cancelar uma conta recorrente encerra a série: zera a próxima execução para
   // não continuar gerando instâncias de uma conta que foi cancelada. Condicionado
-  // ao estado (RETURNING): não cancela (nem re-audita) uma conta já cancelada em
-  // paralelo; só o primeiro cancelamento vence.
+  // ao estado (RETURNING): não cancela (nem re-audita) uma conta já paga/cancelada em
+  // paralelo; só o primeiro cancelamento de uma conta aberta vence.
   const canceled = await db
     .update(payables)
     .set({ status: "canceled", statusReason: reason, nextRunDate: null, updatedAt: new Date() })
-    .where(and(eq(payables.id, id), ne(payables.status, "canceled")))
+    .where(and(eq(payables.id, id), eq(payables.status, "open")))
     .returning({ id: payables.id });
-  if (!canceled[0]) return;
+  if (!canceled[0]) return { ok: false, error: "A conta mudou de estado antes do cancelamento (foi paga ou cancelada em paralelo). Atualizamos a tela." };
   await logAudit({ id: user.id, name: user.name, companyId: user.companyId }, { action: "payable.cancel", targetType: "payable", targetId: id, detail: `Cancelou uma conta: ${reason}` });
   revalidateBooks();
+  return { ok: true };
 }
 
 // Gera a PRÓXIMA instância de uma conta recorrente (uma por vez, nunca infinitas

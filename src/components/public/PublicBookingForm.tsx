@@ -33,10 +33,14 @@ export default function PublicBookingForm({
   slug,
   services,
   professionals,
+  channel,
+  campaign,
 }: {
   slug: string;
   services: Service[];
   professionals: Professional[];
+  channel?: string;
+  campaign?: string;
 }) {
   const [state, action, pending] = useActionState(publicBook, undefined);
   const [serviceId, setServiceId] = useState("");
@@ -100,6 +104,8 @@ export default function PublicBookingForm({
     >
       <input type="hidden" name="slug" value={slug} />
       <input type="hidden" name="startsAt" value={selected} />
+      {channel ? <input type="hidden" name="channel" value={channel} /> : null}
+      {campaign ? <input type="hidden" name="campaign" value={campaign} /> : null}
 
       {services.length > 0 ? (
         <div>

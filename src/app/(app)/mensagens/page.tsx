@@ -161,6 +161,7 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
   // Fase 8 §4 — "função de escolha" da equipe: enviar cobrança e confirmar
   // pagamento de dentro da conversa. Só para quem tem financeiro (finance.view).
   const canFinance = hasCap(user.capabilities, "finance.view");
+  const canAgenda = hasCap(user.capabilities, "agenda.view");
   let chargeServices: { id: string; name: string }[] = [];
   let openCharge: { id: string; amountCents: number } | null = null;
   if (canFinance && selected?.patientId) {
@@ -405,6 +406,13 @@ export default async function MensagensPage({ searchParams }: { searchParams: Pr
                   {selected.patientId ? (
                     <Link href={`/pacientes/${selected.patientId}`} className="btn btn-sm btn-outline">
                       <IconUsers className="h-4 w-4" /> <span className="hidden sm:inline">Ver ficha</span>
+                    </Link>
+                  ) : null}
+                  {/* §14.5 — reservar/agendar sem perder a conversa: abre a agenda com o
+                      paciente já preenchido (respeita a regra de pré-pagamento/retenção). */}
+                  {canAgenda && selected.patientId ? (
+                    <Link href={`/agenda?paciente=${selected.patientId}#novo`} className="btn btn-sm btn-outline" data-book-from-thread title="Agendar um horário para este paciente">
+                      <IconPlus className="h-4 w-4" /> <span className="hidden sm:inline">Agendar</span>
                     </Link>
                   ) : null}
                 </div>

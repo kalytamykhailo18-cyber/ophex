@@ -21,14 +21,22 @@ import type { WebhookChannel } from "@/lib/whatsapp/inbound";
 export type ReminderReplyAction = "confirmed" | "canceled" | "reschedule";
 export type ReminderReplyResult = { handled: boolean; action?: ReminderReplyAction; appointmentId?: string };
 
-// Normaliza a resposta: minúsculas, sem acento, sem pontuação nas bordas.
+// Normaliza a resposta: minúsculas, sem acento, sem pontuação/símbolo nas bordas.
+// A faixa de borda tem de ser tão tolerante quanto a do opt-out de campanha
+// (normOptOut): um paciente responde "Sim?", "Confirmar!", "2)" (reply a um menu
+// numerado) ou "ok." — antes, a faixa estreita [\s.!,;] deixava passar "?" e ")",
+// a palavra-chave não casava e a confirmação com um toque (§2.2/§4.58) caía em
+// silêncio na fila de IA/humano, um resultado pior que nem o paciente nem a equipe
+// veem acontecer. Remove qualquer não-alfanumérico das bordas (flag u), mantendo o
+// espaço interno para as formas de duas palavras.
 function norm(s: string): string {
-  return s
+  return (s || "")
     .trim()
     .toLowerCase()
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/^[\s.!,;]+|[\s.!,;]+$/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+    .replace(/\s+/g, " ")
     .trim();
 }
 

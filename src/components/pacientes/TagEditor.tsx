@@ -15,10 +15,16 @@ export default function TagEditor({
   patientId,
   tags,
   catalog,
+  canEdit = true,
 }: {
   patientId: string;
   tags: Tag[];
   catalog: Tag[];
+  // Etiquetas são metadados de CRM: só quem tem crm.view edita. Sem a permissão
+  // (ex.: médico, que tem patients.view mas não crm.view) a lista aparece somente
+  // para leitura — sem o "×" nem o "+ Etiqueta", que antes eram renderizados e
+  // estouravam o assertCap(crm.view) do servidor ao clicar (shown-but-403, §28/§32).
+  canEdit?: boolean;
 }) {
   const [state, action] = useActionState(applyTag, undefined);
   const [adding, setAdding] = useState(false);
@@ -50,9 +56,18 @@ export default function TagEditor({
             re.set("patientId", patientId);
             re.set("tagId", t.id);
             startRemove(async () => {
-              await applyTag(undefined, re);
+              // applyTag devolve um resultado discriminado ({ok}|{error}); o
+              // caminho "Desfazer" precisa ramificar nele, não avisar sucesso
+              // às cegas. Se a etiqueta saiu do catálogo entre remover e
+              // desfazer, a restauração recusa e o usuário vê o motivo real
+              // em vez de um "restaurada" falso (§2, no false success).
+              const res = await applyTag(undefined, re);
               router.refresh();
-              toast.success(`Etiqueta "${t.name}" restaurada.`);
+              if (res?.ok) {
+                toast.success(`Etiqueta "${t.name}" restaurada.`);
+              } else {
+                toast.error(res?.error ?? `Não foi possível restaurar a etiqueta "${t.name}".`);
+              }
             });
           },
         },
@@ -71,6 +86,25 @@ export default function TagEditor({
       toast.error(state.error);
     }
   }, [state, toast]);
+
+  // Leitura apenas (sem crm.view): chips sem controles de edição. Nenhum botão
+  // que o papel não pode usar é renderizado; a informação continua visível.
+  if (!canEdit) {
+    return (
+      <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4" data-tags-readonly>
+        <span className="text-xs font-medium text-muted">Etiquetas</span>
+        {tags.length === 0 ? (
+          <span className="text-xs text-faint">Nenhuma</span>
+        ) : (
+          tags.map((t) => (
+            <span key={t.id} className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium text-white" style={{ backgroundColor: t.color }}>
+              {t.name}
+            </span>
+          ))
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">

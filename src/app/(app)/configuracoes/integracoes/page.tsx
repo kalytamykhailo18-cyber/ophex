@@ -3,6 +3,8 @@ import PageHeader from "@/components/PageHeader";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { PasswordInput } from "@/components/ui/PasswordInput";
 import { requireUser, requireCap } from "@/lib/guard";
+import { hasCap } from "@/lib/rbac";
+import { PlanUpgradeLink } from "@/components/PlanUpgradeLink";
 import { listIntegrations, type IntegrationView } from "@/lib/integrations-server";
 import { STATUS_LABEL, STATUS_BADGE, canManageIntegrations } from "@/lib/integrations";
 import { isFeatureKey, FEATURE_LABEL, minPlanForFeature, PLANS } from "@/lib/billing";
@@ -20,6 +22,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   await requireCap(user, "settings.view");
   if (!canManageIntegrations(user.role)) redirect("/sem-permissao");
   const sp = await searchParams;
+  const canUpgrade = hasCap(user.capabilities, "billing.manage");
 
   const list = await listIntegrations(user);
   const categories = [...new Set(list.map((i) => i.category))];
@@ -60,7 +63,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         {(it.status === "not_connected") && (
           it.locked ? (
             <div className="rounded-lg bg-warn-50 p-2 text-xs text-warn" data-integration-locked={it.key}>
-              Disponível no plano <strong>{it.requiredPlanName}</strong>. <Link href="/configuracoes/assinatura" className="rounded font-semibold underline transition-all hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current">Ver planos</Link> para liberar e conectar — assim você não digita a credencial à toa.
+              Disponível no plano <strong>{it.requiredPlanName}</strong>. <PlanUpgradeLink canUpgrade={canUpgrade} className="rounded font-semibold underline transition-all hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current">Ver planos</PlanUpgradeLink> para liberar e conectar — assim você não digita a credencial à toa.
             </div>
           ) : (
             <form action={connectIntegration} className="flex flex-wrap items-end gap-2">
@@ -119,7 +122,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       {sp.bloqueado && isFeatureKey(sp.bloqueado) && (
         <div className="anim-field mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn" data-feature-blocked={sp.bloqueado}>
           {FEATURE_LABEL[sp.bloqueado]} faz parte do plano {PLANS[minPlanForFeature(sp.bloqueado)].name}.{" "}
-          <Link href="/configuracoes/assinatura" className="rounded font-semibold underline transition-all hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current">Ver planos</Link> para liberar.
+          <PlanUpgradeLink canUpgrade={canUpgrade} className="rounded font-semibold underline transition-all hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current">Ver planos</PlanUpgradeLink> para liberar.
         </div>
       )}
 

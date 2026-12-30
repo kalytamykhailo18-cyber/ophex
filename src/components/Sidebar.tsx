@@ -31,6 +31,7 @@ import {
   IconSearch,
 } from "@/components/icons";
 import { PALETTE_OPEN_EVENT } from "@/components/CommandPalette";
+import { visibleReports } from "@/lib/reports";
 
 function openPalette() {
   window.dispatchEvent(new Event(PALETTE_OPEN_EVENT));
@@ -43,6 +44,13 @@ type NavItem = {
   // Opcional: além da capability, restringe a certos papéis (ex.: alertas
   // clínicos só para o time clínico).
   roles?: string[];
+  // Opcional: predicado que define SOZINHO a visibilidade do item (ignora `cap`/
+  // `roles`), para quando o destino não tem uma única capability fixa. Precisa
+  // casar exatamente com o gate real da página (ex.: Relatórios aparece se o
+  // usuário tem ao menos um relatório visível — a MESMA regra que a página usa —
+  // senão um papel com finance.view mas sem dashboard.view teria a página de
+  // relatórios utilizável e nenhum link para ela: reachable-but-hidden).
+  show?: (caps: string[], role: string) => boolean;
   Icon: (p: { className?: string }) => React.ReactNode;
   // Cor própria do ícone (estado inativo). No item ativo o ícone fica branco
   // sobre o fundo da marca, por legibilidade. Hex literal para o JIT do Tailwind.
@@ -67,10 +75,21 @@ const GROWTH: NavItem[] = [
   { href: "/automacoes", label: "Automações", cap: "automations.view", Icon: IconBolt, color: "text-[#d97706]" },
   { href: "/campanhas", label: "Campanhas", cap: "automations.view", Icon: IconMessage, color: "text-[#db2777]" },
   { href: "/ia", label: "Inteligência", cap: "ai.view", Icon: IconSparkles, color: "text-[#7c3aed]" },
-  { href: "/relatorios", label: "Relatórios", cap: "dashboard.view", Icon: IconChart, color: "text-[#4338ca]" },
+  // Relatórios: a página só faz requireUser e mostra os relatórios que as caps do
+  // usuário liberam (visibleReports), nunca 403. Gatear o link por dashboard.view
+  // escondia a página de quem tem outra cap de relatório (finance/crm/agenda/ia/
+  // patients/tasks) mas não dashboard.view. Usa a MESMA fonte da verdade da página.
+  { href: "/relatorios", label: "Relatórios", cap: "dashboard.view", show: (caps, role) => visibleReports(caps, role).length > 0, Icon: IconChart, color: "text-[#4338ca]" },
   // Estoque é gerido por dono/admin/gerente. O gerente não tem settings.view,
-  // por isso o item vive aqui (não em Administração) com um gate por papel.
-  { href: "/configuracoes/estoque", label: "Estoque", cap: "tasks.view", roles: ["owner", "admin", "manager"], Icon: IconGrid, color: "text-[#ea580c]" },
+  // por isso o item vive aqui (não em Administração). A VISIBILIDADE precisa casar
+  // exatamente com o gate do destino: a página e todas as ações de estoque exigem
+  // finance.books (STOCK_CAP, que mapeia exatamente dono/admin/gerente por padrão).
+  // Antes o item era gated por tasks.view + lista de papéis — um proxy que divergia
+  // do finance.books real: um papel personalizado com tasks.view mas SEM finance.books
+  // via o item e levava 403 (shown-but-403); e um papel com finance.books fora da
+  // lista podia usar a página sem nunca ver o link (reachable-but-hidden). Gate pela
+  // própria cap do destino (mesmo padrão dos demais itens) fecha as duas pontas.
+  { href: "/configuracoes/estoque", label: "Estoque", cap: "finance.books", Icon: IconGrid, color: "text-[#ea580c]" },
 ];
 const ADMIN: NavItem[] = [
   { href: "/configuracoes", label: "Administração", cap: "settings.view", Icon: IconShield, color: "text-[#475569]" },
@@ -131,9 +150,16 @@ export default function Sidebar({
   // is dropped entirely, including its heading.
   const caps = new Set(allowedCaps);
   const okRole = (i: NavItem) => !i.roles || i.roles.includes(user.role);
-  const mainItems = MAIN.filter((i) => caps.has(i.cap) && okRole(i));
-  const growthItems = GROWTH.filter((i) => caps.has(i.cap) && okRole(i));
-  const adminItems = ADMIN.filter((i) => caps.has(i.cap));
+  // Visibilidade de um item: se tem `show`, ele decide SOZINHO (destino sem uma
+  // única cap fixa); senão, a cap + o gate por papel. Mantém visibilidade == gate
+  // real do destino nos dois sentidos (sem shown-but-403 e sem reachable-but-hidden).
+  const canSee = (i: NavItem) => (i.show ? i.show(allowedCaps, user.role) : caps.has(i.cap) && okRole(i));
+  const mainItems = MAIN.filter(canSee);
+  const growthItems = GROWTH.filter(canSee);
+  // okRole aqui também (consistente com MAIN/GROWTH): hoje nenhum item de ADMIN usa
+  // `roles`, mas sem isto um futuro item admin com gate por papel seria mostrado a
+  // quem o destino recusaria (órfão-403). Custa nada e fecha o furo de antemão.
+  const adminItems = ADMIN.filter(canSee);
 
   // Close the drawer whenever the route changes (a nav link was tapped).
   useEffect(() => {

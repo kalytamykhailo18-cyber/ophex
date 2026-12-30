@@ -92,8 +92,13 @@ export function formatValue(field: CustomField, stored: string | undefined): str
       return Number.isNaN(cents) ? stored : brl(cents);
     }
     case "date": {
+      // Valor guardado é uma DATA CIVIL "YYYY-MM-DD" sem fuso. new Date() a lê como
+      // meia-noite UTC; sem fixar timeZone, formatar num fuso negativo (Brasília
+      // UTC-3, caso o render rode no client) jogaria para o dia anterior — um
+      // off-by-one silencioso. Fixa UTC para exibir exatamente o dia digitado,
+      // independente de onde roda (§81 "converter na borda").
       const d = new Date(stored);
-      return Number.isNaN(d.getTime()) ? stored : d.toLocaleDateString("pt-BR");
+      return Number.isNaN(d.getTime()) ? stored : d.toLocaleDateString("pt-BR", { timeZone: "UTC" });
     }
     default:
       return stored;

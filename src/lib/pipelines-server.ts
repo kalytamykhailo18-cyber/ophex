@@ -26,6 +26,59 @@ export async function getDefaultPipeline(user: CurrentUser): Promise<Pipeline | 
   return first ?? null;
 }
 
+// Chave da etapa de ENTRADA do funil padrão da empresa, para contatos criados por
+// canais públicos (captação de leads, agendamento online) que não têm um usuário
+// logado. Garante que o lead caia numa etapa REAL e visível no board — nunca numa
+// chave órfã (ex.: "lead") que a empresa renomeou/arquivou e que sumiria da tela.
+// Preferência: primeira etapa ATIVA do tipo "open"; senão a primeira etapa ativa;
+// se o funil não tiver etapas, degrada para "lead" (comportamento antigo).
+export async function defaultIntakeStageKey(companyId: string): Promise<string> {
+  const [def] = await db
+    .select({ id: pipelines.id })
+    .from(pipelines)
+    .where(and(eq(pipelines.companyId, companyId), eq(pipelines.isDefault, true), isNull(pipelines.archivedAt)))
+    .limit(1);
+  let pipeId = def?.id;
+  if (!pipeId) {
+    const [first] = await db
+      .select({ id: pipelines.id })
+      .from(pipelines)
+      .where(and(eq(pipelines.companyId, companyId), isNull(pipelines.archivedAt)))
+      .orderBy(asc(pipelines.sortOrder), asc(pipelines.createdAt))
+      .limit(1);
+    pipeId = first?.id;
+  }
+  if (!pipeId) return "lead";
+  const stages = await db
+    .select({ key: pipelineStages.key, kind: pipelineStages.kind })
+    .from(pipelineStages)
+    .where(and(eq(pipelineStages.companyId, companyId), eq(pipelineStages.pipelineId, pipeId), isNull(pipelineStages.archivedAt)))
+    .orderBy(asc(pipelineStages.sortOrder), asc(pipelineStages.createdAt));
+  if (stages.length === 0) return "lead";
+  const open = stages.find((s) => s.kind === "open");
+  return (open ?? stages[0]).key;
+}
+
+// Valida que um destino de captação configurado (funil + chave de etapa) ainda
+// existe e está ATIVO naquele funil para a empresa. Usado pelo canal público (sem
+// usuário logado) antes de cair um lead num destino escolhido — se o funil/etapa foi
+// arquivado/removido depois de configurado, devolve false e o chamador degrada para
+// o padrão, nunca criando o contato numa etapa órfã.
+export async function resolveLeadTarget(companyId: string, pipelineId: string, stageKey: string): Promise<boolean> {
+  const [pipe] = await db
+    .select({ id: pipelines.id })
+    .from(pipelines)
+    .where(and(eq(pipelines.id, pipelineId), eq(pipelines.companyId, companyId), isNull(pipelines.archivedAt)))
+    .limit(1);
+  if (!pipe) return false;
+  const [stage] = await db
+    .select({ key: pipelineStages.key })
+    .from(pipelineStages)
+    .where(and(eq(pipelineStages.companyId, companyId), eq(pipelineStages.pipelineId, pipelineId), eq(pipelineStages.key, stageKey), isNull(pipelineStages.archivedAt)))
+    .limit(1);
+  return Boolean(stage);
+}
+
 export async function listStages(user: CurrentUser, pipelineId: string, opts: { activeOnly?: boolean } = {}): Promise<PipelineStage[]> {
   const conds = [eq(pipelineStages.companyId, user.companyId), eq(pipelineStages.pipelineId, pipelineId)];
   if (opts.activeOnly) conds.push(isNull(pipelineStages.archivedAt));
@@ -48,14 +101,21 @@ export async function stageCounts(user: CurrentUser, pipelineId: string, isDefau
   return m;
 }
 
-// Conjunto de chaves de etapa ATIVAS da empresa — para validar uma transição de
-// etapa (um cartão só vai para uma etapa que existe e não está arquivada).
-export async function activeStageKeys(user: CurrentUser): Promise<Set<string>> {
+// Etapas ATIVAS de UM funil específico (chave → tipo) — para validar uma transição
+// no funil REAL do contato. As chaves são únicas POR FUNIL, não por empresa (todo
+// funil novo nasce com "entrada"), então validar contra a empresa inteira aceitaria
+// uma chave que só existe em OUTRO funil e deixaria o cartão órfão no board — o mesmo
+// invariante "nunca uma chave órfã" que resolveLeadTarget/defaultIntakeStageKey/
+// archiveStage protegem. Devolve também o kind de cada etapa para a regra do motivo
+// de perda (§6.2), numa única leitura (sem um SELECT separado para o kind do destino).
+export async function activeStagesForPipeline(companyId: string, pipelineId: string): Promise<Map<string, string>> {
   const rows = await db
-    .select({ key: pipelineStages.key })
+    .select({ key: pipelineStages.key, kind: pipelineStages.kind })
     .from(pipelineStages)
-    .where(and(eq(pipelineStages.companyId, user.companyId), isNull(pipelineStages.archivedAt)));
-  return new Set(rows.map((r) => r.key));
+    .where(and(eq(pipelineStages.companyId, companyId), eq(pipelineStages.pipelineId, pipelineId), isNull(pipelineStages.archivedAt)));
+  const m = new Map<string, string>();
+  for (const r of rows) m.set(r.key, r.kind);
+  return m;
 }
 
 // Mapa chave-da-etapa → { label, badge } para rotular cartões em qualquer tela,

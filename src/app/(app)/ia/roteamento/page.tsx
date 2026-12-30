@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { aiRoutingSettings, subscriptions } from "@/db/schema";
 import { requireUser, requireCap } from "@/lib/guard";
+import { hasCap } from "@/lib/rbac";
 import { PLANS, type PlanId } from "@/lib/billing";
 import { MODEL_TIERS, planAllowsTier } from "@/lib/ai-agents";
 import { DEGRADATION_NOTE } from "@/lib/ai-cost";
@@ -20,6 +21,7 @@ import { applyRoutingPreset, saveAdvancedRouting } from "@/lib/actions/ai-routin
 import PageHeader from "@/components/PageHeader";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import RoutingPresetButton from "@/components/ia/RoutingPresetButton";
+import { PlanUpgradeLink } from "@/components/PlanUpgradeLink";
 import { IconSparkles, IconArrowRight } from "@/components/icons";
 
 export const metadata = { title: "Roteamento e custo de IA" };
@@ -31,6 +33,7 @@ export default async function RoteamentoPage({ searchParams }: { searchParams: P
 
   const [sub] = await db.select({ plan: subscriptions.plan }).from(subscriptions).where(eq(subscriptions.companyId, user.companyId)).limit(1);
   const plan: PlanId = (sub?.plan as PlanId) ?? "profissional";
+  const canUpgrade = hasCap(user.capabilities, "billing.manage");
 
   const [row] = await db.select().from(aiRoutingSettings).where(eq(aiRoutingSettings.companyId, user.companyId)).limit(1);
   const stored: RoutingConfig = row
@@ -74,7 +77,7 @@ export default async function RoteamentoPage({ searchParams }: { searchParams: P
       {clamped.length > 0 && (
         <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn">
           Alguns níveis foram ajustados para caber no plano {PLANS[plan].name}: {clamped.join(", ")}. Para liberar o nível
-          de melhor qualidade, suba de plano em <Link href="/configuracoes/assinatura" className="link">Assinatura</Link>.
+          de melhor qualidade, suba de plano em <PlanUpgradeLink canUpgrade={canUpgrade} className="link">Assinatura</PlanUpgradeLink>.
         </div>
       )}
 

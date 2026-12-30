@@ -28,7 +28,7 @@ async function requireDoctor(): Promise<CurrentUser> {
 
 async function ownedPatient(user: CurrentUser, patientId: string) {
   const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name })
+    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, lgpd: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
@@ -74,6 +74,10 @@ export async function createEncounter(
 
   const patient = await ownedPatient(user, parsed.data.patientId);
   if (!patient) return { error: "Paciente fora do seu acesso." };
+  // Titular anonimizado (LGPD §12): prontuário preservado só para LEITURA; não se
+  // grava NOVO atendimento numa ficha legalmente apagada. Recusa com resultado
+  // discriminado (visível), rede de segurança para POST direto.
+  if (patient.lgpd === "anonymized") return { error: "Titular anonimizado (LGPD): o prontuário fica em leitura e não aceita novos atendimentos." };
 
   // O registro rápido nasce assinado: é uma evolução curta já concluída.
   await db.insert(encounters).values({
@@ -113,6 +117,10 @@ export async function startEncounter(formData: FormData): Promise<void> {
   const appointmentId = String(formData.get("appointmentId") ?? "") || null;
   const patient = await ownedPatient(user, patientId);
   if (!patient) throw new Error("Paciente fora do seu acesso.");
+  // Titular anonimizado (LGPD §12): não inicia um novo atendimento estruturado numa
+  // ficha apagada (preservada só para leitura). Redireciona ao prontuário com o
+  // motivo visível em vez de criar o rascunho (rede de segurança para POST direto).
+  if (patient.lgpd === "anonymized") redirect(`/pacientes/${patient.id}/prontuario?err=anonimizado`);
 
   const [created] = await db
     .insert(encounters)

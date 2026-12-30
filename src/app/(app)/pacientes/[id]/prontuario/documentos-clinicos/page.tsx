@@ -22,7 +22,7 @@ export default async function DocumentosClinicosPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tpl?: string; doc?: string; err?: string }>;
+  searchParams: Promise<{ tpl?: string; doc?: string; err?: string; ok?: string }>;
 }) {
   const user = await requireUser();
   await requireCap(user, "patients.view");
@@ -30,7 +30,10 @@ export default async function DocumentosClinicosPage({
   if (!canViewClinical) redirect("/sem-permissao");
   const canAuthor = user.role === "doctor";
   const { id } = await params;
-  const { tpl, doc: docP, err } = await searchParams;
+  const { tpl, doc: docP, err, ok } = await searchParams;
+  // createClinicalDocument redireciona com ok=emitido; antes a página lia só err,
+  // então a emissão não dava a confirmação explícita que as telas irmãs dão (§75).
+  const okMsg = ok === "emitido" ? "Documento emitido." : null;
 
   const patRows = await db
     .select({ id: patients.id, name: patients.name, clinicId: patients.clinicId })
@@ -48,7 +51,7 @@ export default async function DocumentosClinicosPage({
     .orderBy(asc(documentTemplates.title));
 
   const docs = await db
-    .select({ id: clinicalDocuments.id, kind: clinicalDocuments.kind, title: clinicalDocuments.title, body: clinicalDocuments.body, status: clinicalDocuments.status, issuedByName: clinicalDocuments.issuedByName, signatureRef: clinicalDocuments.signatureRef, signatureError: clinicalDocuments.signatureError, signedAt: clinicalDocuments.signedAt, sentAt: clinicalDocuments.sentAt, createdAt: clinicalDocuments.createdAt })
+    .select({ id: clinicalDocuments.id, kind: clinicalDocuments.kind, title: clinicalDocuments.title, body: clinicalDocuments.body, status: clinicalDocuments.status, issuedBy: clinicalDocuments.issuedBy, issuedByName: clinicalDocuments.issuedByName, signatureRef: clinicalDocuments.signatureRef, signatureError: clinicalDocuments.signatureError, signedAt: clinicalDocuments.signedAt, sentAt: clinicalDocuments.sentAt, createdAt: clinicalDocuments.createdAt })
     .from(clinicalDocuments)
     .where(and(eq(clinicalDocuments.patientId, id), tenantFilter(user, clinicalDocuments.companyId, clinicalDocuments.clinicId)))
     .orderBy(desc(clinicalDocuments.createdAt));
@@ -67,7 +70,10 @@ export default async function DocumentosClinicosPage({
       <PageHeader backHref={`/pacientes/${id}/prontuario`} backLabel="Voltar ao prontuário" title="Documentos clínicos" subtitle={patient.name} />
 
       {err === "perfil" ? <p className="mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">Apenas o profissional emite ou assina documentos.</p> : null}
+      {err === "anonimizado" ? <p className="anim-field mb-4 rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-muted" data-doc-anonymized>Titular anonimizado (LGPD): a ficha fica em leitura e não aceita a emissão de novos documentos.</p> : null}
       {err === "dados" ? <p className="mb-4 rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger">Informe o título e o corpo do documento.</p> : null}
+      {err === "consentimento" ? <p className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-sm text-warn" data-doc-consent-block>Envio bloqueado: o paciente não consentiu o compartilhamento de dados. Registre o consentimento no cadastro do paciente antes de enviar o documento. (Imprimir e emitir seguem liberados.)</p> : null}
+      {okMsg ? <p className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-sm text-success" data-doc-ok>{okMsg}</p> : null}
 
       <div className="grid gap-5 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-5">
@@ -119,7 +125,7 @@ export default async function DocumentosClinicosPage({
               {selected.status === "signature_failed" ? <p className="mt-2 text-xs text-danger">{selected.signatureError}</p> : null}
               {selected.sentAt ? <p className="mt-1 text-xs text-faint">Enviado em {dtime(selected.sentAt)}</p> : null}
 
-              {canAuthor ? (
+              {canAuthor && selected.issuedBy === user.id ? (
                 <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3" data-no-print>
                   {(selected.status === "issued" || selected.status === "signature_failed") ? (
                     <form action={requestDocSignature}><input type="hidden" name="id" value={selected.id} /><SubmitButton className="btn btn-sm btn-outline" pendingLabel="Enviando..." data-doc-sign-request>Assinar (Memed/ICP)</SubmitButton></form>
@@ -137,6 +143,15 @@ export default async function DocumentosClinicosPage({
                     </>
                   ) : null}
                 </div>
+              ) : canAuthor ? (
+                // Outro médico emitiu este documento: assinar, enviar e cancelar são
+                // exclusivos de quem emitiu (as ações no servidor recusam com ?err=perfil).
+                // Antes os botões apareciam para qualquer médico e só erravam ao clicar
+                // (visibilidade divergia da regra do servidor, §32). Agora não são
+                // renderizados; o médico vê por que, em vez de um controle que só falha.
+                <p className="mt-3 border-t border-line pt-3 text-xs text-faint" data-no-print data-doc-not-author>
+                  Assinatura, envio e cancelamento ficam com {selected.issuedByName ?? "o médico que emitiu"}, que emitiu este documento.
+                </p>
               ) : null}
             </div>
           ) : null}

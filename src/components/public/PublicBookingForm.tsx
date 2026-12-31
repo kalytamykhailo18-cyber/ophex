@@ -49,6 +49,7 @@ export default function PublicBookingForm({
   const [slots, setSlots] = useState<Slot[]>([]);
   const [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const { validateAll, fieldProps, errorFor, formRef } = useInlineValidation(validators);
 
@@ -71,6 +72,7 @@ export default function PublicBookingForm({
     }
     let active = true;
     setLoading(true);
+    setLoadError(false);
     setSelected("");
     // Envia o serviço escolhido para a grade refletir a duração real (um serviço
     // longo numa grade curta esconde os horários que não comportam a consulta),
@@ -82,7 +84,12 @@ export default function PublicBookingForm({
         if (active) setSlots(Array.isArray(d.slots) ? d.slots : []);
       })
       .catch(() => {
-        if (active) setSlots([]);
+        // Falha de rede ao buscar os horários: distingue do caso "dia cheio" para
+        // não dizer ao paciente que não há vaga quando na verdade a busca falhou.
+        if (active) {
+          setSlots([]);
+          setLoadError(true);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -137,6 +144,11 @@ export default function PublicBookingForm({
         <span className="mb-1 block text-sm font-medium text-ink">Horário</span>
         {loading ? (
           <p className="anim-field rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-muted">Carregando horários...</p>
+        ) : loadError ? (
+          <div className="anim-field rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-sm text-warn" role="alert">
+            Não foi possível carregar os horários.
+            <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="ml-1 font-semibold underline underline-offset-2 transition hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warn">Tentar de novo</button>
+          </div>
         ) : slots.length === 0 ? (
           <p className="anim-field rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-muted">Sem horários livres neste dia. Tente outra data.</p>
         ) : (

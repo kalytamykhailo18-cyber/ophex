@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { and, count, eq, gte, lt, asc, sql, inArray } from "drizzle-orm";
+import { and, count, eq, gte, isNull, lt, asc, ne, sql, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, patients, payments, tasks, clinics } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
+import { isClinicalRole } from "@/lib/referrals";
 import { setAppointmentStatusForm } from "@/lib/actions/appointments";
 import {
   apptStatusLabel,
@@ -128,7 +129,11 @@ export default async function DashboardPage() {
         ),
       )
       .orderBy(asc(appointments.startsAt)),
-    db.select({ n: count() }).from(patients).where(tenantFilter(user, patients.companyId, patients.clinicId)),
+    // Stat "Pacientes" leva à lista /pacientes, que oculta arquivados (mas mostra
+    // anonimizados, p/ acesso ao registro retido — INC 1665). O número precisa bater
+    // com a lista: exclui arquivado, mantém anonimizado. Antes contava os arquivados
+    // (ocultos ao clicar), inflando o KPI.
+    db.select({ n: count() }).from(patients).where(and(tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt))),
     // "Aguardando confirmação": só pedidos AINDA confirmáveis — de hoje em diante.
     // Sem o corte por data, consultas "scheduled" antigas (não há varredura que as
     // marque no_show automaticamente) ficavam acumuladas para sempre: o número nunca
@@ -141,7 +146,10 @@ export default async function DashboardPage() {
     db
       .select({ stage: patients.stage, n: count() })
       .from(patients)
-      .where(tenantFilter(user, patients.companyId, patients.clinicId))
+      // Funil do painel: espelha o board (/funil) e o relatório de conversão — conta só
+      // contato ativo. Arquivado e anonimizado (LGPD) saem, senão a distribuição por
+      // etapa do dashboard não bate com a da página de funil (INC 1664/1665).
+      .where(and(tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt), ne(patients.lgpdStatus, "anonymized")))
       .groupBy(patients.stage),
     // "Receita no mês" = dinheiro RECEBIDO no mês (regime de caixa), igual ao
     // relatório financeiro/MRR (reports-server §6.5): soma do recebido líquido de
@@ -186,8 +194,9 @@ export default async function DashboardPage() {
   // dizer qual é qual. Só aparece quando o dia realmente tem mais de uma.
   const multiUnit = new Set(todayList.map((a) => a.clinicId ?? "")).size > 1;
 
-  // Nudge de alertas clínicos (spec 8.7 / 4.2): só para o time clínico.
-  const isClinical = user.role === "doctor" || user.role === "admin" || user.role === "owner";
+  // Nudge de alertas clínicos (spec 8.7 / 4.2): só para o time clínico (mesma
+  // regra única do prontuário/alertas — isClinicalRole, sem duplicar o conjunto).
+  const isClinical = isClinicalRole(user.role);
   const clinicalAlerts = need.has("clinical_alerts") && isClinical ? await getClinicalAlerts(user) : [];
   const clinicalCounts = alertCounts(clinicalAlerts);
 

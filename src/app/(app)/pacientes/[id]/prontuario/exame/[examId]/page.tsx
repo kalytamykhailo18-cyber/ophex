@@ -93,10 +93,10 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
 
       {exam.critical ? (
         <div className="anim-field mb-4 rounded-xl border border-danger/30 bg-danger-50 px-4 py-2.5 text-sm font-semibold text-danger">
-          Resultado crítico — exige conduta imediata. (A tarefa de alta prioridade entra com o módulo de tarefas.)
+          Resultado crítico — exige conduta imediata. Uma tarefa urgente foi aberta e o médico solicitante foi avisado.
         </div>
       ) : exam.abnormal ? (
-        <div className="anim-field mb-4 rounded-xl border border-warn/30 bg-warn-50 px-4 py-2.5 text-sm text-warn">Resultado alterado — requer atenção clínica.</div>
+        <div className="anim-field mb-4 rounded-xl border border-warn/30 bg-warn-50 px-4 py-2.5 text-sm text-warn">Resultado alterado — requer atenção clínica. Uma tarefa foi aberta e o médico solicitante foi avisado.</div>
       ) : null}
 
       <div className="grid gap-5 lg:grid-cols-3">
@@ -223,7 +223,7 @@ export default async function ExamPage({ params }: { params: Promise<{ id: strin
             ) : null}
           </div>
           <div className="card card-pad text-xs text-muted">
-            A notificação ao solicitante quando o resultado chega e a tarefa de alta prioridade para resultados críticos entram com os módulos de notificações e tarefas (spec 8.7 / 10). Aqui o alerta é persistente e auditado.
+            Ao revisar um resultado alterado ou crítico, o sistema abre uma tarefa para o médico solicitante (urgente quando crítico) e o avisa na central (spec 8.7 / 10). O alerta na tela é persistente e toda revisão fica auditada.
           </div>
         </div>
       </div>

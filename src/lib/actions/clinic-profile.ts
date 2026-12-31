@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { clinics, pipelines, pipelineStages } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
+import { checkFeature } from "@/lib/entitlements";
 import { logAudit } from "@/lib/audit";
 import { isHexColor, isLogoUrl, TIMEZONES, LANGUAGES, validateDay, WEEKDAYS } from "@/lib/clinic-profile";
 import { okResult, errResult, type FormResult } from "@/lib/form-result";
@@ -19,6 +20,36 @@ async function loadClinic(user: CurrentUser, clinicId: string) {
   if (user.clinicId && user.clinicId !== clinicId) return null;
   const [c] = await db.select().from(clinics).where(and(eq(clinics.id, clinicId), eq(clinics.companyId, user.companyId))).limit(1);
   return c ?? null;
+}
+
+// Cria uma nova unidade (clínica) na MESMA empresa (§11 "Múltiplas unidades",
+// recurso de plano multi_clinic). O modelo de dados já escopa tudo por clinicId +
+// tenantFilter(company, clinic), então uma 2ª unidade é só um insert company-scoped;
+// o que faltava era o caminho de CRIAÇÃO (antes só a 1ª unidade nascia no signup).
+// Gating gracioso via checkFeature (não lança, devolve FormResult) p/ o ToastForm
+// mostrar o aviso de upgrade sem estourar. Só quem é de escopo-empresa (sem clinicId
+// preso) cria unidade — um usuário amarrado a uma clínica não gerencia a estrutura.
+export async function createClinic(_prev: FormResult, formData: FormData): Promise<FormResult> {
+  const user = await requireUser();
+  await assertCap(user, "settings.view");
+  if (user.clinicId) return errResult("Apenas um administrador da conta (sem vínculo a uma única unidade) pode criar novas unidades.");
+  const feat = await checkFeature(user.companyId, "multi_clinic");
+  if (!feat.ok) return errResult(feat.message ?? "Seu plano não inclui múltiplas unidades.");
+  const name = String(formData.get("name") ?? "").trim().slice(0, 160);
+  if (!name) return errResult("Informe o nome da nova unidade.");
+
+  const [created] = await db
+    .insert(clinics)
+    .values({ companyId: user.companyId, name })
+    .returning({ id: clinics.id });
+
+  await logAudit(
+    { id: user.id, name: user.name, companyId: user.companyId },
+    { action: "clinic.created", targetType: "clinic", targetId: created.id, targetLabel: name, detail: `Criou a unidade "${name}".` },
+  );
+
+  revalidatePath(base);
+  return okResult(`Unidade "${name}" criada. Configure seus dados abaixo.`);
 }
 
 export async function updateClinicProfile(_prev: FormResult, formData: FormData): Promise<FormResult> {

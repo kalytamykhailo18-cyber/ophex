@@ -115,11 +115,18 @@ export async function setPatientInsurance(formData: FormData): Promise<void> {
 
   // valida escopo do paciente
   const pat = await db
-    .select({ id: patients.id })
+    .select({ id: patients.id, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   if (!pat[0]) return;
+  // Contato anonimizado (LGPD) não aceita nova atividade: gravar carteirinha/titular/
+  // nome da operadora aqui reintroduziria exatamente o PII que a anonimização apagou
+  // (anonymizePatient zera insuranceName/insuranceCardNumber/insuranceHolderName). As
+  // ações clínicas já barram atividade em anonimizado; este formulário de convênio era
+  // o único caminho de escrita de dado pessoal do paciente sem o guard. Recusa visível
+  // por POST direto (a UI pode ocultar o form, mas a server action é alcançável).
+  if (pat[0].lgpdStatus === "anonymized") return redirect(`/pacientes/${patientId}?insErr=anon`);
 
   if (payerType === "private") {
     // Zera TAMBÉM insuranceName (nome da operadora): a via canônica updatePatient

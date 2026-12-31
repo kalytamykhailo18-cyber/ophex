@@ -6,7 +6,7 @@ import { headers } from "next/headers";
 import { and, eq, ne, or, isNotNull } from "drizzle-orm";
 import { db } from "@/db";
 import { companies, subscriptions, platformOperators } from "@/db/schema";
-import { verifyOperatorPassword, createOperatorSession, destroyOperatorSession, getCurrentOperator, requireOperator } from "@/lib/platform/auth";
+import { verifyOperatorPassword, dummyVerifyOperatorPassword, createOperatorSession, destroyOperatorSession, getCurrentOperator, requireOperator } from "@/lib/platform/auth";
 import { canOp, type OperatorCapability } from "@/lib/platform/rbac";
 import { logPlatformAudit } from "@/lib/platform/audit";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
@@ -36,7 +36,15 @@ export async function operatorLoginAction(formData: FormData): Promise<void> {
     .where(eq(platformOperators.email, email))
     .limit(1);
   const o = rows[0];
-  if (!o || !o.active || !(await verifyOperatorPassword(password, o.hash))) {
+  // E-mail inexistente ou conta inativa: queima tempo equivalente ao bcrypt real
+  // ANTES de responder, senão o tempo de resposta distingue essas falhas de uma
+  // senha errada e vira um oráculo de enumeração de operadores (o login mais
+  // privilegiado do sistema). Mesma equalização do login de inquilino (INC1563).
+  if (!o || !o.active) {
+    await dummyVerifyOperatorPassword(password);
+    redirect("/operador/login?err=1");
+  }
+  if (!(await verifyOperatorPassword(password, o.hash))) {
     redirect("/operador/login?err=1");
   }
 

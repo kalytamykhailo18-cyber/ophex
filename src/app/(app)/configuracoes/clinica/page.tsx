@@ -4,7 +4,8 @@ import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { clinics, clinicHolidays } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
-import { updateClinicProfile, saveBusinessHours, togglePublicPage } from "@/lib/actions/clinic-profile";
+import { updateClinicProfile, saveBusinessHours, togglePublicPage, createClinic } from "@/lib/actions/clinic-profile";
+import { hasFeature } from "@/lib/entitlements";
 import { WEEKDAYS, TIMEZONES, LANGUAGES, tzLabel, dayHours, dayHoursSummary, defaultBusinessHours } from "@/lib/clinic-profile";
 import PageHeader from "@/components/PageHeader";
 import ToastForm from "@/components/ui/ToastForm";
@@ -24,6 +25,10 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
   const sp = await searchParams;
 
   const clinicList = await db.select({ id: clinics.id, name: clinics.name }).from(clinics).where(and(eq(clinics.companyId, user.companyId), tenantFilter(user, clinics.companyId, clinics.id))).orderBy(asc(clinics.name));
+  // "Múltiplas unidades" (§11, plano multi_clinic): quem cria nova unidade é um
+  // administrador de escopo-empresa (sem vínculo a uma única clínica) e só quando o
+  // plano libera. A visibilidade do botão casa o gating da ação (sem shown-but-403).
+  const canAddClinic = !user.clinicId && (await hasFeature(user.companyId, "multi_clinic"));
   const selectedId = user.clinicId ?? (sp.clinic && clinicList.some((c) => c.id === sp.clinic) ? sp.clinic : clinicList[0]?.id);
   if (!selectedId) {
     return (
@@ -65,13 +70,23 @@ export default async function ClinicProfilePage({ searchParams }: { searchParams
     <div className="stagger mx-auto max-w-5xl">
       <PageHeader backHref="/configuracoes" backLabel="Administração" title="Perfil da clínica" subtitle="A identidade da clínica no app, nas mensagens, nos documentos e nas páginas públicas." />
 
-      {/* Seletor de clínica (empresa multi-clínica) */}
-      {!user.clinicId && clinicList.length > 1 && (
+      {/* Seletor de clínica (empresa multi-clínica) + criar nova unidade */}
+      {(( !user.clinicId && clinicList.length > 1) || canAddClinic) && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-faint">Clínica:</span>
-          {clinicList.map((c) => (
-            <FilterLink key={c.id} href={`/configuracoes/clinica?clinic=${c.id}`} active={selectedId === c.id}>{c.name}</FilterLink>
-          ))}
+          {!user.clinicId && clinicList.length > 1 && (
+            <>
+              <span className="text-faint">Clínica:</span>
+              {clinicList.map((c) => (
+                <FilterLink key={c.id} href={`/configuracoes/clinica?clinic=${c.id}`} active={selectedId === c.id}>{c.name}</FilterLink>
+              ))}
+            </>
+          )}
+          {canAddClinic && (
+            <ToastForm action={createClinic} className="flex flex-wrap items-center gap-1.5" data-new-clinic-form>
+              <input name="name" required maxLength={160} placeholder="Nome da nova unidade" aria-label="Nome da nova unidade" className="input input-xs max-w-[200px]" />
+              <SubmitButton className="btn btn-xs btn-outline" pendingLabel="Criando...">Nova unidade</SubmitButton>
+            </ToastForm>
+          )}
         </div>
       )}
 

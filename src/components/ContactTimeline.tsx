@@ -43,10 +43,12 @@ export default function ContactTimeline({
   patientId,
   items,
   categories,
+  canAddNote = true,
 }: {
   patientId: string;
   items: TimelineItem[];
   categories: TimelineCategory[];
+  canAddNote?: boolean;
 }) {
   const [active, setActive] = useState<TimelineCategory | "all">("all");
   const [state, action] = useActionState<PatientState, FormData>(addContactNote, undefined);
@@ -72,23 +74,27 @@ export default function ContactTimeline({
 
   return (
     <div>
-      {/* Inline note composer */}
-      <form ref={formRef} action={action} className="card card-pad mb-4">
-        <input type="hidden" name="id" value={patientId} />
-        <label htmlFor="note-body" className="label">
-          Adicionar anotação
-        </label>
-        <textarea
-          id="note-body"
-          name="body"
-          rows={2}
-          placeholder="Registre um contato, combinado ou observação..."
-          className="input min-h-[2.5rem] resize-y"
-        />
-        <div className="mt-2 flex justify-end">
-          <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Adicionar</SubmitButton>
-        </div>
-      </form>
+      {/* Inline note composer — oculto em contato anonimizado (LGPD): não se registra
+          atividade nova num titular cujos dados pessoais foram apagados. A server
+          action também recusa, mas exibir o campo seria uma afordância quebrada. */}
+      {canAddNote ? (
+        <form ref={formRef} action={action} className="card card-pad mb-4">
+          <input type="hidden" name="id" value={patientId} />
+          <label htmlFor="note-body" className="label">
+            Adicionar anotação
+          </label>
+          <textarea
+            id="note-body"
+            name="body"
+            rows={2}
+            placeholder="Registre um contato, combinado ou observação..."
+            className="input min-h-[2.5rem] resize-y"
+          />
+          <div className="mt-2 flex justify-end">
+            <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Salvando...">Adicionar</SubmitButton>
+          </div>
+        </form>
+      ) : null}
 
       {/* Filter chips */}
       <div className="mb-4 flex flex-wrap gap-1.5">

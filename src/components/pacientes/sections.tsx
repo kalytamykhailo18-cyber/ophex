@@ -164,9 +164,9 @@ export async function DuplicatesIndicator({
 }
 
 // --- Aba "Visão geral": a linha do tempo unificada do contato.
-export async function OverviewPanel({ user, patientId }: { user: CurrentUser; patientId: string }) {
+export async function OverviewPanel({ user, patientId, canAddNote = true }: { user: CurrentUser; patientId: string; canAddNote?: boolean }) {
   const timeline = await buildTimeline(user, patientId);
-  return <ContactTimeline patientId={patientId} items={timeline.items} categories={timeline.categories} />;
+  return <ContactTimeline patientId={patientId} items={timeline.items} categories={timeline.categories} canAddNote={canAddNote} />;
 }
 
 type DetailsPatient = {
@@ -187,6 +187,7 @@ type DetailsPatient = {
   consentStatus: "unknown" | "granted" | "withdrawn";
   customValues: Record<string, string> | null;
   archivedAt: Date | null;
+  lgpdStatus: "active" | "anonymized";
 };
 
 // --- Aba "Dados": ficha, campos personalizados, convênio, pacotes, gerenciar.
@@ -194,6 +195,7 @@ export async function DetailsPanel({
   user,
   patient,
   canEditDetails,
+  canManageContact,
   isManagement,
   cfErr,
   insErr,
@@ -203,6 +205,7 @@ export async function DetailsPanel({
   user: CurrentUser;
   patient: DetailsPatient;
   canEditDetails: boolean;
+  canManageContact: boolean;
   isManagement: boolean;
   cfErr?: string;
   insErr?: string;
@@ -219,7 +222,7 @@ export async function DetailsPanel({
         await db
           .select({ id: patients.id, name: patients.name })
           .from(patients)
-          .where(and(ne(patients.id, patient.id), isNull(patients.archivedAt), tenantFilter(user, patients.companyId, patients.clinicId)))
+          .where(and(ne(patients.id, patient.id), isNull(patients.archivedAt), ne(patients.lgpdStatus, "anonymized"), tenantFilter(user, patients.companyId, patients.clinicId)))
           .orderBy(patients.name)
       ).slice(0, 200)
     : [];
@@ -256,6 +259,10 @@ export async function DetailsPanel({
             {insErr === "operadora" ? (
               <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger" role="alert" data-insurance-error>
                 Para marcar como Convênio, escolha um plano (que define a operadora). Selecione um plano ou volte a Particular.
+              </p>
+            ) : insErr === "anon" ? (
+              <p className="anim-field rounded-lg border border-danger/30 bg-danger-50 px-3 py-2 text-sm text-danger" role="alert" data-insurance-error>
+                Este contato foi anonimizado (LGPD). Os dados de convênio não podem ser alterados.
               </p>
             ) : insOk === "1" ? (
               <p className="anim-field rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-sm text-success" role="status" data-insurance-ok>
@@ -309,7 +316,7 @@ export async function DetailsPanel({
         <IconChevron className="h-5 w-5 shrink-0 text-faint transition-all duration-150 group-hover:translate-x-0.5 group-hover:text-brand" />
       </Link>
 
-      {canEditDetails ? (
+      {canManageContact ? (
         <div className="card card-pad space-y-4">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Gerenciar contato</div>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -330,7 +337,7 @@ export async function DetailsPanel({
             )}
           </div>
 
-          {isManagement ? (
+          {isManagement && patient.lgpdStatus !== "anonymized" ? (
             <div className="border-t border-line pt-4">
               <MergePanel survivorId={patient.id} survivorName={patient.name} candidates={mergeCandidates} />
             </div>

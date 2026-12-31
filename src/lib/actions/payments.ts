@@ -314,13 +314,21 @@ export async function createPayment(_prev: PaymentState, formData: FormData): Pr
   if (!Number.isFinite(amountCents) || amountCents <= 0) return { error: "Valor inválido." };
 
   const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId })
+    .select({ id: patients.id, clinicId: patients.clinicId, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, parsed.data.patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   const patient = rows[0];
   if (!patient || !assertClinicInScope(user, patient.clinicId)) {
     return { error: "Paciente fora do seu acesso." };
+  }
+  // Contato anonimizado (LGPD): não aceita NOVA cobrança — é atividade financeira nova
+  // num titular apagado (e a descrição livre reintroduziria PII), além de inútil (sem
+  // telefone/e-mail para enviar o link). Os registros financeiros EXISTENTES são
+  // retidos por obrigação fiscal; o que se barra é criar um novo. Paridade com
+  // createAppointment/addToWaitlist (INC 1666/1667).
+  if (patient.lgpdStatus === "anonymized") {
+    return { error: "Este contato foi anonimizado (LGPD). Não é possível criar novas cobranças." };
   }
 
   const [created] = await db

@@ -47,6 +47,7 @@ export default async function LgpdPage({ searchParams }: { searchParams: Promise
       {sp.saved === "anon" && <div className="anim-field mb-4 rounded-lg bg-success-50 p-3 text-sm text-success">Titular anonimizado. Os dados pessoais foram removidos.</div>}
       {sp.err === "confirm" && <div className="anim-field mb-4 rounded-lg bg-warn-50 p-3 text-sm text-warn">Digite {ANONYMIZE_CONFIRM_WORD} para confirmar a anonimização.</div>}
       {sp.err === "jaanon" && <div className="anim-field mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Este titular já estava anonimizado.</div>}
+      {sp.err === "anon" && <div className="anim-field mb-4 rounded-lg bg-surface-2 p-3 text-sm text-muted">Este titular foi anonimizado; o consentimento permanece retirado e não pode ser alterado.</div>}
       {/* saveRetentionPolicy redireciona ?err=tipo quando o tipo de dado não é
           reconhecido; antes a página não mostrava nada e o "Salvar" parecia não
           responder (recusa silenciosa numa tela de conformidade, §2/§12). */}

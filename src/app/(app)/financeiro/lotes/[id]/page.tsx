@@ -74,6 +74,10 @@ export default async function LoteDetailPage({ params, searchParams }: { params:
         <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn" role="alert" data-batch-error>
           O lote mudou de estado antes da ação (por exemplo, já foi conciliado ou cancelado). Nada foi alterado; atualizamos a tela.
         </div>
+      ) : err === "valor" ? (
+        <div className="anim-field mb-4 rounded-lg border border-warn/30 bg-warn-50 p-3 text-sm text-warn" role="alert" data-batch-error>
+          Há um valor pago inválido em alguma guia. Informe um número maior ou igual a zero (use ponto ou vírgula no decimal), ou deixe o campo em branco para pagamento integral. Nada foi conciliado.
+        </div>
       ) : null}
 
       <div className="stagger-cards mb-5 grid gap-3 sm:grid-cols-3">

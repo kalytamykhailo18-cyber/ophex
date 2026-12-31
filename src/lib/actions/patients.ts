@@ -37,7 +37,8 @@ import { likeContains } from "@/lib/sql-like";
 import { hasCap } from "@/lib/rbac";
 import { logContactEvent } from "@/lib/contact-events";
 import { logAudit } from "@/lib/audit";
-import { activeStagesForPipeline, stageLabelMap, getDefaultPipeline, defaultIntakeStageKey } from "@/lib/pipelines-server";
+import { activeStagesForPipeline, stageLabelMap, getDefaultPipeline, defaultIntakeStageKey, listPipelines, listStages } from "@/lib/pipelines-server";
+import { type FormResult, okResult, errResult } from "@/lib/form-result";
 
 // Chave de etapa: slug minúsculo (casa com pipeline_stages.key).
 const stageSlug = z.string().min(1).max(40).regex(/^[a-z0-9_]+$/);
@@ -161,12 +162,16 @@ export async function setPatientStage(formData: FormData): Promise<void> {
   // Lê a etapa atual (dentro do escopo do inquilino) para registrar a transição
   // na linha do tempo e evitar um evento ruidoso quando nada muda.
   const current = await db
-    .select({ stage: patients.stage, companyId: patients.companyId, clinicId: patients.clinicId, pipelineId: patients.pipelineId, lossReason: patients.lossReason })
+    .select({ stage: patients.stage, companyId: patients.companyId, clinicId: patients.clinicId, pipelineId: patients.pipelineId, lossReason: patients.lossReason, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   const row = current[0];
   if (!row) return;
+  // Contato anonimizado (LGPD) sai do funil ativo (o board já o exclui); não aceita
+  // nova movimentação de etapa — seria atividade nova de CRM num titular apagado.
+  // Rede de segurança para POST direto, já que a UI não mostra mais o cartão.
+  if (row.lgpdStatus === "anonymized") return;
 
   // Valida o destino no FUNIL DO CONTATO (padrão quando sem funil), não na empresa
   // inteira: uma chave válida de OUTRO funil deixaria o cartão órfão no board. O kind
@@ -217,6 +222,68 @@ export async function setPatientStage(formData: FormData): Promise<void> {
   revalidatePath(`/pacientes/${id}`);
 }
 
+// Move o contato para OUTRO funil (§2 "runs more than one pipeline — sales funnel,
+// clinical funnel"). As etapas são únicas por funil, então trocar de funil NÃO pode
+// manter a etapa atual (ela não existe no destino e deixaria o cartão órfão no
+// board): entra sempre na PRIMEIRA etapa ativa do funil de destino. Antes disto, um
+// contato já atendido não tinha como sair do funil de vendas e entrar no funil
+// clínico — o segundo funil só recebia leads novos por formulário de captura. Devolve
+// FormResult (§52 sem sucesso falso): o destino pode recusar (funil sumiu, sem etapas,
+// já está lá, anonimizado) e o cliente mostra o motivo exato, nunca um sucesso cego.
+export async function setPatientPipeline(_prev: FormResult, formData: FormData): Promise<FormResult> {
+  const user = await requireUser();
+  await assertCap(user, "crm.view");
+  const id = String(formData.get("id") ?? "");
+  const targetPipelineId = String(formData.get("pipelineId") ?? "");
+  if (!id || !targetPipelineId) return errResult("Movimento inválido. Atualizamos a tela.");
+
+  const cur = await db
+    .select({ stage: patients.stage, companyId: patients.companyId, clinicId: patients.clinicId, pipelineId: patients.pipelineId, lgpdStatus: patients.lgpdStatus })
+    .from(patients)
+    .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)))
+    .limit(1);
+  const row = cur[0];
+  if (!row) return errResult("Esse contato não está mais disponível. Atualizamos a tela.");
+  if (row.lgpdStatus === "anonymized") return errResult("Este contato foi anonimizado (LGPD) e não pode ser movido. Atualizamos a tela.");
+
+  // Funis ativos do inquilino. O destino tem de ser um deles (um id de outro inquilino
+  // ou de um funil arquivado simplesmente não casa — defesa em profundidade além do RBAC).
+  const pipes = await listPipelines(user);
+  const target = pipes.find((p) => p.id === targetPipelineId);
+  if (!target) return errResult("Esse funil não existe mais. Atualizamos a tela.");
+
+  const def = await getDefaultPipeline(user);
+  // Funil atual EFETIVO: sem funil definido, o contato vive no padrão (igual ao board,
+  // que agrupa os sem-funil no padrão). Mover para o próprio funil atual é no-op honesto.
+  const currentPipelineId = row.pipelineId ?? def?.id ?? null;
+  if (currentPipelineId === target.id) return okResult(`O contato já está no funil "${target.name}".`);
+
+  const targetStages = await listStages(user, target.id, { activeOnly: true });
+  if (targetStages.length === 0) {
+    return errResult(`O funil "${target.name}" não tem etapas ativas. Configure as etapas antes de mover contatos para ele.`);
+  }
+  const entry = targetStages[0];
+
+  await db
+    .update(patients)
+    .set({ pipelineId: target.id, stage: entry.key, lossReason: null })
+    .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)));
+
+  const fromName = (currentPipelineId && pipes.find((p) => p.id === currentPipelineId)?.name) || def?.name || "funil padrão";
+  await logContactEvent({
+    companyId: row.companyId,
+    clinicId: row.clinicId,
+    patientId: id,
+    actor: { id: user.id, name: user.name },
+    kind: "stage_change",
+    detail: `Contato movido do funil "${fromName}" para "${target.name}" (etapa "${entry.label}").`,
+  });
+
+  revalidatePath("/funil");
+  revalidatePath(`/pacientes/${id}`);
+  return okResult(`Contato movido para o funil "${target.name}".`);
+}
+
 // Define o responsável pelo contato no CRM (spec 5.3 "change stage/owner/tags").
 // ownerId vazio = remover o responsável. Só aceita um usuário ativo da própria
 // empresa; registra a mudança na linha do tempo do contato.
@@ -229,12 +296,15 @@ export async function setContactOwner(formData: FormData): Promise<void> {
   if (rawOwner && !/^[0-9a-f-]{36}$/i.test(rawOwner)) return;
 
   const current = await db
-    .select({ companyId: patients.companyId, clinicId: patients.clinicId, ownerId: patients.ownerId })
+    .select({ companyId: patients.companyId, clinicId: patients.clinicId, ownerId: patients.ownerId, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   const row = current[0];
   if (!row) return;
+  // Contato anonimizado (LGPD): não recebe responsável de CRM — atividade nova num
+  // titular apagado. O board já o oculta; rede de segurança para POST direto.
+  if (row.lgpdStatus === "anonymized") return;
 
   // Valida o novo responsável: usuário ativo da MESMA empresa (ou vazio = limpar).
   let newOwnerId: string | null = null;
@@ -340,11 +410,17 @@ export async function updatePatientDetails(
   const d = parsed.data;
 
   const owned = await db
-    .select({ id: patients.id })
+    .select({ id: patients.id, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, d.id), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   if (!owned[0]) return { error: "Paciente não encontrado." };
+  // Contato anonimizado (LGPD): regravar nome/telefone/e-mail/CPF/convênio aqui
+  // reintroduziria exatamente o PII que anonymizePatient apagou. As ações clínicas e o
+  // setPatientInsurance já barram atividade em anonimizado; este cadastro detalhado é
+  // alcançável pela própria tela (canEditDetails não exclui anonimizado) e por POST
+  // direto. Recusa com erro visível em vez de aceitar a reidentificação.
+  if (owned[0].lgpdStatus === "anonymized") return { error: "Este contato foi anonimizado (LGPD). Os dados cadastrais não podem ser alterados." };
 
   // Unicidade de CPF: ao contrário do telefone (que famílias compartilham, por isso
   // lá é só confirmação), o CPF identifica uma ÚNICA pessoa — dois cadastros ativos
@@ -404,12 +480,21 @@ export async function setConsent(formData: FormData): Promise<void> {
   if (!parsed.success) return;
 
   const owned = await db
-    .select({ name: patients.name, companyId: patients.companyId, clinicId: patients.clinicId })
+    .select({ name: patients.name, companyId: patients.companyId, clinicId: patients.clinicId, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, parsed.data.id), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   const p = owned[0];
   if (!p) return;
+  // Contato anonimizado (LGPD): consentimento fica PERMANENTEMENTE retirado (a
+  // anonimização já zera consentStatus=withdrawn — o titular exerceu o apagamento).
+  // Sem esta trava, alternar o consentimento de volta para "granted" num titular
+  // apagado reabriria o portão `consentStatus === "granted"` que libera TODO envio
+  // ao paciente (receita/exame/documento/IA) — reengajamento de um contato congelado.
+  // Rede de segurança para POST direto (a ficha anonimizada é somente leitura), e
+  // paridade com setPatientStage/setContactOwner neste mesmo arquivo, que já barram
+  // anonimizado. Mesma classe de furo de INC 1678/1685/1701.
+  if (p.lgpdStatus === "anonymized") return;
 
   // Paridade com a troca de consentimento pela tela de LGPD (setConsentFromLgpd):
   // (1) grava a DATA da decisão (consentAt) — a LGPD exige saber QUANDO o
@@ -553,12 +638,22 @@ export async function mergePatients(
       name: patients.name,
       companyId: patients.companyId,
       clinicId: patients.clinicId,
+      lgpdStatus: patients.lgpdStatus,
     })
     .from(patients)
     .where(and(inArray(patients.id, [survivorId, duplicateId]), tenantFilter(user, patients.companyId, patients.clinicId)));
   const survivor = both.find((x) => x.id === survivorId);
   const duplicate = both.find((x) => x.id === duplicateId);
   if (!survivor || !duplicate) return { error: "Contato não encontrado no seu acesso." };
+  // Contato anonimizado (LGPD) não entra em mesclagem, nos DOIS sentidos: (1) mesclar
+  // para dentro de um sobrevivente anonimizado faria o backfill reintroduzir no
+  // titular apagado o telefone/e-mail/CPF/alergias do duplicado — reidentificação;
+  // (2) mesclar um duplicado anonimizado religaria o histórico clínico/financeiro que
+  // foi deliberadamente de-identificado (mantido só por retenção legal) a uma pessoa
+  // IDENTIFICADA e ainda apagaria a casca anonimizada. Recusa antes de tocar em dados.
+  if (survivor.lgpdStatus === "anonymized" || duplicate.lgpdStatus === "anonymized") {
+    return { error: "Contato anonimizado (LGPD) não pode ser mesclado." };
+  }
 
   // O backfill dos campos vazios do sobrevivente (preencher com o que só o duplicado
   // tinha — telefone, e-mail, CPF, nascimento e, criticamente, alergias/sinalizadores
@@ -741,12 +836,17 @@ export async function addContactNote(
 
   // Confirma que o paciente está no escopo do usuário antes de anexar a nota.
   const owned = await db
-    .select({ companyId: patients.companyId, clinicId: patients.clinicId })
+    .select({ companyId: patients.companyId, clinicId: patients.clinicId, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, parsed.data.id), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   const p = owned[0];
   if (!p) return { error: "Paciente não encontrado." };
+  // Contato anonimizado (LGPD): uma anotação de texto livre quase sempre traz dado
+  // pessoal do titular (nome, queixa, combinado) e é atividade NOVA no histórico —
+  // justo o que a anonimização congela. Espelha o bloqueio de novos encaminhamentos
+  // (referrals.ts) e das ações clínicas. Recusa com mensagem visível (toast no cliente).
+  if (p.lgpdStatus === "anonymized") return { error: "Este contato foi anonimizado (LGPD). Não é possível adicionar anotações." };
 
   await logContactEvent({
     companyId: p.companyId,
@@ -803,11 +903,18 @@ export async function reorderPatients(formData: FormData): Promise<ReorderResult
   // decidir o motivo da perda — igual ao setPatientStage, para o board e o 360
   // gravarem a mesma coisa.
   const [row] = await db
-    .select({ stage: patients.stage, companyId: patients.companyId, clinicId: patients.clinicId, pipelineId: patients.pipelineId, lossReason: patients.lossReason })
+    .select({ stage: patients.stage, companyId: patients.companyId, clinicId: patients.clinicId, pipelineId: patients.pipelineId, lossReason: patients.lossReason, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   if (!row) return { ok: false, error: "Esse contato não está mais disponível. Atualizamos a tela." };
+  // Contato anonimizado (LGPD): este é o mesmo movimento de etapa do setPatientStage,
+  // só que pelo arraste. O board já exclui anonimizados (funil/page.tsx ne lgpdStatus),
+  // então o cartão nem aparece; mas por POST direto mover a etapa, regravar lossReason e
+  // logar um stage_change seria atividade NOVA de CRM num titular apagado. Recusa com
+  // resultado discriminado para o cliente desfazer a posição otimista (paridade com
+  // setPatientStage, §52 sem sucesso falso).
+  if (row.lgpdStatus === "anonymized") return { ok: false, error: "Este contato foi anonimizado (LGPD) e não pode ser movido no funil. Atualizamos a tela." };
 
   // Valida o destino no FUNIL DO CONTATO (padrão quando sem funil), não na empresa
   // inteira: as chaves são únicas por funil, então uma chave válida de OUTRO funil

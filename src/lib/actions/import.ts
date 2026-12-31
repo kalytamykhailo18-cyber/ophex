@@ -2,7 +2,7 @@
 
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { clinics, patients, services, users } from "@/db/schema";
+import { appointments, clinics, patients, services, users } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { hashPassword } from "@/lib/auth";
 import { seatCheck, underSeatCap } from "@/lib/entitlements";
@@ -79,6 +79,11 @@ export async function runImport(input: ImportInput): Promise<ImportResult> {
     await assertCap(user, "patients.view"); // paridade com createPatient
   } else if (type === "services") {
     await assertCap(user, "agenda.view"); // paridade com addService (cap + gestão)
+    if (!MANAGEMENT.has(user.role)) throw new Error("Acesso negado para esta ação.");
+  } else if (type === "appointments") {
+    // Gravar agenda em massa é escrita poderosa: exige a MESMA autorização da criação
+    // de agendamento pela tela (agenda.view) e, como serviços, papel de gestão.
+    await assertCap(user, "agenda.view");
     if (!MANAGEMENT.has(user.role)) throw new Error("Acesso negado para esta ação.");
   }
   // "professionals": createUser exige settings.view, já garantido pelo gate acima.
@@ -291,6 +296,150 @@ export async function runImport(input: ImportInput): Promise<ImportResult> {
         targetLabel: "usuarios",
         detail: `Importação de profissionais barrou ${seatBlocked} acima do limite de ${seatLimit} usuário(s) do plano.`,
       });
+    }
+  } else if (type === "appointments") {
+    if (!clinicId) return { ok: false, error: "Cadastre uma clínica antes de importar agendamentos." };
+
+    // Índices de casamento: o histórico referencia paciente/profissional/serviço JÁ
+    // cadastrados (importe-os ANTES). Paciente escopado à clínica-alvo quando o usuário
+    // é preso a uma clínica, para não casar contato de outra unidade; profissional e
+    // serviço casam na empresa.
+    const patWhere = user.clinicId
+      ? and(eq(patients.companyId, companyId), eq(patients.clinicId, user.clinicId))
+      : eq(patients.companyId, companyId);
+    const patRows = await db
+      .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, phone: patients.phone, email: patients.email, document: patients.document })
+      .from(patients).where(patWhere);
+    const patByDoc = new Map<string, { id: string; clinicId: string }>();
+    const patByPhone = new Map<string, { id: string; clinicId: string }>();
+    const patByName = new Map<string, { id: string; clinicId: string } | null>();
+    for (const p of patRows) {
+      const ref = { id: p.id, clinicId: p.clinicId };
+      const d = digits(p.document ?? ""); if (d) patByDoc.set(d, ref);
+      const ph = digits(p.phone ?? ""); if (ph) patByPhone.set(ph, ref);
+      const nm = p.name.trim().toLowerCase();
+      // Nome é fraco: se repetir, marca ambíguo (null) para não casar errado.
+      patByName.set(nm, patByName.has(nm) ? null : ref);
+    }
+
+    // Só casa PROFISSIONAIS (role "doctor" + ativos): é exatamente o conjunto que
+    // createAppointment aceita como doctorId (appointments.ts valida eq(role,"doctor"))
+    // e o único que a agenda/autoagendamento mostram. Casar qualquer usuário (ex.
+    // recepção/gestão pelo nome) gravaria um agendamento com "profissional" que a tela
+    // manual recusaria — inconsistência. Importe os profissionais ANTES.
+    const docRows = await db
+      .select({ id: users.id, name: users.name, email: users.email })
+      .from(users).where(and(eq(users.companyId, companyId), eq(users.role, "doctor"), eq(users.active, true)));
+    const docByEmail = new Map<string, string>();
+    const docByName = new Map<string, string | null>();
+    for (const u of docRows) {
+      const em = u.email.toLowerCase(); if (em) docByEmail.set(em, u.id);
+      const nm = u.name.trim().toLowerCase();
+      docByName.set(nm, docByName.has(nm) ? null : u.id);
+    }
+
+    const svcRows = await db
+      .select({ id: services.id, name: services.name, durationMin: services.durationMin })
+      .from(services).where(eq(services.companyId, companyId));
+    const svcByName = new Map<string, { id: string; durationMin: number }>();
+    for (const s of svcRows) svcByName.set(s.name.trim().toLowerCase(), { id: s.id, durationMin: s.durationMin });
+
+    // Deduplicação de agendamentos: diferente dos outros tipos, o histórico não tem
+    // chave de negócio óbvia, mas (paciente, profissional, início) identifica um
+    // mesmo evento — a mesma pessoa com o mesmo profissional no MESMO minuto é, na
+    // prática, o mesmo atendimento. Sem isto, reenviar a mesma planilha (erro comum
+    // na migração) DUPLICARIA toda a agenda histórica. Pré-carrega as triplas da
+    // empresa e também evita duplicar DENTRO do próprio arquivo.
+    const apptRows = await db
+      .select({ patientId: appointments.patientId, doctorId: appointments.doctorId, startsAt: appointments.startsAt })
+      .from(appointments).where(eq(appointments.companyId, companyId));
+    const seenAppt = new Set<string>();
+    for (const a of apptRows) seenAppt.add(`${a.patientId}|${a.doctorId ?? ""}|${a.startsAt.getTime()}`);
+
+    // Situação textual do sistema antigo -> enum. Default "done": um registro
+    // histórico é, por padrão, uma consulta que ocorreu.
+    const mapStatus = (raw: string): "done" | "no_show" | "canceled" => {
+      const s = raw.trim().toLowerCase();
+      if (/(falt|no.?show|ausen|não compareceu|nao compareceu)/.test(s)) return "no_show";
+      if (/cancel/.test(s)) return "canceled";
+      return "done";
+    };
+
+    for (let i = 0; i < rows.length; i++) {
+      const line = i + 2;
+      const pname = cell(rows[i], input.mapping, "patientName");
+      if (!pname) { failed.push({ line, reason: "Nome do paciente em branco." }); continue; }
+      const pdoc = digits(cell(rows[i], input.mapping, "patientDocument"));
+      const pphone = digits(cell(rows[i], input.mapping, "patientPhone"));
+      // Casa por CPF > telefone > nome (forte -> fraco), igual ao dedupe de pacientes.
+      let pref: { id: string; clinicId: string } | null = null;
+      if (pdoc && patByDoc.has(pdoc)) pref = patByDoc.get(pdoc)!;
+      else if (pphone && patByPhone.has(pphone)) pref = patByPhone.get(pphone)!;
+      else {
+        const byName = patByName.get(pname.trim().toLowerCase());
+        if (byName === null) { failed.push({ line, reason: `Mais de um paciente chamado "${pname}"; informe CPF ou telefone para identificar.` }); continue; }
+        if (byName) pref = byName;
+      }
+      if (!pref) { failed.push({ line, reason: `Paciente não encontrado: "${pname}". Importe os pacientes antes.` }); continue; }
+
+      const dname = cell(rows[i], input.mapping, "professionalName");
+      const demail = cell(rows[i], input.mapping, "professionalEmail").toLowerCase();
+      let doctorId: string | null = null;
+      if (demail && docByEmail.has(demail)) doctorId = docByEmail.get(demail)!;
+      else if (dname) {
+        const byName = docByName.get(dname.trim().toLowerCase());
+        if (byName === null) { failed.push({ line, reason: `Mais de um profissional chamado "${dname}"; informe o e-mail para identificar.` }); continue; }
+        if (byName) doctorId = byName;
+      }
+      if (!doctorId) { failed.push({ line, reason: `Profissional não encontrado: "${dname || demail}". Cadastre-o antes.` }); continue; }
+
+      const dateRaw = cell(rows[i], input.mapping, "date");
+      const date = normDate(dateRaw);
+      if (!date) { failed.push({ line, reason: `Data inválida: "${dateRaw}".` }); continue; }
+      const timeRaw = cell(rows[i], input.mapping, "time");
+      const tm = /^(\d{1,2}):(\d{2})$/.exec(timeRaw);
+      if (!tm || +tm[1] > 23 || +tm[2] > 59) { failed.push({ line, reason: `Hora inválida: "${timeRaw}".` }); continue; }
+      const hh = String(+tm[1]).padStart(2, "0");
+      const mm = tm[2];
+
+      const svcName = cell(rows[i], input.mapping, "serviceName").trim().toLowerCase();
+      const svc = svcName ? svcByName.get(svcName) ?? null : null;
+      const durRaw = cell(rows[i], input.mapping, "durationMin");
+      const dur = durRaw ? Number(digits(durRaw)) : (svc?.durationMin ?? 30);
+      if (!Number.isFinite(dur) || dur < 5 || dur > 600) { failed.push({ line, reason: `Duração inválida: "${durRaw}".` }); continue; }
+
+      // startsAt FLUTUANTE: a parede da clínica (14:00 SP) é gravada como 14:00Z,
+      // exatamente como createAppointment (new Date("YYYY-MM-DDTHH:MM") num processo
+      // UTC). Aqui montamos o mesmo instante explicitamente com sufixo Z.
+      const startsAt = new Date(`${date}T${hh}:${mm}:00.000Z`);
+      if (Number.isNaN(startsAt.getTime())) { failed.push({ line, reason: "Data/hora inválida." }); continue; }
+      const endsAt = new Date(startsAt.getTime() + Math.round(dur) * 60000);
+      const status = mapStatus(cell(rows[i], input.mapping, "status"));
+
+      // Dedupe por (paciente, profissional, início) — contra o já gravado e contra
+      // linhas repetidas no mesmo arquivo.
+      const apptKey = `${pref.id}|${doctorId}|${startsAt.getTime()}`;
+      if (seenAppt.has(apptKey)) { skipped.push({ line, reason: `Já existe um agendamento deste paciente com este profissional em ${dateRaw} ${hh}:${mm}.` }); continue; }
+
+      try {
+        // Histórico: SEM checkBooking (consultas passadas podem sobrepor
+        // legitimamente) e SEM lembrete/automação (o evento já ocorreu). Grava na
+        // clínica do próprio paciente casado.
+        await db.insert(appointments).values({
+          companyId,
+          clinicId: pref.clinicId,
+          patientId: pref.id,
+          doctorId,
+          serviceId: svc?.id ?? null,
+          startsAt,
+          endsAt,
+          status,
+        });
+        imported++;
+        seenAppt.add(apptKey);
+      } catch {
+        failed.push({ line, reason: "Falha ao gravar a linha." });
+      }
     }
   }
 

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import FilterLink from "@/components/relatorios/FilterLink";
 import LinkPending from "@/components/ui/LinkPending";
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, clinics, users } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
@@ -64,7 +64,7 @@ export default async function FunilPage({ searchParams }: { searchParams: Promis
     })
     .from(patients)
     .innerJoin(clinics, eq(patients.clinicId, clinics.id))
-    .where(and(tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt), pipeCond, tagCond, ownerCond))
+    .where(and(tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt), ne(patients.lgpdStatus, "anonymized"), pipeCond, tagCond, ownerCond))
     .orderBy(asc(patients.sortOrder), asc(patients.name));
 
   // Etiquetas de cada cartão (visíveis no funil, spec 14.4).

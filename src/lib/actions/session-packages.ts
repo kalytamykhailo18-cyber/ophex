@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { sessionPackages, sessionPackageUses, patients, services } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
+import { parseAmountCents } from "@/lib/format";
 import { logAudit } from "@/lib/audit";
 
 // Pacotes de sessões são operados pela frente de caixa e pela equipe clínica
@@ -14,7 +15,7 @@ async function gate(patientId: string) {
   const user = await requireUser();
   await assertCap(user, "patients.view");
   const pat = await db
-    .select({ id: patients.id, clinicId: patients.clinicId })
+    .select({ id: patients.id, clinicId: patients.clinicId, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
@@ -26,6 +27,10 @@ export async function createSessionPackage(formData: FormData): Promise<void> {
   if (!patientId) return;
   const { user, patient } = await gate(patientId);
   if (!patient) return;
+  // LGPD: contato anonimizado é congelado — nenhuma nova atividade financeira/
+  // clínica (pacote pré-pago é as duas coisas). Mesma recusa de createAppointment/
+  // createPayment. Reverter/cancelar pacotes existentes continua permitido (é redução).
+  if (patient.lgpdStatus === "anonymized") return redirect(`/pacientes/${patientId}/pacotes?err=anon`);
 
   const serviceIdRaw = String(formData.get("serviceId") ?? "").trim();
   let serviceId: string | null = null;
@@ -38,8 +43,19 @@ export async function createSessionPackage(formData: FormData): Promise<void> {
   const total = Math.floor(Number(formData.get("totalSessions") ?? 0) || 0);
   if (!name) return redirect(`/pacientes/${patientId}/pacotes?err=nome`);
   if (total < 1) return redirect(`/pacientes/${patientId}/pacotes?err=total`);
+  // Preço do pacote (pré-pago): em branco = sem preço registrado (null, legítimo —
+  // ex.: cortesia/convênio). Quando informado, usa o parser robusto pt-BR
+  // (parseAmountCents aceita vírgula OU ponto + separador de milhar); um valor
+  // ilegível (texto) ou no formato brasileiro "150,00" caía em NaN e o `|| 0` o
+  // tornava R$0 SILENCIOSO — um pacote pré-pago registrado como GRÁTIS sem o
+  // operador perceber (§52/§23, mesma classe de INC 1704/1705). Texto/negativo
+  // aborta com aviso claro, nada é criado.
   const priceRaw = String(formData.get("price") ?? "").trim();
-  const priceCents = priceRaw ? Math.max(0, Math.round(Number(priceRaw) * 100) || 0) : null;
+  let priceCents: number | null = null;
+  if (priceRaw) {
+    priceCents = parseAmountCents(priceRaw);
+    if (!Number.isFinite(priceCents) || priceCents < 0) return redirect(`/pacientes/${patientId}/pacotes?err=preco`);
+  }
   const note = String(formData.get("note") ?? "").trim().slice(0, 500) || null;
 
   const ins = await db.insert(sessionPackages).values({
@@ -66,6 +82,9 @@ export async function consumeSession(formData: FormData): Promise<void> {
   if (!patientId || !packageId) return;
   const { user, patient } = await gate(patientId);
   if (!patient) return;
+  // LGPD: contato anonimizado é congelado — não registra novas sessões (consumo
+  // de pacote = atividade clínica + baixa de dinheiro pré-pago).
+  if (patient.lgpdStatus === "anonymized") return redirect(`/pacientes/${patientId}/pacotes?err=anon`);
 
   const note = String(formData.get("note") ?? "").trim().slice(0, 300) || null;
 

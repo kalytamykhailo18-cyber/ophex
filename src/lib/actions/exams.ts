@@ -5,9 +5,10 @@ import { and, eq, isNull, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { examRequests, examItems, examResults, patients } from "@/db/schema";
+import { examRequests, examItems, examResults, patients, tasks, taskWatchers } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
 import { logAudit } from "@/lib/audit";
+import { emitNotification } from "@/lib/notify";
 import { findExamPanel, nextExamStatus } from "@/lib/exams";
 import type { CurrentUser } from "@/lib/auth";
 
@@ -82,8 +83,19 @@ export async function addExamItem(_prev: ExamState, formData: FormData): Promise
   if (!exam) return { error: "Pedido fora do seu acesso." };
   if (exam.doctorId !== user.id) return { error: "Somente o autor edita o pedido." };
   if (exam.status !== "requested") return { error: "O pedido já saiu da edição." };
-  await db.insert(examItems).values({ companyId: user.companyId, clinicId: exam.clinicId, requestId: exam.id, name });
-  await db.update(examRequests).set({ updatedAt: new Date() }).where(eq(examRequests.id, exam.id));
+  // Insere sob a trava da linha do pedido (FOR UPDATE) re-checando status="requested":
+  // o exam.status acima é leitura anterior à escrita. Sem a trava, um advanceExamStatus
+  // concorrente (operador, OUTRO papel) podia mover o pedido para "collected" entre a
+  // leitura e o insert, e o item caía num pedido já coletado — item sem amostra.
+  // Espelha prescriptions.addRxItem.
+  const added = await db.transaction(async (tx) => {
+    const [cur] = await tx.select({ status: examRequests.status }).from(examRequests).where(eq(examRequests.id, exam.id)).for("update");
+    if (!cur || cur.status !== "requested") return false;
+    await tx.insert(examItems).values({ companyId: user.companyId, clinicId: exam.clinicId, requestId: exam.id, name });
+    await tx.update(examRequests).set({ updatedAt: new Date() }).where(eq(examRequests.id, exam.id));
+    return true;
+  });
+  if (!added) return { error: "O pedido já saiu da edição." };
   revalidateExam(exam.patientId, exam.id);
   return { ok: true };
 }
@@ -100,7 +112,15 @@ export async function removeExamItem(formData: FormData): Promise<void> {
   if (!row) return;
   const exam = await loadExam(user, row.requestId);
   if (!exam || exam.doctorId !== user.id || exam.status !== "requested") return;
-  await db.delete(examItems).where(eq(examItems.id, row.id));
+  // Remove sob a trava da linha do pedido (FOR UPDATE) re-checando status="requested",
+  // em paridade com addExamItem/prescriptions.removeRxItem: o status lido é anterior à
+  // escrita, e um advanceExamStatus concorrente não pode deixar remover item de um
+  // pedido já coletado.
+  await db.transaction(async (tx) => {
+    const [cur] = await tx.select({ status: examRequests.status }).from(examRequests).where(eq(examRequests.id, exam.id)).for("update");
+    if (!cur || cur.status !== "requested") return;
+    await tx.delete(examItems).where(eq(examItems.id, row.id));
+  });
   revalidateExam(exam.patientId, exam.id);
 }
 
@@ -112,7 +132,13 @@ export async function applyExamPanel(formData: FormData): Promise<void> {
   if (!exam || exam.doctorId !== user.id || exam.status !== "requested") return;
   const panel = findExamPanel(panelName);
   if (!panel) return;
-  await db.insert(examItems).values(panel.items.map((name) => ({ companyId: user.companyId, clinicId: exam.clinicId, requestId: exam.id, name })));
+  // Mesma trava do addExamItem: não aplica um painel inteiro num pedido que saiu de
+  // "requested" por um advanceExamStatus concorrente.
+  await db.transaction(async (tx) => {
+    const [cur] = await tx.select({ status: examRequests.status }).from(examRequests).where(eq(examRequests.id, exam.id)).for("update");
+    if (!cur || cur.status !== "requested") return;
+    await tx.insert(examItems).values(panel.items.map((name) => ({ companyId: user.companyId, clinicId: exam.clinicId, requestId: exam.id, name })));
+  });
   revalidateExam(exam.patientId, exam.id);
 }
 
@@ -235,12 +261,62 @@ export async function markExamReviewed(formData: FormData): Promise<void> {
     .returning({ id: examRequests.id });
   if (!reviewed[0]) return;
 
-  // Crítico: alerta persistente + trilha. A tarefa de alta prioridade entra
-  // quando o módulo de tarefas (spec 10) existir; por ora fica o alerta/auditoria.
   await logAudit(
     { id: user.id, name: user.name, companyId: user.companyId },
     { action: critical ? "exam.reviewed_critical" : "exam.reviewed", targetType: "patient", targetId: exam.patientId, targetLabel: exam.id.slice(0, 8), detail: critical ? "Revisou um exame e marcou como crítico" : "Revisou um exame" },
   );
+
+  // Resultado alterado/crítico (spec 8.7 + 10): abre uma tarefa de revisão para o
+  // MÉDICO SOLICITANTE (exam.doctorId) e o avisa. O alerta persistente na tela do
+  // pedido não basta — o solicitante pode não estar nela, e um crítico exige
+  // conduta rastreável. Prioridade urgente p/ crítico, alta p/ alterado. A tarefa
+  // fica ligada ao paciente (abre o registro a partir do cartão). source="clinical"
+  // deixa claro no cartão que a origem é o evento clínico, não uma pessoa.
+  // A revisão é winner-only (RETURNING acima), então isto roda no máximo uma vez
+  // por transição result_received->reviewed; um reenvio de resultado reabre o ciclo
+  // e gera uma nova tarefa — que é o comportamento desejado (novo resultado, novo
+  // alerta). Falhas aqui não desfazem a revisão: o aviso é efeito colateral.
+  if ((critical || abnormal) && exam.doctorId) {
+    try {
+      const sev = critical ? "crítico" : "alterado";
+      const title = `Resultado de exame ${sev} — revisar conduta`;
+      const [task] = await db
+        .insert(tasks)
+        .values({
+          companyId: exam.companyId,
+          clinicId: exam.clinicId,
+          title,
+          description: `Exame marcado como ${sev} na revisão clínica. Abra o pedido para ver o resultado e definir a conduta.`,
+          priority: critical ? "urgent" : "high",
+          type: "result_review",
+          assigneeId: exam.doctorId,
+          source: "clinical",
+          sourceLabel: `Exame ${sev}`,
+          linkContactId: exam.patientId,
+        })
+        .returning({ id: tasks.id });
+      if (task) {
+        await db.insert(taskWatchers).values({ taskId: task.id, userId: exam.doctorId }).onConflictDoNothing();
+        // Aviso ao solicitante pelo canal do módulo de tarefas (recheca tasks.view
+        // no destinatário; se o solicitante não tiver a cap, o aviso é descartado em
+        // silêncio por design — a tarefa segue existindo no escopo da clínica).
+        await emitNotification({
+          userId: exam.doctorId,
+          companyId: exam.companyId,
+          clinicId: exam.clinicId,
+          event: "task_assigned",
+          title: "Tarefa atribuída a você",
+          body: title,
+          href: `/tarefas/${task.id}`,
+          entityType: "task",
+          entityId: task.id,
+          dedupeKey: `exam_review:${exam.id}:${task.id}`,
+        });
+      }
+    } catch {
+      // Efeito colateral: não derruba a revisão já gravada.
+    }
+  }
   revalidateExam(exam.patientId, exam.id);
 }
 

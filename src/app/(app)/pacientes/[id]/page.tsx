@@ -9,10 +9,11 @@ import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
 import { hasCap } from "@/lib/rbac";
 import { canManageLgpd } from "@/lib/lgpd";
 import { waLink } from "@/lib/whatsapp";
-import { getDefaultPipeline, listStages, stageLabelMap } from "@/lib/pipelines-server";
+import { getDefaultPipeline, listStages, stageLabelMap, listPipelines } from "@/lib/pipelines-server";
 import { colorBadge } from "@/lib/pipelines";
-import { setPatientStage, setContactOwner, restorePatient } from "@/lib/actions/patients";
+import { setPatientStage, setPatientPipeline, setContactOwner, restorePatient } from "@/lib/actions/patients";
 import { SubmitButton } from "@/components/ui/SubmitButton";
+import ToastForm from "@/components/ui/ToastForm";
 import LinkPending from "@/components/ui/LinkPending";
 import TagEditor from "@/components/pacientes/TagEditor";
 import RecentPatientTracker from "@/components/pacientes/RecentPatientTracker";
@@ -128,6 +129,9 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const def = await getDefaultPipeline(user);
   const stagePipelineId = patient.pipelineId ?? def?.id ?? null;
   const stageDefs = stagePipelineId ? await listStages(user, stagePipelineId, { activeOnly: true }) : [];
+  // Funis ativos do inquilino: se há mais de um (§2 "runs more than one pipeline"),
+  // o 360 oferece mover o contato entre eles. Com um só, não mostra o seletor.
+  const pipeList = await listPipelines(user);
   const [patientTagList, tagCatalog] = await Promise.all([tagsForPatient(user, patient.id), listTags(user)]);
   const stageLabels = await stageLabelMap(user);
   const currentStage = stageLabels.get(patient.stage);
@@ -138,6 +142,11 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const canWriteRecord = user.role === "doctor" || user.role === "admin" || user.role === "owner";
   const canViewClinical = canWriteRecord;
   const canEditDetails = user.role !== "doctor";
+  // Contato anonimizado (LGPD): não oferece os formulários que gravam dado pessoal
+  // (cadastro/campos personalizados/convênio) — as ações já recusam no servidor, mas
+  // exibir um form que só dá erro é uma afordância quebrada. O botão Restaurar segue
+  // em canEditDetails (restaurar não reintroduz PII).
+  const canEditPersonalData = canEditDetails && patient.lgpdStatus !== "anonymized";
   const isManagement = user.role === "owner" || user.role === "admin" || user.role === "manager";
   const canBook = hasCap(user.capabilities, "agenda.view") && !patient.archivedAt && patient.lgpdStatus !== "anonymized";
   const canAssignOwner = hasCap(user.capabilities, "crm.view");
@@ -165,7 +174,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   panels.push(
     <SectionBoundary key="overview" label="a visão geral">
       <Suspense fallback={<PanelSkeleton />}>
-        <OverviewPanel user={user} patientId={patient.id} />
+        <OverviewPanel user={user} patientId={patient.id} canAddNote={patient.lgpdStatus !== "anonymized"} />
       </Suspense>
     </SectionBoundary>,
   );
@@ -174,7 +183,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   panels.push(
     <SectionBoundary key="details" label="os dados do contato">
       <Suspense fallback={<PanelSkeleton />}>
-        <DetailsPanel user={user} patient={patient} canEditDetails={canEditDetails} isManagement={isManagement} cfErr={cfErr} insErr={insErr} cfOk={cfOk} insOk={insOk} />
+        <DetailsPanel user={user} patient={patient} canEditDetails={canEditPersonalData} canManageContact={canEditDetails} isManagement={isManagement} cfErr={cfErr} insErr={insErr} cfOk={cfOk} insOk={insOk} />
       </Suspense>
     </SectionBoundary>,
   );
@@ -350,6 +359,23 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
         </form>
         {patient.lossReason && stageDefs.some((s) => s.key === patient.stage && s.kind === "lost") && (
           <p className="mt-1 text-xs font-medium text-danger" data-current-loss-reason>Motivo da perda: {patient.lossReason}</p>
+        )}
+
+        {/* Mover o contato entre funis (§2 "sales funnel, clinical funnel"): só quando
+            há mais de um funil. Trocar de funil zera para a primeira etapa do destino,
+            então é uma ação com resultado explícito (ToastForm) — nunca sucesso cego. */}
+        {pipeList.length > 1 && patient.lgpdStatus !== "anonymized" && (
+          <ToastForm action={setPatientPipeline} className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3" data-pipeline-form>
+            <input type="hidden" name="id" value={patient.id} />
+            <label htmlFor="patient-pipeline" className="text-xs font-medium text-muted">Funil</label>
+            <select id="patient-pipeline" name="pipelineId" defaultValue={stagePipelineId ?? ""} className="select max-w-[220px] py-2" data-patient-pipeline>
+              {pipeList.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+            <SubmitButton className="btn btn-sm btn-outline" pendingLabel="Movendo...">Mover de funil</SubmitButton>
+            <span className="w-full text-[11px] leading-snug text-muted">O contato entra na primeira etapa do funil escolhido.</span>
+          </ToastForm>
         )}
 
         {/* Responsável pelo contato (spec 5.3 "change stage/owner/tags"). É o

@@ -67,7 +67,11 @@ export async function conversionFunnel(
   const pipeCond = opts.isDefault
     ? sql`(${patients.pipelineId} = ${opts.pipelineId} OR ${patients.pipelineId} IS NULL)`
     : eq(patients.pipelineId, opts.pipelineId);
-  const conds = [tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt), pipeCond];
+  // Exclui contato anonimizado (LGPD) do funil de conversão, como o board (funil) e
+  // a avaliação de público (segments-server) já fazem: um titular apagado não é lead
+  // ativo e não deve entrar na analítica de conversão de CRM. Relatórios financeiros
+  // (receita recorrente) seguem contando os registros retidos por retenção legal.
+  const conds = [tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt), eq(patients.lgpdStatus, "active"), pipeCond];
   if (opts.clinicFilter) conds.push(eq(patients.clinicId, opts.clinicFilter));
   if (opts.start) conds.push(gte(patients.createdAt, opts.start));
   // Filtro por etiqueta (§6.6): só contatos com a etiqueta escolhida (no escopo da empresa).

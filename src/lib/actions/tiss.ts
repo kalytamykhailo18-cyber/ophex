@@ -16,6 +16,7 @@ import {
   users,
 } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
+import { parseAmountCents } from "@/lib/format";
 import { logAudit } from "@/lib/audit";
 
 const LIST = "/financeiro/guias";
@@ -251,7 +252,19 @@ export async function addGuideItem(formData: FormData): Promise<void> {
   if (!description) return redirect(`${LIST}/${guideId}?err=item`);
   const tussCode = String(formData.get("tussCode") ?? "").trim() || null;
   const quantity = Math.max(1, Math.floor(Number(formData.get("quantity") ?? 1) || 1));
-  const unitCents = Math.max(0, Math.round(Number(formData.get("unitValue") ?? 0) * 100) || 0);
+  // Valor unitário: usa o parser robusto pt-BR (parseAmountCents aceita vírgula OU
+  // ponto decimal e separador de milhar) em vez do Number()*100 inline — um valor
+  // ilegível (texto) ou no formato brasileiro "150,00" caía em NaN e o `|| 0` o
+  // tornava R$0 SILENCIOSO, inserindo um item de valor zero que entrava no total da
+  // guia e na cobrança ao convênio sem o operador perceber (§52/§23, mesma classe do
+  // fix de settleBatch). Vazio = 0 (item sem valor informado, legítimo); texto ou
+  // negativo aborta com aviso claro, nada é inserido.
+  const unitRaw = String(formData.get("unitValue") ?? "").trim();
+  let unitCents = 0;
+  if (unitRaw !== "") {
+    unitCents = parseAmountCents(unitRaw);
+    if (!Number.isFinite(unitCents) || unitCents < 0) return redirect(`${LIST}/${guideId}?err=valor`);
+  }
   // Inserção condicionada a guia AINDA em rascunho, com trava de linha (FOR UPDATE).
   // O status lido acima (loadGuide) pode estar velho: se um colega emite a guia
   // entre a leitura e a escrita, sem a trava o item entraria numa guia já emitida,

@@ -15,6 +15,7 @@ const VIEW_ROUTE: Record<ImportType, { href: string; label: string }> = {
   patients: { href: "/pacientes", label: "Ver pacientes" },
   services: { href: "/configuracoes/servicos", label: "Ver serviços" },
   professionals: { href: "/configuracoes/profissionais", label: "Ver profissionais" },
+  appointments: { href: "/agenda", label: "Ver agenda" },
 };
 
 export default function ImportWizard() {

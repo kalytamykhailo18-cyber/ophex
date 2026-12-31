@@ -65,12 +65,16 @@ export async function createAppointment(
 
   // O paciente precisa estar no escopo do usuário; a clínica da consulta herda a do paciente.
   const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId, payerType: patients.payerType, insurancePlanId: patients.insurancePlanId })
+    .select({ id: patients.id, clinicId: patients.clinicId, payerType: patients.payerType, insurancePlanId: patients.insurancePlanId, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, parsed.data.patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   const patient = rows[0];
   if (!patient) return { error: "Paciente fora do seu acesso." };
+  // Contato anonimizado (LGPD) não aceita NOVO agendamento — é atividade clínica nova
+  // num titular apagado, exatamente o que o invariante congela (mesma regra de
+  // encaminhamentos/prontuário). O seletor da agenda já o oculta; rede para POST direto.
+  if (patient.lgpdStatus === "anonymized") return { error: "Este contato foi anonimizado (LGPD). Não é possível criar novos agendamentos." };
 
   // O profissional precisa ser um médico da empresa, no escopo do usuário.
   const docRows = await db

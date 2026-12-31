@@ -5,6 +5,7 @@ import { patients } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { hasCap } from "@/lib/rbac";
 import { tenantFilter } from "@/lib/guard";
+import { tenantSuspended } from "@/lib/entitlements";
 import { logAudit } from "@/lib/audit";
 import { transcribe, aiConfigured, AiNotConfigured } from "@/lib/ai";
 import { rateLimit } from "@/lib/rate-limit";
@@ -43,6 +44,22 @@ export async function POST(req: Request) {
       detail: 'Tentou usar a transcrição de consulta sem permissão.',
     });
     return NextResponse.json({ error: "Acesso negado." }, { status: 403 });
+  }
+  // Inquilino suspenso (Fase 7 §6): esta rota é uma POST de API — NÃO passa pelo
+  // layout de (app) (que desvia a navegação) nem por assertCap (usa hasCap direto),
+  // então ficava fora do gate de suspensão de INC 1697. Diferente do resíduo benigno
+  // (notificação/tour/preferência), aqui cada chamada GASTA uma API de STT PAGA: um
+  // inquilino suspenso, por uma aba aberta antes do corte, geraria custo externo
+  // depois de cortado. Bloqueia antes de consumir rate-limit, bufferizar o áudio ou
+  // chamar a STT. Conta normal nunca entra neste ramo. Reativação é do operador.
+  if (await tenantSuspended(user.companyId)) {
+    await logAudit(user, {
+      action: "tenant.suspended_blocked",
+      targetType: "company",
+      targetLabel: user.companyId,
+      detail: "Transcrição de consulta bloqueada: assinatura suspensa.",
+    });
+    return NextResponse.json({ error: "Conta suspensa. Procure o suporte para reativar a assinatura." }, { status: 403 });
   }
   if (!aiConfigured()) return NextResponse.json({ configured: false }, { status: 200 });
 

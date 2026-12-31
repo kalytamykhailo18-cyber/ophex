@@ -24,6 +24,22 @@ export async function verifyOperatorPassword(pw: string, hash: string): Promise<
   return bcrypt.compare(pw, hash);
 }
 
+// Hash "fantasma" (bcrypt, mesmo custo do real) para equalizar o tempo de resposta
+// do login de operador quando NÃO há conta a verificar (e-mail inexistente ou conta
+// inativa). É o login mais privilegiado do sistema: sem isto, essas falhas retornam
+// na hora enquanto uma senha errada de conta real espera o bcrypt — a diferença de
+// tempo revela quais e-mails têm conta de operador (enumeração), apesar da mensagem
+// genérica. Mesmo padrão do dummyVerifyPassword do login de inquilino (INC1563).
+// Gerado uma vez no carregamento do módulo (custo único, string fixa não secreta).
+const DUMMY_OPERATOR_HASH = bcrypt.hashSync("ophex-operator-timing-equalizer-placeholder", 10);
+export async function dummyVerifyOperatorPassword(pw: string): Promise<void> {
+  try {
+    await bcrypt.compare(pw, DUMMY_OPERATOR_HASH);
+  } catch {
+    /* ignora: só queima tempo equivalente ao verifyOperatorPassword real */
+  }
+}
+
 export async function createOperatorSession(operatorId: string, tokenVersion: number): Promise<void> {
   const token = await new SignJWT({ sub: operatorId, ver: tokenVersion, typ: "operator" })
     .setProtectedHeader({ alg: "HS256" })

@@ -36,11 +36,15 @@ export async function addToWaitlist(_prev: WaitlistState, formData: FormData): P
 
   // Paciente precisa estar no escopo; a clínica da entrada vem do paciente.
   const pt = await db
-    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name })
+    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, parsed.data.patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   if (!pt[0]) return { error: "Paciente fora do seu acesso." };
+  // Contato anonimizado (LGPD): não entra na lista de espera — a fila é um passo de
+  // agendamento (vira consulta via createAppointment), atividade nova num titular
+  // apagado. Paridade com createAppointment (INC 1666); rede para POST direto.
+  if (pt[0].lgpdStatus === "anonymized") return { error: "Este contato foi anonimizado (LGPD). Não é possível adicioná-lo à lista de espera." };
 
   // Profissional preferido (se escolhido) precisa ser médico da empresa.
   let doctorId: string | null = null;

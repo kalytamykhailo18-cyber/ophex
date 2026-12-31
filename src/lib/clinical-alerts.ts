@@ -2,6 +2,7 @@ import { and, desc, eq, gte, inArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import { encounters, prescriptions, examRequests, documents, auditLogs, patients, referrals } from "@/db/schema";
 import { tenantFilter } from "@/lib/guard";
+import { isClinicalRole } from "@/lib/referrals";
 import type { CurrentUser } from "@/lib/auth";
 
 export type AlertSeverity = "critical" | "warn" | "info";
@@ -26,6 +27,13 @@ const daysAgo = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
 // automaticamente ao paciente aqui: é a central do clínico/gestor. Os itens
 // somem sozinhos quando a condição é resolvida (assinar, revisar, etc.).
 export async function getClinicalAlerts(user: CurrentUser): Promise<ClinicalAlert[]> {
+  // Conteúdo CLÍNICO (atendimentos, receitas, resultados de exame com nome do
+  // paciente): só papel com acesso clínico (médico/admin/dono), o mesmo gate do
+  // prontuário e do bloco do painel. Recepção e gerente têm patients.view (entram
+  // na ficha na versão restrita, sem conteúdo clínico), então sem este corte a
+  // página /alertas — que só exige patients.view — vazava pendências clínicas a
+  // quem o prontuário esconde. Defesa única na origem: protege todos os chamadores.
+  if (!isClinicalRole(user.role)) return [];
   const isDoctor = user.role === "doctor";
   const isManagement = user.role === "owner" || user.role === "admin";
   const alerts: ClinicalAlert[] = [];

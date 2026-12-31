@@ -138,8 +138,15 @@ async function findTriggerMatches(a: typeof automations.$inferSelect, now: Date)
   // Preenche o rótulo do contato (nome) e descarta contatos sumidos.
   const filled: Match[] = [];
   for (const m of out) {
-    const [p] = await db.select({ name: patients.name, clinicId: patients.clinicId }).from(patients).where(eq(patients.id, m.patientId)).limit(1);
-    if (p) filled.push({ ...m, contactLabel: p.name, clinicId: m.clinicId ?? p.clinicId });
+    const [p] = await db.select({ name: patients.name, clinicId: patients.clinicId, lgpdStatus: patients.lgpdStatus }).from(patients).where(eq(patients.id, m.patientId)).limit(1);
+    // Congelamento LGPD: um titular anonimizado (direito ao esquecimento) não é
+    // inscrito em nova sequência. O envio de mensagem já é barrado passo a passo
+    // (consent=withdrawn no runStep/exitMet), mas sem este corte um gatilho por
+    // etapa/pagamento (lead_reactivation/new_lead/stage_change/payment_*), cujos
+    // registros sobrevivem à anonimização mesmo com a PII zerada, ainda CRIAVA uma
+    // execução e incrementava "Inscritos" — atividade de CRM nova num contato
+    // apagado. Paridade com funil (INC 1664), segmentos (INC 1665), campanhas (INC 1684).
+    if (p && p.lgpdStatus !== "anonymized") filled.push({ ...m, contactLabel: p.name, clinicId: m.clinicId ?? p.clinicId });
   }
   return filled;
 }

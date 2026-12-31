@@ -203,17 +203,23 @@ export default function UserForm({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label className="label">Clínica</label>
-          <select name="clinicId" defaultValue={member?.clinicId ?? ""} className="select">
-            <option value="">Todas as clínicas</option>
-            {clinics.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        {clinics.length > 1 ? (
+          <div>
+            <label className="label">Clínica</label>
+            <select name="clinicId" defaultValue={member?.clinicId ?? ""} className="select">
+              <option value="">Todas as clínicas</option>
+              {clinics.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          // Empresa com uma só unidade: o seletor não oferece escolha real,
+          // então fica oculto. Preserva o vínculo atual para não zerá-lo ao editar.
+          <input type="hidden" name="clinicId" value={member?.clinicId ?? ""} />
+        )}
         {editing ? (
           <div className="flex items-end">
             <label className="flex cursor-pointer items-center gap-2 py-2.5">

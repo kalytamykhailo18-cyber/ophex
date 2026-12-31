@@ -29,6 +29,7 @@ export default function PublicManage({
   const [slots, setSlots] = useState<Slot[]>([]);
   const [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [rescheduledMsg, setRescheduledMsg] = useState<string | null>(null);
   const [rescheduleState, rescheduleAction, reschedulePending] = useActionState(publicReschedule, undefined);
@@ -58,11 +59,13 @@ export default function PublicManage({
     if (!openReschedule || !date) return;
     let active = true;
     setLoading(true);
+    setLoadError(false);
     setSelected("");
     fetch(`/api/public/slots?token=${encodeURIComponent(token)}&date=${date}`)
       .then((r) => r.json())
       .then((d) => { if (active) setSlots(Array.isArray(d.slots) ? d.slots : []); })
-      .catch(() => { if (active) setSlots([]); })
+      // Falha de rede: distingue do "dia cheio" para não enganar o paciente.
+      .catch(() => { if (active) { setSlots([]); setLoadError(true); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [token, date, openReschedule, reloadKey]);
@@ -115,6 +118,11 @@ export default function PublicManage({
               </div>
               {loading ? (
                 <p className="anim-field rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-muted">Carregando horários...</p>
+              ) : loadError ? (
+                <div className="anim-field rounded-lg border border-warn/30 bg-warn-50 px-3 py-2 text-sm text-warn" role="alert">
+                  Não foi possível carregar os horários.
+                  <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="ml-1 font-semibold underline underline-offset-2 transition hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-warn">Tentar de novo</button>
+                </div>
               ) : slots.length === 0 ? (
                 <p className="anim-field rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-muted">Sem horários livres neste dia.</p>
               ) : (

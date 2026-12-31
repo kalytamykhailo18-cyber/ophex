@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, count, desc, eq, gte, inArray, isNotNull, lt, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { payments, patients } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
@@ -92,7 +92,9 @@ export default async function FinanceiroPage({
   const patientOptsPromise = db
     .select({ id: patients.id, name: patients.name })
     .from(patients)
-    .where(tenantFilter(user, patients.companyId, patients.clinicId))
+    // Nova cobrança só para contato ativo: arquivado/anonimizado (LGPD) não recebem
+    // cobranças novas (paridade com createPayment e com os seletores de agenda/espera).
+    .where(and(tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt), ne(patients.lgpdStatus, "anonymized")))
     .orderBy(patients.name);
 
   const [summaryRows, filteredRows, patientOpts] = await Promise.all([summaryPromise, filteredPromise, patientOptsPromise]);

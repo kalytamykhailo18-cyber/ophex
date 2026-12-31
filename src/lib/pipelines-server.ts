@@ -1,7 +1,7 @@
 // §14.4 Funis e etapas (servidor, NÃO "use server"): leitura dos funis e etapas no
 // escopo da empresa, resolução das etapas de um funil para o board e mapa de
 // rótulos/cores por chave de etapa para a lista de contatos.
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { pipelines, pipelineStages, patients } from "@/db/schema";
 import type { Pipeline, PipelineStage } from "@/db/schema";
@@ -94,7 +94,7 @@ export async function stageCounts(user: CurrentUser, pipelineId: string, isDefau
   const rows = await db
     .select({ stage: patients.stage, n: sql<number>`count(*)::int` })
     .from(patients)
-    .where(and(eq(patients.companyId, user.companyId), isNull(patients.archivedAt), pipeCond))
+    .where(and(eq(patients.companyId, user.companyId), isNull(patients.archivedAt), ne(patients.lgpdStatus, "anonymized"), pipeCond))
     .groupBy(patients.stage);
   const m = new Map<string, number>();
   for (const r of rows) m.set(r.stage, r.n);

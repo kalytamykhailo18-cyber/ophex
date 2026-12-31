@@ -181,7 +181,13 @@ export async function saveEncounterDraft(
     if (v != null && String(v).trim()) vitals[f.key] = String(v).trim();
   }
 
-  await db
+  // Grava condicionado a AINDA estar em "draft" (+ RETURNING). O enc.status acima é
+  // leitura anterior à escrita: um autossalvamento numa aba defasada (ele dispara
+  // sozinho) podia comitar DEPOIS de o mesmo autor assinar noutra aba, sobrescrevendo
+  // um prontuário JÁ ASSINADO (imutável). Mesma proteção atômica do signEncounter e do
+  // add/removeDiagnosis (que travam a linha). 0 linhas = assinado nesse meio: não
+  // afirma "salvo" sobre um registro assinado; devolve o mesmo aviso do check acima.
+  const saved = await db
     .update(encounters)
     .set({
       complaint: parsed.data.complaint?.trim() || null,
@@ -193,7 +199,9 @@ export async function saveEncounterDraft(
       vitals: Object.keys(vitals).length ? vitals : null,
       updatedAt: new Date(),
     })
-    .where(eq(encounters.id, enc.id));
+    .where(and(eq(encounters.id, enc.id), eq(encounters.status, "draft")))
+    .returning({ id: encounters.id });
+  if (!saved[0]) return { error: "Atendimento já assinado: use um adendo." };
 
   revalidateEncounter(enc.patientId, enc.id);
   return { ok: true, savedAt: new Date().toISOString() };
@@ -223,6 +231,10 @@ export async function carryForward(formData: FormData): Promise<void> {
   if (!prev) return;
 
   const tag = (s: string | null) => (s && s.trim() ? `[copiado do atendimento anterior]\n${s.trim()}` : null);
+  // Condicionado a AINDA estar em "draft": o enc.status lido acima é anterior à escrita;
+  // sem o guard, um "Assinar" concorrente do mesmo autor (outra aba) entre a leitura e
+  // este update faria o carry-forward sobrescrever um prontuário JÁ ASSINADO (imutável).
+  // Mesma proteção do saveEncounterDraft/signEncounter/add-remove-Diagnosis.
   await db
     .update(encounters)
     .set({
@@ -232,7 +244,7 @@ export async function carryForward(formData: FormData): Promise<void> {
       plan: enc.plan?.trim() ? enc.plan : tag(prev.plan),
       updatedAt: new Date(),
     })
-    .where(eq(encounters.id, enc.id));
+    .where(and(eq(encounters.id, enc.id), eq(encounters.status, "draft")));
 
   revalidateEncounter(enc.patientId, enc.id);
 }
@@ -383,7 +395,15 @@ export async function signEncounter(_prev: EncounterState, formData: FormData): 
   if (!assessment) missing.push("Avaliação");
   if (!plan) missing.push("Conduta");
   if (missing.length) {
-    await db
+    // Salva o rascunho condicionado a AINDA estar em "draft" (+ RETURNING). Sem o
+    // guard de status, este UPDATE era cru (where só pelo id): se o MESMO autor
+    // assinou numa outra aba (com os campos preenchidos) entre o loadEncounter e
+    // aqui, esta aba defasada — que caiu no ramo "faltam campos" com avaliação/
+    // conduta VAZIAS — sobrescrevia o registro JÁ ASSINADO, zerando assessment/plan
+    // de um prontuário imutável. Agora, se não há mais rascunho (0 linhas), o
+    // atendimento já foi assinado concorrentemente: trata como resolvido em vez de
+    // cobrar campos de um registro que já está assinado.
+    const savedDraft = await db
       .update(encounters)
       .set({
         complaint: complaint || null,
@@ -395,7 +415,9 @@ export async function signEncounter(_prev: EncounterState, formData: FormData): 
         vitals: Object.keys(vitals).length ? vitals : null,
         updatedAt: new Date(),
       })
-      .where(eq(encounters.id, enc.id));
+      .where(and(eq(encounters.id, enc.id), eq(encounters.status, "draft")))
+      .returning({ id: encounters.id });
+    if (!savedDraft[0]) return { ok: true };
     return { error: `Preencha antes de assinar: ${missing.join(", ")}.` };
   }
 

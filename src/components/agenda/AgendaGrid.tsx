@@ -28,7 +28,7 @@ type Appt = {
 };
 type Doctor = { id: string; name: string; color: string | null };
 type Slot = { iso: string; label: string };
-type Cell = { type: "none" } | { type: "appt"; appt: Appt } | { type: "cont" } | { type: "free"; slot: Slot };
+type Cell = { type: "none" } | { type: "appt"; appts: Appt[] } | { type: "cont" } | { type: "free"; slot: Slot };
 
 const hhmm = (d: Date) => d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
@@ -69,12 +69,28 @@ export default function AgendaGrid({
   // Monta as células de cada profissional.
   const byDoctor = doctors.map((d) => {
     const cells: Cell[] = Array.from({ length: rows }, () => ({ type: "none" }));
-    for (const a of appts.filter((x) => x.doctorId === d.id)) {
+    const doctorAppts = appts.filter((x) => x.doctorId === d.id);
+    // 1ª passada: posiciona o INÍCIO de cada consulta. Duas consultas que caem na
+    // mesma linha (granularidade de 30min; ex.: duas de 15min às 10:00 e 10:10, ou
+    // uma sobreposição importada/fora do fluxo com trava) são EMPILHADAS, nunca
+    // sobrescritas — antes a segunda apagava a primeira e o paciente sumia da grade
+    // (silencioso e perigoso). O início sempre vence a continuação de outra consulta.
+    for (const a of doctorAppts) {
       const sMin = parseHHMM(hhmm(a.startsAt));
       if (sMin == null) continue;
       const sRow = rowIdx(sMin);
       if (sRow < 0 || sRow >= rows) continue;
-      cells[sRow] = { type: "appt", appt: a };
+      const existing = cells[sRow];
+      if (existing.type === "appt") existing.appts.push(a);
+      else cells[sRow] = { type: "appt", appts: [a] };
+    }
+    // 2ª passada: pinta as linhas de continuação (duração > 1 passo), só sobre células
+    // vazias — nunca cobre o início de outra consulta.
+    for (const a of doctorAppts) {
+      const sMin = parseHHMM(hhmm(a.startsAt));
+      if (sMin == null) continue;
+      const sRow = rowIdx(sMin);
+      if (sRow < 0 || sRow >= rows) continue;
       const eMin = a.endsAt ? parseHHMM(hhmm(a.endsAt)) : sMin + STEP;
       const span = Math.max(1, Math.round(((eMin ?? sMin + STEP) - sMin) / STEP));
       for (let r = sRow + 1; r < sRow + span && r < rows; r++) if (cells[r].type === "none") cells[r] = { type: "cont" };
@@ -145,21 +161,52 @@ function GridRow({
       {doctors.map((d, c) => {
         const cell = byDoctor[c][r];
         if (cell.type === "appt") {
-          const a = cell.appt;
-          const closed = a.status === "done" || a.status === "canceled";
+          const list = cell.appts;
+          // Caso comum: uma consulta na linha — render idêntico ao anterior.
+          if (list.length === 1) {
+            const a = list[0];
+            const closed = a.status === "done" || a.status === "canceled";
+            return (
+              <Link
+                key={d.id}
+                href={`/agenda/${a.id}`}
+                className={`block border-b border-l border-line px-2 py-1 text-[11px] transition hover:bg-brand-50 focus-visible:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${closed ? "opacity-60" : ""}`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-semibold text-ink">{hhmm(a.startsAt)}</span>
+                  <span className={`badge ${apptStatusBadge[a.status]} text-[9px]`}>{apptStatusLabel[a.status]}</span>
+                </div>
+                <div className="truncate font-medium text-ink" title={a.patientName}>{a.patientName}</div>
+                {a.serviceName ? <div className="truncate text-faint" title={a.serviceName}>{a.serviceName}</div> : null}
+              </Link>
+            );
+          }
+          // Mais de uma consulta no mesmo horário: empilha, com aviso visível de
+          // conflito. Cada uma continua clicável; nada some da grade.
           return (
-            <Link
-              key={d.id}
-              href={`/agenda/${a.id}`}
-              className={`block border-b border-l border-line px-2 py-1 text-[11px] transition hover:bg-brand-50 focus-visible:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${closed ? "opacity-60" : ""}`}
-            >
-              <div className="flex items-center justify-between gap-1">
-                <span className="font-semibold text-ink">{hhmm(a.startsAt)}</span>
-                <span className={`badge ${apptStatusBadge[a.status]} text-[9px]`}>{apptStatusLabel[a.status]}</span>
+            <div key={d.id} className="border-b border-l border-line bg-warn-50" data-agenda-conflict>
+              <div className="flex items-center gap-1 px-2 pt-1 text-[9px] font-semibold uppercase tracking-wide text-warn">
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-warn" aria-hidden />
+                {list.length} consultas neste horário
               </div>
-              <div className="truncate font-medium text-ink" title={a.patientName}>{a.patientName}</div>
-              {a.serviceName ? <div className="truncate text-faint" title={a.serviceName}>{a.serviceName}</div> : null}
-            </Link>
+              {list.map((a) => {
+                const closed = a.status === "done" || a.status === "canceled";
+                return (
+                  <Link
+                    key={a.id}
+                    href={`/agenda/${a.id}`}
+                    className={`block border-t border-warn/20 px-2 py-1 text-[11px] transition first:border-t-0 hover:bg-brand-50 focus-visible:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand ${closed ? "opacity-60" : ""}`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-ink">{hhmm(a.startsAt)}</span>
+                      <span className={`badge ${apptStatusBadge[a.status]} text-[9px]`}>{apptStatusLabel[a.status]}</span>
+                    </div>
+                    <div className="truncate font-medium text-ink" title={a.patientName}>{a.patientName}</div>
+                    {a.serviceName ? <div className="truncate text-faint" title={a.serviceName}>{a.serviceName}</div> : null}
+                  </Link>
+                );
+              })}
+            </div>
           );
         }
         if (cell.type === "cont") {

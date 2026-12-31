@@ -23,7 +23,7 @@ async function requireClinical(): Promise<CurrentUser> {
 
 async function ownedPatient(user: CurrentUser, patientId: string) {
   const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, consentStatus: patients.consentStatus })
+    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, consentStatus: patients.consentStatus, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
@@ -59,6 +59,12 @@ export async function createReferral(formData: FormData): Promise<void> {
 
   const patient = await ownedPatient(user, patientId);
   if (!patient) throw new Error("Paciente fora do seu acesso.");
+  // Titular anonimizado (LGPD §12): o prontuário é retido só para LEITURA; abrir um
+  // NOVO encaminhamento (atividade clínica nova — compartilha contexto clínico e, no
+  // interno, concede acesso escopado ao registro) ressuscitaria atividade numa ficha
+  // legalmente apagada. Recusa, como createEncounter/createPrescription/odontograma/
+  // exames já fazem no caminho de criação.
+  if (patient.lgpdStatus === "anonymized") throw new Error("Este contato foi anonimizado (LGPD) e não aceita novos encaminhamentos.");
   if (!reason) throw new Error("Descreva o motivo do encaminhamento.");
 
   let toDoctorId: string | null = null;

@@ -294,9 +294,10 @@ export default async function EncounterPage({ params }: { params: Promise<{ id: 
                     {VITAL_FIELDS.filter((f) => enc.vitals?.[f.key]).map((f) => {
                       const out = isOutOfRange(f, enc.vitals?.[f.key]);
                       return (
-                        <div key={f.key} className="rounded-lg border border-line px-2 py-1.5">
+                        <div key={f.key} className={`rounded-lg border px-2 py-1.5 ${out ? "border-danger bg-danger-50" : "border-line"}`}>
                           <div className="text-[11px] text-faint">{f.label}</div>
                           <div className={`text-sm font-medium ${out ? "text-danger" : "text-ink"}`}>{enc.vitals?.[f.key]} {f.unit}</div>
+                          {out ? <div className="text-[10px] font-medium text-danger">Fora da faixa ({f.min ?? "–"}–{f.max ?? "–"})</div> : null}
                         </div>
                       );
                     })}

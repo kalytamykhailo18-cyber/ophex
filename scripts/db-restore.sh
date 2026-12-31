@@ -38,5 +38,26 @@ fi
 
 echo "[restore] $(date -Is) restaurando $DUMP -> destino"
 # --clean --if-exists: derruba e recria os objetos; --no-owner ignora dono.
-pg_restore --clean --if-exists --no-owner -d "$TARGET" "$DUMP"
+#
+# Espelha o db-backup.sh: usa pg_restore do host quando houver; senão, quando o
+# Postgres roda em contêiner Docker (ophex_pg), executa pg_restore DENTRO do
+# contêiner e injeta o dump pelo stdin (docker exec -i). Sem isto, a recuperação
+# (metade do §12 "backup e recuperação") não rodava neste ambiente dockerizado.
+PG_CONTAINER="${PG_CONTAINER:-ophex_pg}"
+if command -v pg_restore >/dev/null 2>&1; then
+  pg_restore --clean --if-exists --no-owner -d "$TARGET" "$DUMP"
+elif command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
+  _rest="${TARGET#*://}"
+  _creds="${_rest%%@*}"
+  _hostdb="${_rest#*@}"
+  PGUSER="${_creds%%:*}"
+  PGPASS="${_creds#*:}"
+  PGDB="${_hostdb##*/}"; PGDB="${PGDB%%\?*}"
+  echo "[restore] host sem pg_restore; usando docker exec $PG_CONTAINER"
+  docker exec -i -e PGPASSWORD="$PGPASS" "$PG_CONTAINER" \
+    pg_restore --clean --if-exists --no-owner -U "$PGUSER" -d "$PGDB" < "$DUMP"
+else
+  echo "[restore] ERRO: pg_restore indisponível (nem no host, nem no contêiner '$PG_CONTAINER')." >&2
+  exit 1
+fi
 echo "[restore] $(date -Is) concluído."

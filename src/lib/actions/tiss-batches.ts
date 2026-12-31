@@ -160,23 +160,40 @@ export async function settleBatch(formData: FormData): Promise<void> {
       .from(tissBatches)
       .where(and(eq(tissBatches.id, id), eq(tissBatches.companyId, user.companyId)))
       .for("update");
-    if (!locked || (locked.status !== "open" && locked.status !== "sent")) return false;
+    if (!locked || (locked.status !== "open" && locked.status !== "sent")) return "estado" as const;
     const guides = await tx
       .select({ id: tissGuides.id, totalCents: tissGuides.totalCents })
       .from(tissGuides)
       .where(and(eq(tissGuides.batchId, id), eq(tissGuides.companyId, user.companyId)));
+    // Primeiro VALIDA todos os valores pagos e só então grava: um valor ilegível
+    // (ex.: texto, negativo) não pode ser silenciosamente tratado como R$0 — isso
+    // conciliaria a guia como glosa TOTAL sem o operador perceber (§52 nunca um
+    // sucesso falso; não confiar no cliente, §23). Campo em branco = pago integral
+    // (faturado). Aceita vírgula decimal (pt-BR) além do ponto; um número com ponto
+    // decimal continua parseado igual (sem vírgula, o replace é no-op). Fora da faixa
+    // (NaN/negativo) aborta a conciliação inteira com aviso claro, nada é gravado.
+    const amounts: { id: string; capped: number }[] = [];
     for (const g of guides) {
       const raw = formData.get(`paid_${g.id}`);
-      // sem valor informado = pago integral (faturado)
-      const paid = raw == null || String(raw).trim() === "" ? g.totalCents : Math.max(0, Math.round(Number(raw) * 100) || 0);
-      const capped = Math.min(paid, g.totalCents);
+      const s = raw == null ? "" : String(raw).trim();
+      let capped: number;
+      if (s === "") {
+        capped = g.totalCents; // pago integral
+      } else {
+        const n = Number(s.replace(",", "."));
+        if (!Number.isFinite(n) || n < 0) return "valor" as const;
+        capped = Math.min(Math.round(n * 100), g.totalCents);
+      }
+      amounts.push({ id: g.id, capped });
       settledTotal += capped;
-      await tx.update(tissGuides).set({ settledCents: capped }).where(and(eq(tissGuides.id, g.id), eq(tissGuides.companyId, user.companyId)));
+    }
+    for (const a of amounts) {
+      await tx.update(tissGuides).set({ settledCents: a.capped }).where(and(eq(tissGuides.id, a.id), eq(tissGuides.companyId, user.companyId)));
     }
     await tx.update(tissBatches).set({ status: "settled", settledCents: settledTotal, settledAt: new Date() }).where(and(eq(tissBatches.id, id), eq(tissBatches.companyId, user.companyId)));
-    return true;
+    return "ok" as const;
   });
-  if (!settled) return redirect(`${LIST}/${id}?err=estado`);
+  if (settled !== "ok") return redirect(`${LIST}/${id}?err=${settled}`);
   await logAudit(user, { action: "tiss_batch.settle", targetType: "tiss_batch", targetId: id, detail: `Conciliou o lote ${batch.number}: pago ${(settledTotal / 100).toFixed(2)}.` });
   revalidatePath(`${LIST}/${id}`);
   revalidatePath(LIST);

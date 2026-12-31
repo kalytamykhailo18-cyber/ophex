@@ -208,6 +208,17 @@ export async function signPrescription(_prev: RxState, formData: FormData): Prom
   }
 
   const patient = await ownedPatient(user, rx.patientId);
+  // Titular anonimizado (LGPD §12): createPrescription já barra criar receita numa
+  // ficha apagada, mas um RASCUNHO feito ANTES da anonimização ainda podia ser
+  // assinado depois — e assinar finaliza um artefato clínico/legal NOVO (receita
+  // assinada, controlada inclusive), que é justamente a atividade clínica proibida
+  // sobre contato anonimizado (mesma classe de INC 1678 pacotes e INC 1685
+  // sequências). O envio já cai no portão de consentimento (anonimizar zera
+  // consentStatus→withdrawn), mas a assinatura não tinha trava. O rascunho segue
+  // como registro retido (pode ser cancelado), só não avança para assinado.
+  if (patient?.lgpd === "anonymized") {
+    return { error: "Paciente anonimizado (LGPD): a receita não pode ser assinada." };
+  }
 
   // Lê os itens, checa a segurança e transiciona SOB a trava da linha (FOR UPDATE),
   // para serializar com addRxItem/applyRxTemplate (que inserem itens sob a mesma

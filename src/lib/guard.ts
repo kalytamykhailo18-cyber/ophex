@@ -4,6 +4,7 @@ import { and, eq, type SQL } from "drizzle-orm";
 import { getCurrentUser, hasSessionCookie, type CurrentUser } from "@/lib/auth";
 import { hasCap, CAPABILITY_LABELS, type Capability } from "@/lib/rbac";
 import { logAudit } from "@/lib/audit";
+import { tenantSuspended } from "@/lib/entitlements";
 import type { PgColumn } from "drizzle-orm/pg-core";
 
 // Garante um usuário autenticado em uma página/ação; se não houver, manda pro login.
@@ -64,6 +65,27 @@ export async function assertCap(user: CurrentUser, cap: Capability): Promise<voi
       detail: `Tentou executar uma ação de "${label}" sem permissão.`,
     });
     throw new Error("Acesso negado para esta ação.");
+  }
+  // Inquilino suspenso (Fase 7 §6): o layout de (app) já desvia a NAVEGAÇÃO para
+  // /conta-suspensa, mas nesta versão do Next um redirect de layout NÃO cobre uma
+  // server action — o POST de um formulário roda independente da renderização do
+  // layout. Uma aba já aberta antes da suspensão (ou um action ref em cache) ainda
+  // carrega refs de ação válidos, então o inquilino suspenso conseguiria gravar
+  // (agendar, cobrar, enviar) depois de cortado. Toda gravação com RBAC passa por
+  // aqui, então este é o ponto único para fechar o desvio: defesa em profundidade
+  // alinhada ao gate do layout. Vale só para o estado raro "suspended"; conta
+  // normal nunca entra neste ramo (comportamento idêntico ao anterior). "past_due"
+  // é carência e mantém o acesso (ver tenantSuspended). A reativação é do operador
+  // no back-office, não do próprio inquilino — não há escrita de autoatendimento a
+  // preservar aqui (a /conta-suspensa só oferece sair da conta).
+  if (await tenantSuspended(user.companyId)) {
+    await logAudit(user, {
+      action: "tenant.suspended_blocked",
+      targetType: "company",
+      targetLabel: user.companyId,
+      detail: `Ação de "${CAPABILITY_LABELS[cap]?.title ?? cap}" bloqueada: assinatura suspensa.`,
+    });
+    throw new Error("Conta suspensa. Procure o suporte para reativar a assinatura.");
   }
 }
 

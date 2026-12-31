@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, users, services } from "@/db/schema";
 import { requireUser, requireCap, tenantFilter } from "@/lib/guard";
@@ -32,7 +32,9 @@ export default async function WaitlistPage() {
     db
       .select({ id: patients.id, name: patients.name })
       .from(patients)
-      .where(tenantFilter(user, patients.companyId, patients.clinicId))
+      // Só contatos ativos na lista de espera: arquivado/anonimizado (LGPD) não entram
+      // na fila de agendamento (paridade com o seletor da agenda e com addToWaitlist).
+      .where(and(tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt), ne(patients.lgpdStatus, "anonymized")))
       .orderBy(asc(patients.name)),
     db
       .select({ id: users.id, name: users.name })

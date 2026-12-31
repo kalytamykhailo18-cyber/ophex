@@ -40,6 +40,38 @@ export function pushDeliveryEnabled(): boolean {
   return vapidKeys() !== null;
 }
 
+// Guarda de SSRF (CWE-918) para o endpoint de uma inscrição de push. O endpoint é
+// fornecido pelo navegador (savePushSubscription), mas o server action aceita
+// qualquer string de um usuário autenticado — sem esta checagem, alguém poderia
+// gravar http://169.254.169.254/... ou um host interno e fazer o SERVIDOR dar POST
+// nele quando um aviso disparasse (SSRF cego: a resposta nunca volta ao usuário,
+// mas o lado-efeito do request, sim). Todo serviço de push legítimo (FCM, Mozilla
+// autopush, Apple, WNS) usa HTTPS com nome DNS público — nunca http, nem IP cru,
+// nem host interno. Então exigimos https e recusamos hosts que sejam literais de IP
+// (IPv4 pontilhado, IPv6 com ":", ou host puramente numérico) — recorte claramente
+// correto e sem falso-positivo em serviço de push real. NOTA: o bloqueio completo
+// (resolver DNS e barrar faixa privada no connect, encodings exóticos de IP) é um
+// endurecimento posterior; esta guarda fecha a classe IP-literal→interno.
+export function isAllowedPushEndpoint(endpoint: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:") return false;
+  const host = url.hostname.toLowerCase();
+  if (!host) return false;
+  // IPv6 literal (url.hostname remove os colchetes, mas mantém os ":").
+  if (host.includes(":")) return false;
+  // IPv4 pontilhado (ex.: 169.254.169.254, 127.0.0.1, 10.x...).
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
+  // Host puramente numérico (ex.: "2130706433" = 127.0.0.1): nenhum serviço de
+  // push real usa isso, e o resolvedor o trataria como IP.
+  if (/^\d+$/.test(host)) return false;
+  return true;
+}
+
 // Chave pública VAPID para o cliente (applicationServerKey no subscribe()).
 export function vapidPublicKey(): string | null {
   return vapidKeys()?.publicKey ?? null;
@@ -145,6 +177,12 @@ export async function sendWebPush(
 ): Promise<WebPushResult> {
   if (!pushDeliveryEnabled()) {
     return { ok: false, status: 0, gone: false, error: "push_disabled" };
+  }
+  // Defesa em profundidade (CWE-918): nunca damos fetch num endpoint não-https ou
+  // de host IP-literal/interno, mesmo que uma linha antiga tenha escapado da guarda
+  // no armazenamento. gone:false — não é uma inscrição expirada; só não entregamos.
+  if (!isAllowedPushEndpoint(target.endpoint)) {
+    return { ok: false, status: 0, gone: false, error: "blocked_endpoint" };
   }
   let url: URL;
   try {

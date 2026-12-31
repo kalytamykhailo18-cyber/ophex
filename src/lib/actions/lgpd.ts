@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { and, eq, inArray, like, ne } from "drizzle-orm";
+import { and, eq, gt, inArray, like, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { patients, waConversations, waMessages, retentionPolicies, tissGuides, campaignRecipients, aiConversations, aiConversationTurns, automationRuns, automationJobs, appointmentWaitlist, contactEvents, encounterAiDrafts, tasks, appointments, patientTags, payments, documents } from "@/db/schema";
 import { requireUser, assertCap, tenantFilter } from "@/lib/guard";
@@ -66,12 +66,18 @@ export async function setConsentFromLgpd(formData: FormData): Promise<void> {
   const purpose = String(formData.get("purpose") ?? "").trim().slice(0, 200) || null;
 
   const owned = await db
-    .select({ name: patients.name, companyId: patients.companyId, clinicId: patients.clinicId, consentStatus: patients.consentStatus, consentPurpose: patients.consentPurpose })
+    .select({ name: patients.name, companyId: patients.companyId, clinicId: patients.clinicId, consentStatus: patients.consentStatus, consentPurpose: patients.consentPurpose, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   const p = owned[0];
   if (!p) redirect("/configuracoes/lgpd");
+  // Titular anonimizado: consentimento fica PERMANENTEMENTE retirado (a anonimização
+  // já zerou consentStatus=withdrawn — o titular exerceu o apagamento). Reconceder
+  // reabriria o portão `consentStatus === "granted"` que libera todo envio ao paciente
+  // — reengajamento de um contato apagado. Rede de segurança para POST direto, paridade
+  // com a ficha (setConsent) e com setPatientStage/setContactOwner. Não aplica nada.
+  if (p.lgpdStatus === "anonymized") redirect(`/configuracoes/lgpd?p=${id}&err=anon`);
 
   // Finalidade efetiva: ao retirar, zera. Guarda COMPOSTA de "sem mudança" (status E
   // finalidade iguais): re-submeter os MESMOS dados de consentimento não deve
@@ -415,6 +421,26 @@ export async function anonymizePatient(formData: FormData): Promise<void> {
       .update(appointments)
       .set({ reason: null, canceledReason: null })
       .where(and(eq(appointments.patientId, id), eq(appointments.companyId, p.companyId)));
+
+    // Cancela os agendamentos FUTUROS ainda ativos do titular. Um contato anonimizado,
+    // sem consentimento, não deve manter uma consulta futura marcada — e ela ainda
+    // seguraria uma vaga que ninguém consegue confirmar (o telefone/identificadores
+    // foram apagados acima), além de aparecer na agenda como um titular apagado. Mesmo
+    // princípio do encerramento (waiting→removed) da fila de espera logo acima e do
+    // cancelamento dos envios agendados pendentes. Só o FUTURO em estado ativo
+    // (scheduled/pending_payment/confirmed); consultas passadas e terminais (done/
+    // canceled/no_show) ficam como histórico operacional (a linha já teve o motivo
+    // pessoal zerado no update anterior). canceledReason recebe um marcador do sistema
+    // (não é PII). A vaga liberada volta a ficar disponível (o motor ignora canceled).
+    await tx
+      .update(appointments)
+      .set({ status: "canceled", canceledReason: "Cancelado na anonimização (LGPD)." })
+      .where(and(
+        eq(appointments.patientId, id),
+        eq(appointments.companyId, p.companyId),
+        gt(appointments.startsAt, new Date()),
+        inArray(appointments.status, ["scheduled", "pending_payment", "confirmed"]),
+      ));
 
     // As etiquetas aplicadas ao titular (patient_tags) são dado pessoal do titular:
     // uma categorização que pode revelar a situação de saúde/financeira dele

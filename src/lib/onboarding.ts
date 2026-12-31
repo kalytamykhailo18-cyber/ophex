@@ -28,7 +28,15 @@ export type Specialty = {
   // per-specialty"). Opcional: sem ele, o onboarding usa o modelo geral SOAP
   // (STARTER_RECORD_TEMPLATE). vitals opcional → herda os vitais gerais.
   record?: { sections: TemplateSection[]; vitals?: TemplateVital[] };
+  // Funil clínico inicial tailored à especialidade (§11 "pipelines per-specialty"
+  // + §2 "funil clínico"). Opcional: sem ele, o onboarding aplica o funil clínico
+  // genérico (GENERIC_CLINICAL_PIPELINE). As chaves (key) são distintas das do
+  // funil de vendas padrão para não colidirem; cada funil precisa de ao menos uma
+  // etapa "won" e uma "lost" para os relatórios de ganho/perda continuarem válidos.
+  clinicalPipeline?: { stages: StarterStage[] };
 };
+
+export type StarterStage = { key: string; label: string; color: string; kind: "open" | "won" | "lost" };
 
 export const SPECIALTIES: Specialty[] = [
   {
@@ -56,6 +64,16 @@ export const SPECIALTIES: Specialty[] = [
       { name: "Limpeza", durationMin: 40, priceCents: 18000 },
       { name: "Restauração", durationMin: 50, priceCents: 25000 },
     ],
+    clinicalPipeline: {
+      stages: [
+        { key: "clin_avaliacao", label: "Avaliação", color: "sky", kind: "open" },
+        { key: "clin_orcamento", label: "Orçamento", color: "violet", kind: "open" },
+        { key: "clin_aprovado", label: "Orçamento aprovado", color: "amber", kind: "open" },
+        { key: "clin_em_tratamento", label: "Em tratamento", color: "teal", kind: "open" },
+        { key: "clin_concluido", label: "Tratamento concluído", color: "emerald", kind: "won" },
+        { key: "clin_recusado", label: "Orçamento recusado", color: "rose", kind: "lost" },
+      ],
+    },
   },
   {
     key: "fisioterapia",
@@ -64,6 +82,15 @@ export const SPECIALTIES: Specialty[] = [
       { name: "Avaliação fisioterapêutica", durationMin: 50, priceCents: 18000 },
       { name: "Sessão de fisioterapia", durationMin: 50, priceCents: 12000 },
     ],
+    clinicalPipeline: {
+      stages: [
+        { key: "clin_avaliacao", label: "Avaliação", color: "sky", kind: "open" },
+        { key: "clin_plano", label: "Plano de tratamento", color: "violet", kind: "open" },
+        { key: "clin_em_sessoes", label: "Em sessões", color: "amber", kind: "open" },
+        { key: "clin_alta", label: "Alta", color: "emerald", kind: "won" },
+        { key: "clin_abandono", label: "Abandono", color: "rose", kind: "lost" },
+      ],
+    },
     record: {
       sections: [
         { label: "Queixa e objetivo do tratamento", type: "textarea", required: true },
@@ -82,6 +109,15 @@ export const SPECIALTIES: Specialty[] = [
       { name: "Sessão de terapia", durationMin: 50, priceCents: 20000 },
       { name: "Primeira consulta", durationMin: 60, priceCents: 25000 },
     ],
+    clinicalPipeline: {
+      stages: [
+        { key: "clin_triagem", label: "Triagem", color: "sky", kind: "open" },
+        { key: "clin_em_acompanhamento", label: "Em acompanhamento", color: "violet", kind: "open" },
+        { key: "clin_pausa", label: "Pausa", color: "amber", kind: "open" },
+        { key: "clin_alta", label: "Alta", color: "emerald", kind: "won" },
+        { key: "clin_abandono", label: "Abandono", color: "rose", kind: "lost" },
+      ],
+    },
     record: {
       sections: [
         { label: "Demanda / motivo da procura", type: "textarea", required: true },
@@ -108,6 +144,15 @@ export const SPECIALTIES: Specialty[] = [
       { name: "Avaliação nutricional", durationMin: 60, priceCents: 22000 },
       { name: "Retorno nutricional", durationMin: 40, priceCents: 15000 },
     ],
+    clinicalPipeline: {
+      stages: [
+        { key: "clin_avaliacao", label: "Avaliação", color: "sky", kind: "open" },
+        { key: "clin_plano_alimentar", label: "Plano alimentar", color: "violet", kind: "open" },
+        { key: "clin_acompanhamento", label: "Acompanhamento", color: "amber", kind: "open" },
+        { key: "clin_meta_atingida", label: "Meta atingida", color: "emerald", kind: "won" },
+        { key: "clin_abandono", label: "Abandono", color: "rose", kind: "lost" },
+      ],
+    },
     record: {
       sections: [
         { label: "Objetivo e queixa alimentar", type: "textarea", required: true },
@@ -207,6 +252,69 @@ export function starterTemplateForSpecialty(key: string | null | undefined): { n
     };
   }
   return STARTER_RECORD_TEMPLATE;
+}
+
+// Funil clínico genérico (§2 "funil clínico" / §11 "pipelines per-specialty"):
+// aplicado quando a especialidade não tem um funil próprio. Diferente do funil de
+// VENDAS padrão (lead → atendido), este acompanha a jornada CLÍNICA do paciente já
+// atendido (avaliação → tratamento → alta), que é o segundo funil que §2 prevê. As
+// chaves (key) começam com "clin_" para nunca colidirem com as do funil de vendas.
+export const GENERIC_CLINICAL_PIPELINE: { stages: StarterStage[] } = {
+  stages: [
+    { key: "clin_avaliacao", label: "Em avaliação", color: "sky", kind: "open" },
+    { key: "clin_em_tratamento", label: "Em tratamento", color: "violet", kind: "open" },
+    { key: "clin_retorno", label: "Retorno agendado", color: "amber", kind: "open" },
+    { key: "clin_alta", label: "Alta", color: "emerald", kind: "won" },
+    { key: "clin_abandono", label: "Abandono", color: "rose", kind: "lost" },
+  ],
+};
+
+// Funil clínico inicial para uma especialidade (§11 "pipelines per-specialty"):
+// usa o funil tailored da especialidade quando existe, senão o genérico. O nome
+// inclui o rótulo da especialidade para a lista de funis deixar claro de onde veio.
+export function starterClinicalPipelineForSpecialty(key: string | null | undefined): { name: string; stages: StarterStage[] } {
+  const spec = specialtyByKey(key);
+  const stages = spec?.clinicalPipeline?.stages ?? GENERIC_CLINICAL_PIPELINE.stages;
+  return {
+    name: spec ? `Funil clínico — ${spec.label}` : "Funil clínico",
+    stages,
+  };
+}
+
+// Base de conhecimento inicial da IA (§11 "AI knowledge starter, per-specialty"):
+// um punhado de perguntas-e-respostas GENÉRICAS e verdadeiras para qualquer clínica,
+// para o agente não nascer sem nada a responder. Não inventa preço, horário nem
+// convênio específico (isso o dono preenche depois) — as respostas que tocam esses
+// pontos DEFEREM com elegância ("me diga seu convênio que eu verifico"). A primeira
+// entrada é adaptada à especialidade escolhida, dando um starter de fato tailored.
+export function starterKnowledgeForSpecialty(key: string | null | undefined): { question: string; answer: string }[] {
+  const spec = specialtyByKey(key);
+  const faqs: { question: string; answer: string }[] = [];
+  if (spec) {
+    faqs.push({
+      question: "Que tipo de atendimento vocês fazem?",
+      answer: `Somos especializados em ${spec.label}. Posso te ajudar a agendar com o profissional certo e tirar suas dúvidas.`,
+    });
+  }
+  faqs.push(
+    {
+      question: "Como faço para agendar uma consulta?",
+      answer: "Você pode agendar por aqui mesmo: me diga o profissional ou o tipo de atendimento e o melhor dia e horário para você, que eu confirmo a disponibilidade.",
+    },
+    {
+      question: "Preciso remarcar ou cancelar minha consulta. Como faço?",
+      answer: "Sem problema. Me informe o dia e o horário da consulta que eu remarco ou cancelo para você.",
+    },
+    {
+      question: "Quais convênios vocês atendem?",
+      answer: "Me diga qual é o seu convênio que eu verifico a cobertura e já te oriento sobre o atendimento.",
+    },
+    {
+      question: "Vocês atendem particular?",
+      answer: "Sim, atendemos no particular. Posso te passar os horários disponíveis e as orientações para a sua consulta.",
+    },
+  );
+  return faqs;
 }
 
 // Os passos do assistente, na ordem. O índice (0..N) casa com companies.onboardingStep.

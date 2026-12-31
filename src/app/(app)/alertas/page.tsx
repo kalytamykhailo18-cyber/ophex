@@ -2,12 +2,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser, requireCap } from "@/lib/guard";
 import { getClinicalAlerts, alertCounts, type ClinicalAlert } from "@/lib/clinical-alerts";
+import { isClinicalRole } from "@/lib/referrals";
 import PageHeader from "@/components/PageHeader";
 import { IconActivity } from "@/components/icons";
 
 export const metadata = { title: "Alertas clínicos" };
-
-const CLINICAL = new Set(["doctor", "admin", "owner"]);
 
 const SEV_BADGE: Record<string, string> = {
   critical: "badge-danger",
@@ -65,7 +64,7 @@ function AlertRow({ a }: { a: ClinicalAlert }) {
 export default async function AlertasPage() {
   const user = await requireUser();
   await requireCap(user, "patients.view");
-  if (!CLINICAL.has(user.role)) notFound();
+  if (!isClinicalRole(user.role)) notFound();
 
   const alerts = await getClinicalAlerts(user);
   const counts = alertCounts(alerts);

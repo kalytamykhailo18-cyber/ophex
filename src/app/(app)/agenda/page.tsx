@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, asc, eq, gte, lt } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, lt, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { appointments, patients, clinics, users, rooms, services, appointmentWaitlist } from "@/db/schema";
 import type { ApptStatus } from "@/db/schema";
@@ -190,7 +190,10 @@ export default async function AgendaPage({
     db
       .select({ id: patients.id, name: patients.name })
       .from(patients)
-      .where(tenantFilter(user, patients.companyId, patients.clinicId))
+      // Seletor de novo agendamento: só contatos ativos. Arquivado e anonimizado (LGPD)
+      // não recebem novas consultas (consistente com canBook da ficha e com o funil);
+      // a server action também recusa anonimizado por POST direto.
+      .where(and(tenantFilter(user, patients.companyId, patients.clinicId), isNull(patients.archivedAt), ne(patients.lgpdStatus, "anonymized")))
       .orderBy(asc(patients.name)),
     db
       .select({ id: users.id, name: users.name, color: users.agendaColor })

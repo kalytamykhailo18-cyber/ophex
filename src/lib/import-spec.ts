@@ -3,7 +3,7 @@
 // o mesmo contrato. "aliases" dirige o palpite automático de coluna pelo nome
 // do cabeçalho do CSV.
 
-export type ImportType = "patients" | "services" | "professionals";
+export type ImportType = "patients" | "services" | "professionals" | "appointments";
 
 export type ImportField = {
   key: string;
@@ -43,6 +43,25 @@ export const IMPORT_TYPES: ImportTypeSpec[] = [
       { key: "name", label: "Nome", required: true, aliases: ["nome", "name", "profissional", "medico", "médico"] },
       { key: "email", label: "E-mail", required: true, aliases: ["email", "e-mail", "mail"] },
       { key: "specialty", label: "Especialidade", aliases: ["especialidade", "specialty", "area"] },
+    ],
+  },
+  {
+    // Histórico de agendamentos (§11 migração/onboarding): consultas PASSADAS vindas
+    // do sistema antigo (ex. export do Feegow). Casa o paciente e o profissional já
+    // cadastrados; não checa conflito de horário (é histórico) nem dispara lembrete.
+    type: "appointments",
+    label: "Histórico de agendamentos",
+    fields: [
+      { key: "patientName", label: "Nome do paciente", required: true, aliases: ["paciente", "nome do paciente", "patient", "nome", "name"] },
+      { key: "patientDocument", label: "CPF do paciente", aliases: ["cpf", "documento", "document", "cpf do paciente"] },
+      { key: "patientPhone", label: "Telefone do paciente", aliases: ["telefone", "phone", "celular", "whatsapp", "fone", "tel"] },
+      { key: "professionalName", label: "Profissional", required: true, aliases: ["profissional", "medico", "médico", "professional", "doctor", "dentista"] },
+      { key: "professionalEmail", label: "E-mail do profissional", aliases: ["email profissional", "e-mail do profissional", "email do profissional", "professional email"] },
+      { key: "serviceName", label: "Serviço", aliases: ["servico", "serviço", "procedimento", "service", "tipo de consulta"] },
+      { key: "date", label: "Data", required: true, aliases: ["data", "date", "dia"] },
+      { key: "time", label: "Hora", required: true, aliases: ["hora", "time", "horario", "horário", "hr"] },
+      { key: "durationMin", label: "Duração (min)", aliases: ["duracao", "duração", "duration", "minutos", "min", "tempo"] },
+      { key: "status", label: "Situação", aliases: ["situacao", "situação", "status", "estado"] },
     ],
   },
 ];

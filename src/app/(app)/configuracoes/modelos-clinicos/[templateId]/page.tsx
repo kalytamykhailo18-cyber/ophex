@@ -120,7 +120,7 @@ export default async function TemplateEditorPage({ params }: { params: Promise<{
                         triggerClassName="btn btn-sm btn-ghost"
                         triggerProps={{ title: "Remover", "aria-label": `Remover seção ${s.label}` }}
                         title="Remover esta seção do modelo?"
-                        description={<>A seção <strong>{s.label}</strong> sai deste modelo e não aparece mais em novos atendimentos que o usarem. Os registros já feitos não mudam. Não dá para desfazer.</>}
+                        description={<>A seção <strong>{s.label}</strong> sai deste modelo. Os registros já feitos não mudam. Não dá para desfazer.</>}
                         confirmLabel="Remover seção"
                         successMessage="Seção removida do modelo."
                       />
@@ -163,7 +163,7 @@ export default async function TemplateEditorPage({ params }: { params: Promise<{
                         triggerClassName="btn btn-sm btn-ghost"
                         triggerProps={{ title: "Remover", "aria-label": `Remover sinal vital ${v.label}` }}
                         title="Remover este sinal vital?"
-                        description={<>O sinal vital <strong>{v.label}</strong> sai do modelo, com a faixa de normalidade dele. Deixa de ser pedido e destacado nos atendimentos que usarem o modelo. Não dá para desfazer.</>}
+                        description={<>O sinal vital <strong>{v.label}</strong> sai do modelo, com a faixa de normalidade dele. Não dá para desfazer.</>}
                         confirmLabel="Remover sinal vital"
                         successMessage="Sinal vital removido."
                       />
@@ -180,7 +180,7 @@ export default async function TemplateEditorPage({ params }: { params: Promise<{
         <div className="space-y-4">
           <div className="card card-pad">
             <h3 className="text-sm font-semibold text-ink">Pré-visualização</h3>
-            <p className="mt-0.5 text-xs text-faint">Como o registro aparece no editor de atendimento.</p>
+            <p className="mt-0.5 text-xs text-faint">Prévia do layout configurado neste modelo.</p>
             <div className="mt-3 space-y-3">
               {tpl.sections.length === 0 ? (
                 <p className="text-xs text-muted">Adicione seções para ver a pré-visualização.</p>

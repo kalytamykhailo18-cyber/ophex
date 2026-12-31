@@ -29,12 +29,16 @@ export default async function PacotesPage({
   const { err, ok } = await searchParams;
 
   const patRows = await db
-    .select({ id: patients.id, name: patients.name })
+    .select({ id: patients.id, name: patients.name, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, id), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
   const patient = patRows[0];
   if (!patient) notFound();
+  // LGPD: contato anonimizado é congelado — pacotes existentes ficam visíveis
+  // (retenção/leitura), mas não se cria pacote nem se registra sessão nova. As
+  // ações de recuo (desfazer/cancelar) seguem disponíveis para encerrar pendências.
+  const isAnonymized = patient.lgpdStatus === "anonymized";
 
   const pkgs = await db
     .select({
@@ -77,7 +81,7 @@ export default async function PacotesPage({
     .where(and(eq(services.active, true), eq(services.companyId, user.companyId)))
     .orderBy(asc(services.name));
 
-  const errMsg = err === "nome" ? "Informe um nome ou escolha um serviço." : err === "total" ? "O total de sessões deve ser pelo menos 1." : err === "esgotado" ? "Pacote sem sessões disponíveis." : null;
+  const errMsg = err === "nome" ? "Informe um nome ou escolha um serviço." : err === "total" ? "O total de sessões deve ser pelo menos 1." : err === "esgotado" ? "Pacote sem sessões disponíveis." : err === "anon" ? "Este contato foi anonimizado (LGPD). Não é possível criar pacotes nem registrar sessões." : err === "preco" ? "O preço informado é inválido. Use um número maior ou igual a zero (ponto ou vírgula no decimal), ou deixe em branco. Nada foi criado." : null;
   const okMsg = ok === "criado" ? "Pacote criado." : ok === "sessao" ? "Sessão registrada." : null;
 
   return (
@@ -88,6 +92,11 @@ export default async function PacotesPage({
       {okMsg ? <p className="anim-field mb-4 rounded-lg border border-success/30 bg-success-50 px-3 py-2 text-sm text-success" data-package-ok>{okMsg}</p> : null}
 
       {/* Novo pacote */}
+      {isAnonymized ? (
+        <div className="card card-pad mb-5 text-sm text-muted" data-package-anon>
+          Contato anonimizado (LGPD). Os pacotes abaixo permanecem para fins de retenção, mas não é possível criar novos pacotes nem registrar sessões.
+        </div>
+      ) : (
       <div className="card card-pad mb-5" data-package-new>
         <h2 className="section-title mb-3">Novo pacote</h2>
         <form action={createSessionPackage} className="grid gap-2 sm:grid-cols-5" data-package-form>
@@ -115,6 +124,7 @@ export default async function PacotesPage({
           </div>
         </form>
       </div>
+      )}
 
       {pkgs.length === 0 ? (
         <div className="card card-pad text-sm text-muted">Nenhum pacote para este paciente.</div>
@@ -143,7 +153,7 @@ export default async function PacotesPage({
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-                  {p.status === "active" && remaining > 0 ? (
+                  {p.status === "active" && remaining > 0 && !isAnonymized ? (
                     <form action={consumeSession} className="flex items-center gap-2" data-package-consume-form>
                       <input type="hidden" name="patientId" value={id} />
                       <input type="hidden" name="packageId" value={p.id} />

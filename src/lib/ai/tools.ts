@@ -29,6 +29,7 @@ import { emitNotificationByCap } from "@/lib/notify";
 import { withContactLock } from "@/lib/inbox/contact-lock";
 import { planAllowsTool } from "@/lib/ai-agents";
 import { toolByKey } from "@/lib/ai-agents";
+import { tenantSuspended } from "@/lib/entitlements";
 import type { PlanId } from "@/lib/billing";
 import type { TenantScope } from "@/lib/guard";
 import type { PlannedTool } from "@/lib/ai/agent-plan";
@@ -70,6 +71,20 @@ export type ToolResult = {
 };
 
 const agentActor = (ctx: ToolContext) => ({ id: null, name: `Agente: ${ctx.agentName}`, companyId: ctx.companyId });
+
+// Ferramentas que GRAVAM/transacionam no dado do inquilino. Barradas quando a
+// clínica está suspensa por inadimplência (ver o gate em executeAgentTool). As
+// demais (check_availability, check_payment_status, lookup_service_info) são
+// leitura e handoff_human apenas escala — essas seguem mesmo suspensas.
+const AGENT_WRITE_TOOLS = new Set<string>([
+  "create_appointment",
+  "reschedule_appointment",
+  "cancel_appointment",
+  "generate_payment_link",
+  "qualify_lead",
+  "move_stage",
+  "create_task",
+]);
 
 // §1 — Teto de desconto por agente. O agente só pode conceder um desconto até o
 // teto que o dono configurou (sem programador). Acima do teto, a cobrança é
@@ -975,6 +990,19 @@ export async function executeAgentTool(ctx: ToolContext, call: PlannedTool, mess
   if (!planAllowsTool(ctx.plan, key)) {
     await auditTool(ctx, "blocked", `ferramenta=${key}`, "bloqueada pelo plano");
     return { ok: false, blocked: true, error: "Ação indisponível no plano atual." };
+  }
+  // Gating por inquilino suspenso (mesma defesa que assertCap em guard.ts e os
+  // fluxos públicos public-booking/public-lead). Uma clínica suspensa por
+  // inadimplência não pode seguir TRANSACIONANDO pela IA — agendando pacientes e
+  // levantando cobranças no Asaas dela — a partir de um webhook de WhatsApp. Este
+  // é o terceiro ponto de escrita no mesmo dado do inquilino e era o único sem o
+  // gate. Só ferramentas que GRAVAM/transacionam são barradas; leituras
+  // (check_availability, check_payment_status, lookup_service_info) e o handoff
+  // seguem, para a conversa poder ser roteada a um humano. Nunca devolvemos
+  // sucesso inventado — auditamos o bloqueio e passamos para a equipe.
+  if (AGENT_WRITE_TOOLS.has(key) && (await tenantSuspended(ctx.companyId))) {
+    await auditTool(ctx, "blocked", `ferramenta=${key}`, "inquilino suspenso");
+    return { ok: false, deferred: true, error: "Não consigo concluir isso agora; vou passar para a equipe." };
   }
 
   switch (key) {

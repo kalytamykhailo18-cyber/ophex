@@ -5,13 +5,13 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { companies, clinics, users, services, availabilityRules, clinicalTemplates } from "@/db/schema";
+import { companies, clinics, users, services, availabilityRules, clinicalTemplates, knowledgeCollections, knowledgeSources, pipelines, pipelineStages } from "@/db/schema";
 import { requireUser, assertCap } from "@/lib/guard";
 import { hashPassword } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
 import { seatCheck, underSeatCap } from "@/lib/entitlements";
 import { grantableCapabilities, defaultCapabilitiesFor } from "@/lib/rbac";
-import { isSpecialty, specialtyByKey, TOTAL_ONBOARDING_STEPS, starterTemplateForSpecialty } from "@/lib/onboarding";
+import { isSpecialty, specialtyByKey, TOTAL_ONBOARDING_STEPS, starterTemplateForSpecialty, starterKnowledgeForSpecialty, starterClinicalPipelineForSpecialty } from "@/lib/onboarding";
 
 export type OnbState = { error?: string; ok?: boolean } | undefined;
 
@@ -362,6 +362,88 @@ export async function finishOnboarding(_formData?: FormData): Promise<void> {
       vitals: starter.vitals,
       isDefault: true,
       createdBy: user.id,
+    });
+  }
+
+  // Base de conhecimento inicial da IA (§11 "AI knowledge starter"): cria uma coleção
+  // de ESCOPO TENANT (usável por qualquer agente sem atribuição — effectiveKnowledge
+  // inclui scope="tenant") com FAQs genéricas prontas (status "ready" + enabled: é
+  // conteúdo curado e não sensível, então entra já indexado, sem passar pelo limbo de
+  // "processing"). Idempotente: só semeia se a empresa ainda não tem NENHUMA coleção
+  // (reconcluir ou uma base já criada pelo usuário não duplica).
+  const kbCount = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(knowledgeCollections)
+    .where(eq(knowledgeCollections.companyId, user.companyId));
+  if (Number(kbCount[0]?.n ?? 0) === 0) {
+    const faqs = starterKnowledgeForSpecialty(claimed[0].specialty);
+    const [coll] = await db
+      .insert(knowledgeCollections)
+      .values({
+        companyId: user.companyId,
+        clinicId: user.clinicId ?? null,
+        name: "Base de conhecimento inicial",
+        description: "Perguntas frequentes prontas para a IA responder desde o primeiro dia. Edite ou acrescente as suas.",
+        scope: "tenant",
+        createdBy: user.id,
+      })
+      .returning({ id: knowledgeCollections.id });
+    await db.insert(knowledgeSources).values(
+      faqs.map((f) => ({
+        companyId: user.companyId,
+        collectionId: coll.id,
+        type: "faq" as const,
+        title: f.question,
+        question: f.question,
+        answer: f.answer,
+        content: `${f.question}\n${f.answer}`,
+        status: "ready" as const,
+        enabled: true,
+        lastIndexedAt: new Date(),
+        createdBy: user.id,
+      })),
+    );
+  }
+
+  // Funil clínico inicial (§11 "pipelines per-specialty" / §2 "funil clínico"):
+  // além do funil de VENDAS padrão criado no signup (lead → atendido), a clínica
+  // nasce com um segundo funil que acompanha a jornada CLÍNICA do paciente já
+  // atendido, tailored à especialidade (odontologia: orçamento→tratamento;
+  // fisioterapia: plano→sessões→alta; etc.), senão o genérico. Idempotente: só
+  // semeia se a empresa ainda tiver APENAS o funil padrão (count === 1) — se o
+  // dono já criou outro funil, ou se o assistente for reconcluído, não duplica.
+  const pipeCount = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(pipelines)
+    .where(eq(pipelines.companyId, user.companyId));
+  if (Number(pipeCount[0]?.n ?? 0) === 1) {
+    const clinicalPipe = starterClinicalPipelineForSpecialty(claimed[0].specialty);
+    await db.transaction(async (tx) => {
+      const maxRow = await tx
+        .select({ m: sql<number>`coalesce(max(${pipelines.sortOrder}), 0)` })
+        .from(pipelines)
+        .where(eq(pipelines.companyId, user.companyId));
+      const [pipe] = await tx
+        .insert(pipelines)
+        .values({
+          companyId: user.companyId,
+          name: clinicalPipe.name,
+          isDefault: false,
+          sortOrder: Number(maxRow[0]?.m ?? 0) + 1,
+        })
+        .returning({ id: pipelines.id });
+      await tx.insert(pipelineStages).values(
+        clinicalPipe.stages.map((s, i) => ({
+          companyId: user.companyId,
+          pipelineId: pipe.id,
+          key: s.key,
+          label: s.label,
+          color: s.color,
+          kind: s.kind,
+          sortOrder: i + 1,
+          isSystem: false,
+        })),
+      );
     });
   }
 

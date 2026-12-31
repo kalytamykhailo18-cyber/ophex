@@ -76,7 +76,7 @@ export default async function ConfiguracoesPage() {
       title: "Dados e conformidade",
       cards: [
         { href: "/configuracoes/importar", title: "Importar dados", desc: "Traga pacientes, serviços e profissionais de uma planilha CSV, com mapeamento e deduplicação.", Icon: IconGrid, color: "#7c3aed" },
-        { href: "/configuracoes/auditoria", title: "Auditoria", desc: "Veja mudanças de acesso e tentativas de acesso negadas.", Icon: IconActivity, color: "#b7791f" },
+        { href: "/configuracoes/auditoria", title: "Auditoria", desc: "Trilha completa das ações: acessos, agenda, financeiro, prontuário, LGPD e IA, com filtro por categoria, data e busca.", Icon: IconActivity, color: "#b7791f" },
         { href: "/configuracoes/lgpd", title: "LGPD e dados do titular", desc: "Consentimento, exportação dos dados de uma pessoa, anonimização e retenção por tipo de dado.", Icon: IconLock, color: "#334155" },
       ],
     },

@@ -16,7 +16,7 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 // Garante que um contato está no escopo do usuário; devolve-o ou null.
 async function loadPatient(user: Awaited<ReturnType<typeof requireUser>>, patientId: string) {
   const rows = await db
-    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name })
+    .select({ id: patients.id, clinicId: patients.clinicId, name: patients.name, lgpdStatus: patients.lgpdStatus })
     .from(patients)
     .where(and(eq(patients.id, patientId), tenantFilter(user, patients.companyId, patients.clinicId)))
     .limit(1);
@@ -45,6 +45,14 @@ export async function applyTag(_prev: TagState, formData: FormData): Promise<Tag
   if (!parsed.success) return { error: "Dados inválidos." };
   const p = await loadPatient(user, parsed.data.patientId);
   if (!p) return { error: "Contato fora do seu acesso." };
+  // Contato anonimizado (LGPD): aplicar uma etiqueta grava uma linha em patientTags e
+  // loga um evento kind="note" na linha do tempo — atividade NOVA de CRM num titular
+  // apagado, o mesmo que addContactNote/reorderPatients já barram. O construtor de
+  // público de segmentos/campanhas já exclui anonimizados (lgpdStatus="active"), então
+  // a etiqueta nem reengaja; mesmo assim recusa, por paridade e para não criar registro
+  // novo sobre um apagado. Remover etiqueta (removeTag) continua livre: reduzir dado
+  // está alinhado à LGPD. Recusa com erro visível (toast); UI oculta o controle.
+  if (p.lgpdStatus === "anonymized") return { error: "Este contato foi anonimizado (LGPD). Não é possível aplicar etiquetas." };
 
   let tagId = parsed.data.tagId;
   let tagName = "";
